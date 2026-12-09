@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../services/supabaseClient';
 import KopSurat from '../../components/KopSurat';
 import SignatureCanvas from '../../components/cbt/SignatureCanvas';
+import SignatureDisplay from '../../components/cbt/SignatureDisplay';
 import { 
   ShieldCheck, 
   Calendar, 
@@ -15,6 +16,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { getSapaanPegawai } from '../../utils/sapaanHelper';
 
 const JENIS_UJIAN_OPTIONS = [
   'Tugas 1', 'Tugas 2', 'Tugas 3', 'Tugas 4', 
@@ -129,7 +131,7 @@ export default function CbtTataTertibPengawas() {
 
   const handleConfirmTtd = () => {
     if (!tempTtd) {
-      Swal.fire('Peringatan', 'Silakan goreskan tanda tangan Anda pada kanvas.', 'warning');
+      Swal.fire('Peringatan', `Silakan goreskan tanda tangan ${getSapaanPegawai()} pada kanvas.`, 'warning');
       return;
     }
     if (!tanggalUjian) {
@@ -245,7 +247,7 @@ export default function CbtTataTertibPengawas() {
             <ol className="list-decimal pl-5 space-y-1">
               <li>Menginstruksikan peserta untuk memindai kartu ujian atau login ke sistem CBT dengan kamera depan aktif.</li>
               <li>Memantau pergerakan peserta secara langsung dan melalui monitor Grid Pengawasan (AI Edge Proctoring).</li>
-              <li>Memberikan peringatan bertahap kepada peserta jika sistem AI mendeteksi anomali (wajah hilang, menengok, membuka aplikasi lain).</li>
+              <li>Memberikan peringatan bertahap kepada peserta jika sistem AI mendeteksi pelanggaran (wajah tidak terdeteksi, menoleh ke samping, lebih dari satu wajah, atau membuka aplikasi lain).</li>
               <li>Berhak melakukan tindakan remote: <em>Jeda Ujian</em>, <em>Tambah Waktu</em> untuk kendala teknis, atau <em>Blokir Sesi</em> bagi pelanggaran berat.</li>
             </ol>
           </div>
@@ -268,11 +270,13 @@ export default function CbtTataTertibPengawas() {
             <p className="font-bold text-gray-900 mb-2">Ketua Panitia Pelaksana,</p>
 
             <div className="h-24 flex items-center justify-center border border-dashed border-gray-300 rounded-xl my-1 bg-gray-50/50">
-              {signatureData ? (
-                <img src={signatureData} alt="TTD Ketua Panitia" className="max-h-20 object-contain mx-auto" />
-              ) : (
-                <span className="text-[11px] text-gray-400 italic">Belum ditandatangani</span>
-              )}
+              <SignatureDisplay
+                src={signatureData}
+                alt="TTD Ketua Panitia"
+                className="max-h-20 object-contain mx-auto"
+                svgContainerClassName="h-20 max-w-[200px]"
+                fallback={<span className="text-[11px] text-gray-400 italic">Belum ditandatangani</span>}
+              />
             </div>
 
             <p className="font-bold text-gray-900 underline mt-2 text-sm">{ketuaName}</p>
@@ -394,7 +398,7 @@ export default function CbtTataTertibPengawas() {
                 </label>
                 <SignatureCanvas
                   height={170}
-                  onSave={(base64) => setTempTtd(base64)}
+                  onChange={(base64) => setTempTtd(base64 || '')}
                   onClear={() => setTempTtd('')}
                 />
               </div>
@@ -411,7 +415,8 @@ export default function CbtTataTertibPengawas() {
               <button
                 type="button"
                 onClick={handleConfirmTtd}
-                className="px-6 py-2.5 bg-primary hover:bg-blue-900 text-white font-bold rounded-xl text-sm transition shadow-sm"
+                disabled={!tempTtd}
+                className="px-6 py-2.5 bg-primary hover:bg-blue-900 text-white font-bold rounded-xl text-sm transition shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Oke, Terapkan Pengesahan
               </button>

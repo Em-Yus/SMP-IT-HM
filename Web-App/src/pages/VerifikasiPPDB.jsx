@@ -3,6 +3,7 @@ import { supabase } from '../services/supabaseClient';
 import { useNavigate } from 'react-router-dom';
 import { Users, CheckCircle, XCircle, Clock, Search, Plus, RefreshCw, FileSignature, Edit, Trash2, Save, FileDown, Printer } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function VerifikasiPPDB() {
   const [dataPendaftar, setDataPendaftar] = useState([]);
@@ -82,7 +83,7 @@ export default function VerifikasiPPDB() {
       title: 'Terima Calon Siswa?',
       html: `
         <div style="text-align: left;">
-          <p style="margin-bottom: 15px;">Anda akan menerima <b>${item.nama}</b> sebagai siswa aktif.</p>
+          <p style="margin-bottom: 15px;">${getSapaanPegawai()} akan menerima <b>${item.nama}</b> sebagai siswa aktif.</p>
           
           <label style="font-size: 14px; font-weight: bold; color: #4b5563;">NIPD (Nomor Induk Peserta Didik)</label>
           <input id="swal-nipd-siswa" class="swal2-input" placeholder="Masukkan NIPD..." style="margin: 5px 0 15px 0; width: 100%; box-sizing: border-box; height: 45px;">
@@ -107,7 +108,7 @@ export default function VerifikasiPPDB() {
           return false;
         }
         if (!selectedKelas) {
-          Swal.showValidationMessage('Anda harus memilih kelas untuk siswa ini');
+          Swal.showValidationMessage(`${getSapaanPegawai()} harus memilih kelas untuk siswa ini`);
           return false;
         }
         return { kelas: selectedKelas, nipd: nipd };
@@ -190,7 +191,7 @@ export default function VerifikasiPPDB() {
   const handleDelete = async (id, nama) => {
     const result = await Swal.fire({
       title: 'Hapus Data?',
-      text: `Anda yakin ingin menghapus data pendaftaran ${nama}? Tindakan ini tidak dapat dibatalkan.`,
+      text: `${getSapaanPegawai()} yakin ingin menghapus data pendaftaran ${nama}? Tindakan ini tidak dapat dibatalkan.`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonColor: '#d33',
@@ -267,7 +268,7 @@ export default function VerifikasiPPDB() {
 
   const handleExportExcel = () => {
     if (typeof window.XLSX === 'undefined') {
-      Swal.fire('Error', 'Library Excel (XLSX) gagal dimuat. Pastikan Anda terhubung ke internet.', 'error');
+      Swal.fire('Error', `Library Excel (XLSX) gagal dimuat. Pastikan ${getSapaanPegawai()} terhubung ke internet.`, 'error');
       return;
     }
 

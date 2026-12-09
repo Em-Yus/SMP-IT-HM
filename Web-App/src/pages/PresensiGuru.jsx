@@ -10,6 +10,7 @@ import {
 import Swal from 'sweetalert2';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { getOperationalDate, getOperationalDayName, getOperationalDayIndex, getLocalDate } from '../utils/dateUtils';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 // Sub-component QR Scanner with Html5Qrcode & Camera Switching
 function QrScannerModal({ isOpen, onClose, onScan, isProcessing }) {
@@ -393,25 +394,42 @@ export default function PresensiGuru() {
     setIsMyLoading(true);
     const today = getLocalDate();
     try {
-      // 1. Fetch Kehadiran Sekolah
-      const { data: presensi } = await supabase
-        .from('presensi_guru')
-        .select('*')
-        .eq('guru_id', currentUser.id)
-        .eq('tanggal', today)
-        .maybeSingle();
+      // 1. Fetch Kehadiran Sekolah & Sesi KBM Mengajar secara paralel (tanpa join FK pada presensi_kbm_guru)
+      const [presensiRes, kbmRes, kelasRes, mapelRes] = await Promise.all([
+        supabase
+          .from('presensi_guru')
+          .select('*')
+          .eq('guru_id', currentUser.id)
+          .eq('tanggal', today)
+          .maybeSingle(),
+        supabase
+          .from('presensi_kbm_guru')
+          .select('*')
+          .eq('guru_id', currentUser.id)
+          .eq('tanggal', today)
+          .order('created_at', { ascending: false }),
+        supabase.from('data_kelas').select('id, nama_kelas'),
+        supabase.from('data_mapel').select('id, nama_mapel'),
+      ]);
 
-      setMyPresensi(presensi || null);
+      setMyPresensi(presensiRes.data || null);
 
-      // 2. Fetch KBM Mengajar di Kelas
-      const { data: kbm } = await supabase
-        .from('presensi_kbm_guru')
-        .select('*, data_kelas(nama_kelas), data_mapel(nama_mapel)')
-        .eq('guru_id', currentUser.id)
-        .eq('tanggal', today)
-        .order('created_at', { ascending: false });
+      const kelasMap = new Map();
+      (kelasRes.data || []).forEach((k) => kelasMap.set(Number(k.id), k.nama_kelas));
 
-      setMyKbmList(kbm || []);
+      const mapelMap = new Map();
+      (mapelRes.data || []).forEach((m) => mapelMap.set(Number(m.id), m.nama_mapel));
+
+      const enrichedKbm = (kbmRes.data || []).map((item) => ({
+        ...item,
+        data_kelas: item.kelas_id
+          ? { nama_kelas: kelasMap.get(Number(item.kelas_id)) || `Kelas ${item.kelas_id}` }
+          : null,
+        data_mapel: item.mapel_id
+          ? { nama_mapel: mapelMap.get(Number(item.mapel_id)) || 'Pelajaran Umum' }
+          : null,
+      }));
+      setMyKbmList(enrichedKbm);
     } catch (e) {
       console.error('Fetch guru data error:', e);
     } finally {
@@ -472,7 +490,7 @@ export default function PresensiGuru() {
 
   const handleAbsenPulangSekolah = async () => {
     if (!currentUser || !myPresensi?.waktu_datang) {
-      Swal.fire({ icon: 'warning', title: 'Belum Absen Masuk', text: 'Anda belum melakukan absen masuk hari ini.' });
+      Swal.fire({ icon: 'warning', title: 'Belum Absen Masuk', text: `${getSapaanPegawai()} belum melakukan absen masuk hari ini.` });
       return;
     }
 
@@ -613,7 +631,7 @@ export default function PresensiGuru() {
       Swal.fire({
         icon: 'warning',
         title: 'Akses Ditolak',
-        text: 'Anda belum melakukan scan kehadiran di luar pintu kantor hari ini. Silakan scan presensi kehadiran kantor terlebih dahulu sebelum melakukan scan masuk ruang kelas untuk mengajar atau menggantikan pelajaran guru lain.'
+        text: `${getSapaanPegawai()} belum melakukan scan kehadiran di luar pintu kantor hari ini. Silakan scan presensi kehadiran kantor terlebih dahulu sebelum melakukan scan masuk ruang kelas untuk mengajar atau menggantikan pelajaran guru lain.`
       });
       return;
     }
@@ -622,7 +640,7 @@ export default function PresensiGuru() {
       Swal.fire({
         icon: 'warning',
         title: 'Akses Ditolak',
-        text: 'Anda sudah melakukan scan absen pulang sekolah hari ini.'
+        text: `${getSapaanPegawai()} sudah melakukan scan absen pulang sekolah hari ini.`
       });
       return;
     }
@@ -750,7 +768,7 @@ export default function PresensiGuru() {
     if (isPengganti) {
       Swal.fire({
         title: 'Konfirmasi Guru Pengganti (Inval)',
-        html: `Jadwal di <b>${namaKelas}</b> saat ini terdaftar untuk <b>${matchedJadwal?.data_guru?.nama || 'Guru Lain'}</b>.<br/><br/>Apakah Anda mengisi jam ini sebagai <b>Guru Pengganti (Inval)</b>?`,
+        html: `Jadwal di <b>${namaKelas}</b> saat ini terdaftar untuk <b>${matchedJadwal?.data_guru?.nama || 'Guru Lain'}</b>.<br/><br/>Apakah ${getSapaanPegawai()} mengisi jam ini sebagai <b>Guru Pengganti (Inval)</b>?`,
         icon: 'question',
         showCancelButton: true,
         confirmButtonText: 'Ya, Saya Pengganti',
@@ -787,7 +805,7 @@ export default function PresensiGuru() {
     const { data: activeKbm } = await query.order('created_at', { ascending: false }).limit(1).maybeSingle();
 
     if (!activeKbm) {
-      Swal.fire({ icon: 'warning', title: 'Tidak Ditemukan', text: `Anda belum melakukan KBM Masuk di ${namaKelas || 'kelas ini'} hari ini.` });
+      Swal.fire({ icon: 'warning', title: 'Tidak Ditemukan', text: `${getSapaanPegawai()} belum melakukan KBM Masuk di ${namaKelas || 'kelas ini'} hari ini.` });
       return;
     }
 
@@ -1323,7 +1341,7 @@ export default function PresensiGuru() {
                   <p className="text-xs text-amber-900 italic bg-white/80 p-3 rounded-xl border border-amber-200">
                     "{myPresensi.alasan || '-'}"
                   </p>
-                  <p className="text-[11px] text-amber-700">Surat keterangan Anda tercatat di database sekolah.</p>
+                  <p className="text-[11px] text-amber-700">Surat keterangan {getSapaanPegawai()} tercatat di database sekolah.</p>
                 </div>
               )}
             </div>

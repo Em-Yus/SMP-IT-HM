@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Search, ArrowLeft, School, X, Plus, Edit, Trash2, Save, ShieldCheck } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { Picker } from '@react-native-picker/picker';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export type Kelas = {
   id?: number;
@@ -20,6 +21,7 @@ const DEFAULT_FORM: Kelas = {
 };
 
 export default function DataKelas() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [dataKelas, setDataKelas] = useState<Array<Kelas>>([]);
   const [filteredData, setFilteredData] = useState<Array<Kelas>>([]);
   const [loading, setLoading] = useState(true);
@@ -238,7 +240,7 @@ export default function DataKelas() {
       {loading ? (
         <ActivityIndicator size="large" color="#1E257F" style={{ marginTop: 20 }} />
       ) : (
-        <FlatList
+        <FlatList refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
           data={filteredData}
           keyExtractor={(item) => item.id!.toString()}
           renderItem={renderItem}

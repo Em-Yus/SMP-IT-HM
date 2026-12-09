@@ -24,7 +24,7 @@ import InputNilai from './pages/InputNilai';
 import RaporGuru from './pages/RaporGuru';
 import CatatanWali from './pages/CatatanWali';
 import TagihanSiswa from './pages/TagihanSiswa';
-import RekapBayar from './pages/RekapBayar';
+import CetakSuratTagihan from './pages/CetakSuratTagihan';
 import SuratKepsek from './pages/SuratKepsek';
 import SuratKesiswaan from './pages/SuratKesiswaan';
 import CmsBeranda from './pages/CmsBeranda';
@@ -61,6 +61,7 @@ import NilaiSiswa from './pages/NilaiSiswa';
 import RaporSiswa from './pages/RaporSiswa';
 import KeuanganSiswa from './pages/KeuanganSiswa';
 import PrestasiEkskulSiswa from './pages/PrestasiEkskulSiswa';
+import PengumumanSiswa from './pages/PengumumanSiswa';
 
 // Global
 import UnderConstruction from './pages/UnderConstruction';
@@ -78,6 +79,7 @@ import CbtUjianSiswa from './pages/cbt/CbtUjianSiswa';
 import CbtJadwalSiswa from './pages/cbt/CbtJadwalSiswa';
 import CbtDaftarHadirPrint from './components/cbt/CbtDaftarHadirPrint';
 import CbtBeritaAcaraPrint from './components/cbt/CbtBeritaAcaraPrint';
+import CbtKisiKisiSiswa from './pages/cbt/CbtKisiKisiSiswa';
 
 function App() {
   return (
@@ -120,7 +122,9 @@ function App() {
           <Route path="/catatan-wali" element={<CatatanWali />} />
           <Route path="/rapor-guru" element={<RaporGuru />} />
           <Route path="/tagihan-siswa" element={<TagihanSiswa />} />
-          <Route path="/rekap-bayar" element={<RekapBayar />} />
+          <Route path="/cetak-surat-tagihan" element={<CetakSuratTagihan />} />
+          <Route path="/surat-tagihan" element={<CetakSuratTagihan />} />
+          <Route path="/rekap-bayar" element={<Navigate to="/rekap-keuangan" replace />} />
           <Route path="/pemasukan-lainnya" element={<InputPemasukanLainnya />} />
           <Route path="/pengeluaran" element={<Pengeluaran />} />
           <Route path="/rekap-keuangan" element={<RekapKeuangan />} />
@@ -172,6 +176,7 @@ function App() {
           <Route path="/profil-siswa" element={<ProfilSiswa />} />
           <Route path="/cbt/jadwal-siswa" element={<CbtJadwalSiswa />} />
           <Route path="/cbt-jadwal-siswa" element={<CbtJadwalSiswa />} />
+          <Route path="/cbt/kisi-kisi-siswa" element={<CbtKisiKisiSiswa />} />
           <Route path="/jadwal-pelajaran-siswa" element={<JadwalPelajaranSiswa />} />
           <Route path="/presensi-saya" element={<PresensiSaya />} />
           <Route path="/mengaji-siswa" element={<MengajiSiswa />} />
@@ -179,6 +184,7 @@ function App() {
           <Route path="/rapor-siswa" element={<RaporSiswa />} />
           <Route path="/tagihan-saya" element={<KeuanganSiswa />} />
           <Route path="/prestasi-ekskul-siswa" element={<PrestasiEkskulSiswa />} />
+          <Route path="/pengumuman-siswa" element={<PengumumanSiswa />} />
         </Route>
       </Routes>
     </BrowserRouter>

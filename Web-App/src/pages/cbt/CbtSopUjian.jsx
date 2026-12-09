@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../services/supabaseClient';
 import KopSurat from '../../components/KopSurat';
 import SignatureCanvas from '../../components/cbt/SignatureCanvas';
+import SignatureDisplay from '../../components/cbt/SignatureDisplay';
 import { 
   FileCheck, 
   Calendar, 
@@ -19,6 +20,7 @@ import {
   Printer
 } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { getSapaanPegawai } from '../../utils/sapaanHelper';
 
 export default function CbtSopUjian() {
   const navigate = useNavigate();
@@ -225,7 +227,7 @@ export default function CbtSopUjian() {
   // Simpan Pengesahan Ketua Panitia
   const handleConfirmTtd = async () => {
     if (!tempTtd) {
-      Swal.fire('Tanda Tangan Kosong', 'Silakan goreskan tanda tangan Anda pada kanvas terlebih dahulu.', 'warning');
+      Swal.fire('Tanda Tangan Kosong', `Silakan goreskan tanda tangan ${getSapaanPegawai()} pada kanvas terlebih dahulu.`, 'warning');
       return;
     }
 
@@ -588,10 +590,11 @@ export default function CbtSopUjian() {
 
             <div className="h-28 flex items-center justify-center my-2">
               {isKetuaSigned ? (
-                <img 
-                  src={sopData?.tanda_tangan_ketua || userSignature} 
-                  alt="Tanda Tangan Ketua Panitia" 
+                <SignatureDisplay
+                  src={sopData?.tanda_tangan_ketua || userSignature}
+                  alt="Tanda Tangan Ketua Panitia"
                   className="max-h-24 max-w-[200px] object-contain"
+                  svgContainerClassName="h-24 max-w-[200px]"
                 />
               ) : (
                 <div className="border border-dashed border-gray-300 rounded-xl px-4 py-6 text-xs text-gray-400 bg-gray-50 flex flex-col items-center gap-1">
@@ -722,7 +725,7 @@ export default function CbtSopUjian() {
                   <option value="PSAJ">PSAJ (Penilaian Sumatif Akhir Jenjang)</option>
                 </select>
                 <p className="text-[11px] text-gray-400 mt-1">
-                  Seluruh teks pada dokumen SOP & Tata Tertib akan otomatis menggunakan nama jenis ujian yang Anda pilih.
+                  Seluruh teks pada dokumen SOP & Tata Tertib akan otomatis menggunakan nama jenis ujian yang {getSapaanPegawai()} pilih.
                 </p>
               </div>
 
@@ -749,7 +752,7 @@ export default function CbtSopUjian() {
                 </label>
                 <SignatureCanvas
                   height={170}
-                  onSave={(base64) => setTempTtd(base64)}
+                  onChange={(base64) => setTempTtd(base64 || '')}
                   onClear={() => setTempTtd('')}
                 />
               </div>
@@ -766,8 +769,8 @@ export default function CbtSopUjian() {
               <button
                 type="button"
                 onClick={handleConfirmTtd}
-                disabled={saving}
-                className="px-6 py-2.5 bg-primary hover:bg-blue-900 text-white font-bold rounded-xl text-sm transition shadow disabled:opacity-50"
+                disabled={saving || !tempTtd}
+                className="px-6 py-2.5 bg-primary hover:bg-blue-900 text-white font-bold rounded-xl text-sm transition shadow disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {saving ? 'Menyimpan...' : 'Simpan & Sahkan Dokumen'}
               </button>

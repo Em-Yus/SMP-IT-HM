@@ -11,6 +11,7 @@ import {
   Building, Monitor, Activity, UserMinus, Target, Briefcase, School, Mail, DollarSign, Search,
   CalendarDays, FileQuestion, Eye, BookOpenCheck, QrCode, PieChart
 } from 'lucide-react-native';
+import { getSapaanPegawai } from '../../utils/sapaanHelper';
 
 const menuGroups = [
   {
@@ -60,13 +61,12 @@ const menuGroups = [
   {
     title: 'KEUANGAN',
     items: [
-      { name: 'Rekap Honor Guru', icon: DollarSign, route: '/rekap-honor-guru' },
-      { name: 'Biaya Mutu', icon: Settings, route: '/biaya-mutu' },
+      { name: 'Biaya Pengembangan Mutu', icon: ClipboardList, route: '/biaya-mutu' },
       { name: 'Tagihan Siswa', icon: Wallet, route: '/tagihan-siswa' },
-      { name: 'Rekap Bayar', icon: FileText, route: '/rekap' },
       { name: 'Pemasukan Lainnya', icon: DollarSign, route: '/pemasukan-lainnya' },
       { name: 'Pengeluaran', icon: CreditCard, route: '/pengeluaran' },
-      { name: 'Laporan Keuangan', icon: PieChart, route: '/rekap-keuangan' },
+      { name: 'Rekap Honor Guru', icon: Briefcase, route: '/rekap-honor-guru' },
+      { name: 'Rekap Keuangan', icon: PieChart, route: '/rekap-keuangan' },
     ]
   },
   {
@@ -103,7 +103,7 @@ export default function MenuScreen() {
     '/kelas-mengaji': '/mengaji',
     '/rapor-guru': '/rapor',
     '/input-biaya-pengembangan-mutu': '/biaya-mutu',
-    '/rekap-bayar': '/rekap',
+    '/rekap-bayar': '/rekap-keuangan',
     '/admin/pendaftaran-spmb': '/pendaftaran-spmb',
     '/prestasi': '/prestasi-siswa',
     '/cms-pengumuman': '/pengumuman',
@@ -279,7 +279,7 @@ export default function MenuScreen() {
       const hasAnyFinance = roleNames.some((r: string) => {
         const lower = (r || '').toLowerCase();
         return lower.includes('kepala sekolah') || lower.includes('kepsek') || lower.includes('bendahara') || lower.includes('operator') || lower.includes('admin') || lower.includes('tu') || lower.includes('tata usaha');
-      }) || mergedAkses.has('/pemasukan-lainnya') || mergedAkses.has('/tagihan-siswa') || mergedAkses.has('/rekap') || mergedAkses.has('/biaya-mutu');
+      }) || mergedAkses.has('/pemasukan-lainnya') || mergedAkses.has('/tagihan-siswa') || mergedAkses.has('/rekap-keuangan') || mergedAkses.has('/biaya-mutu');
 
       if (hasAnyFinance) {
         mergedAkses.add('/pengeluaran');
@@ -296,7 +296,7 @@ export default function MenuScreen() {
 
   const handleMenuPress = (menuName: string, route: string) => {
     const implementedRoutes = [
-      '/rapor', '/rekap', '/kartu-siswa', '/identitas', '/data-siswa', '/verval-daposis',
+      '/rapor', '/kartu-siswa', '/identitas', '/data-siswa', '/verval-daposis',
       '/data-periodik', '/data-siswa-nonaktif', '/data-pegawai', '/data-pegawai-nonaktif',
       '/data-jabatan', '/data-ruang', '/data-kelas', '/mata-pelajaran', '/data-surat',
       '/(guru-tabs)/jadwal', '/(guru-tabs)/presensi', '/presensi-siswa',
@@ -364,7 +364,7 @@ export default function MenuScreen() {
                       <View style={styles.iconContainer}>
                         <Icon size={24} color="#2a2c87" />
                       </View>
-                      <Text style={[styles.menuText, { textAlign: 'center' }]} numberOfLines={2}>{item.name}</Text>
+                      <Text style={[styles.menuText, { textAlign: 'center' }]} numberOfLines={3}>{item.name}</Text>
                     </TouchableOpacity>
                   );
                 })}
@@ -380,7 +380,7 @@ export default function MenuScreen() {
           }).length === 0;
         }) && (
           <Text style={{ textAlign: 'center', color: '#9ca3af', marginTop: 40 }}>
-            {allowedRoutes === null ? 'Memuat hak akses...' : 'Menu tidak ditemukan atau Anda tidak memiliki akses.'}
+            {allowedRoutes === null ? 'Memuat hak akses...' : `Menu tidak ditemukan atau ${getSapaanPegawai()} tidak memiliki akses.`}
           </Text>
         )}
         <View style={{ height: 100 }} />

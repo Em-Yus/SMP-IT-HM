@@ -1,12 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import {  View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, DeviceEventEmitter , ToastAndroid, Platform } from 'react-native';
+import {  View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, DeviceEventEmitter , ToastAndroid, Platform, RefreshControl } from 'react-native';
 import { supabase } from '../../../services/supabaseClient';
+import { resolveStudentBiayaMutu } from '../../utils/biayaMutuHelper';
 import { Wallet, CheckCircle, ReceiptText, AlertCircle, TrendingUp, History } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Animatable from 'react-native-animatable';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 export default function TagihanScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [activeTab, setActiveTab] = useState<'tagihan' | 'riwayat'>('tagihan');
   const [loading, setLoading] = useState(true);
   
@@ -81,27 +84,7 @@ export default function TagihanScreen() {
         }
       }
 
-      // 3. Tentukan Tipe Siswa berdasarkan status_siswa di data_siswa
-      let tipeSiswa = 'Siswa Baru';
-      if (user.status_siswa) {
-        const statusLower = String(user.status_siswa).toLowerCase();
-        if (statusLower === 'baru') {
-          tipeSiswa = 'Siswa Baru';
-        } else if (statusLower === 'pindahan') {
-          // Hitung tingkat saat siswa MASUK berdasarkan selisih tahun
-          // Contoh: masuk 2025/2026, sekarang 2026/2027, kelas 9 → masuk di kelas 8
-          const now = new Date();
-          const currentSchoolYear = now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1;
-          const entryYear = parseInt((tahunPelajaran || '').split('/')[0]) || currentSchoolYear;
-          const yearsPassed = Math.max(0, currentSchoolYear - entryYear);
-          const entryTingkat = Math.max(7, tingkatSiswa - yearsPassed);
-          tipeSiswa = `Pindahan Kelas ${entryTingkat}`;
-        } else {
-          tipeSiswa = user.status_siswa;
-        }
-      }
-
-      // 4. Fetch Saldo & Subsidi (pakai tahunPelajaran dari data_siswa)
+      // 3. Fetch Saldo & Subsidi (pakai tahunPelajaran dari data_siswa)
       const { data: saldoData } = await supabase
         .from('tb_saldo_siswa')
         .select('*')
@@ -113,31 +96,20 @@ export default function TagihanScreen() {
       const saldoAwal = Number(saldoData?.saldo_sebelumnya) || 0;
       const subsidi = Number(saldoData?.subsidi_pip) || 0;
 
-      // 5. Fetch Biaya Pengembangan Mutu (pakai tahunPelajaran dari data_siswa)
-      const { data: configData } = await supabase
+      // 4. Fetch Biaya Pengembangan Mutu & hitung sesuai aturan Pindahan Kelas 7 + Dana BOS (> 31 Agu)
+      const { data: configList } = await supabase
         .from('biaya_pengembangan_mutu')
-        .select('data_anggaran')
+        .select('data_anggaran, tipe_siswa, tahun_pelajaran, semester')
         .eq('tahun_pelajaran', tahunPelajaran)
-        .eq('semester', semester)
-        .eq('tipe_siswa', tipeSiswa)
-        .maybeSingle();
+        .eq('semester', semester);
 
-      let extractedItems: any[] = [];
-      let calculatedTagihan = 0;
-      
-      if (configData && configData.data_anggaran) {
-        configData.data_anggaran.forEach((item: any) => {
-          const cost = item[`tingkat${tingkatSiswa}`] || item[`kelas${tingkatSiswa}`] || 0;
-          if (cost > 0) {
-            extractedItems.push({
-              id: item.id,
-              uraian: item.uraian,
-              biaya: cost
-            });
-            calculatedTagihan += cost;
-          }
-        });
-      }
+      const { items: extractedItems, totalHarus1Tahun: calculatedTagihan } = resolveStudentBiayaMutu({
+        siswa: user,
+        allConfigs: configList || [],
+        defaultTahun,
+        tingkat: tingkatSiswa,
+        forcedTahun: tahunPelajaran,
+      });
       
       // 6. Fetch Riwayat Pembayaran (pakai tahunPelajaran yang sama)
       const { data: pemasukan } = await supabase
@@ -216,11 +188,11 @@ export default function TagihanScreen() {
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Keuangan Anda</Text>
+        <Text style={styles.headerTitle}>Keuangan Kamu</Text>
         <Text style={styles.headerSubtitle}>Sisa tagihan dan riwayat transaksi</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
         {/* Hero Card - Sisa Tagihan */}
         <Animatable.View animation="bounceInDown" duration={800} delay={100}>
           <LinearGradient

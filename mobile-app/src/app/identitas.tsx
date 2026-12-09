@@ -2,22 +2,28 @@ import React, { useEffect, useState } from 'react';
 import { 
   View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, 
   DeviceEventEmitter, ToastAndroid, Platform, TextInput, Modal, 
-  KeyboardAvoidingView, Alert, Linking, Image 
+  KeyboardAvoidingView, Alert, Linking, Image,
+  RefreshControl,
 } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { 
   Building2, MapPin, User, FileDigit, ArrowLeft, Edit2, Save, X, 
   ShieldCheck, Landmark, Phone, Mail, Globe, FileText, ExternalLink, 
-  CheckCircle2, Award, Calendar, ChevronRight 
+  CheckCircle2, Award, Calendar, ChevronRight, Sparkles, KeyRound, Eye, EyeOff
 } from 'lucide-react-native';
 import { router } from 'expo-router';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export default function IdentitasLembaga() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [currentTab, setCurrentTab] = useState<'identitas' | 'legalitas_lembaga' | 'legalitas_yayasan'>('identitas');
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [savingApiKey, setSavingApiKey] = useState(false);
 
   // Form State for Editing Identitas Pokok
   const [formData, setFormData] = useState({
@@ -42,7 +48,8 @@ export default function IdentitasLembaga() {
     provinsi: '',
     kode_pos: '',
     nama_yayasan: '',
-    ketua_yayasan: ''
+    ketua_yayasan: '',
+    cbt_gemini_api_key: ''
   });
 
   useEffect(() => {
@@ -67,7 +74,15 @@ export default function IdentitasLembaga() {
         .maybeSingle();
 
       if (error) throw error;
-      if (lembagaData) setData(lembagaData);
+      if (lembagaData) {
+        setData(lembagaData);
+        const dbKey =
+          (typeof lembagaData.gemini_api_key === 'string' && lembagaData.gemini_api_key.trim()) ||
+          (typeof lembagaData.legalitas_lembaga?.cbt_gemini_api_key === 'string' &&
+            lembagaData.legalitas_lembaga.cbt_gemini_api_key.trim()) ||
+          '';
+        setGeminiApiKey(dbKey);
+      }
     } catch (err) {
       console.error('Error fetching data lembaga:', err);
     } finally {
@@ -98,7 +113,8 @@ export default function IdentitasLembaga() {
       provinsi: data?.provinsi || '',
       kode_pos: data?.kode_pos || '',
       nama_yayasan: data?.nama_yayasan || '',
-      ketua_yayasan: data?.ketua_yayasan || ''
+      ketua_yayasan: data?.ketua_yayasan || '',
+      cbt_gemini_api_key: data?.legalitas_lembaga?.cbt_gemini_api_key || data?.gemini_api_key || ''
     });
     setIsEditing(true);
   };
@@ -107,9 +123,18 @@ export default function IdentitasLembaga() {
     if (!data?.id) return;
     setSaving(true);
     try {
+      const { cbt_gemini_api_key, ...restFormData } = formData;
+      const updatedLegalitasLembaga = {
+        ...(data.legalitas_lembaga && typeof data.legalitas_lembaga === 'object' ? data.legalitas_lembaga : {}),
+        cbt_gemini_api_key: String(cbt_gemini_api_key || '').trim() || null
+      };
+
       const { error } = await supabase
         .from('data_lembaga')
-        .update(formData)
+        .update({
+          ...restFormData,
+          legalitas_lembaga: updatedLegalitasLembaga
+        })
         .eq('id', data.id);
 
       if (error) throw error;
@@ -122,6 +147,31 @@ export default function IdentitasLembaga() {
       Alert.alert('Error', err?.message || 'Gagal memperbarui identitas lembaga');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveApiKeyOnly = async () => {
+    if (!data?.id) return;
+    setSavingApiKey(true);
+    try {
+      const updatedLegalitasLembaga = {
+        ...(data.legalitas_lembaga && typeof data.legalitas_lembaga === 'object' ? data.legalitas_lembaga : {}),
+        cbt_gemini_api_key: geminiApiKey.trim() || null,
+      };
+      const { error } = await supabase
+        .from('data_lembaga')
+        .update({ legalitas_lembaga: updatedLegalitasLembaga })
+        .eq('id', data.id);
+      if (error) throw error;
+      Alert.alert(
+        'API Key Tersimpan',
+        'Google Gemini API Key sekolah berhasil disimpan dan aktif untuk seluruh guru di Web-App & Mobile-App.'
+      );
+      fetchLembaga();
+    } catch (err: any) {
+      Alert.alert('Gagal Menyimpan', err?.message || 'Gagal menyimpan API Key sekolah.');
+    } finally {
+      setSavingApiKey(false);
     }
   };
 
@@ -202,7 +252,7 @@ export default function IdentitasLembaga() {
         </ScrollView>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.content}>
         {/* ========================================================================= */}
         {/* TAB 1: IDENTITAS LEMBAGA */}
         {/* ========================================================================= */}
@@ -316,6 +366,94 @@ export default function IdentitasLembaga() {
               <TouchableOpacity style={styles.editBtnFull} onPress={handleOpenEdit}>
                 <Edit2 color="#4f46e5" size={18} style={{ marginRight: 8 }} />
                 <Text style={styles.editBtnFullText}>Edit Data Identitas</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Kartu Konfigurasi AI Sekolah (Google Gemini API Key) */}
+            <View style={styles.card}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <View style={[styles.iconBox, { backgroundColor: '#ECEEFF' }]}>
+                    <Sparkles size={18} color="#1E257F" />
+                  </View>
+                  <Text style={{ fontSize: 14, fontWeight: '800', color: '#1A1818' }}>Konfigurasi AI Sekolah</Text>
+                </View>
+                <View
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 4,
+                    borderRadius: 999,
+                    backgroundColor: geminiApiKey.trim() ? '#dcfce7' : '#fef3c7',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 10,
+                      fontWeight: '700',
+                      color: geminiApiKey.trim() ? '#15803d' : '#b45309',
+                    }}
+                  >
+                    {geminiApiKey.trim() ? 'Aktif Terpusat' : 'Belum Diatur'}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#334155', marginBottom: 6 }}>
+                Google Gemini API Key Sekolah (CBT)
+              </Text>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                  borderRadius: 12,
+                  backgroundColor: '#F8F9FA',
+                  paddingHorizontal: 12,
+                  marginBottom: 8,
+                }}
+              >
+                <KeyRound size={15} color="#1E257F" style={{ marginRight: 8 }} />
+                <TextInput
+                  style={{ flex: 1, paddingVertical: 10, fontSize: 13, color: '#1A1818' }}
+                  value={geminiApiKey}
+                  onChangeText={setGeminiApiKey}
+                  placeholder="Tempel Google Gemini API Key (AIzaSy... / AQ...)"
+                  placeholderTextColor="#94a3b8"
+                  secureTextEntry={!showGeminiKey}
+                  autoCapitalize="none"
+                />
+                <TouchableOpacity onPress={() => setShowGeminiKey((prev) => !prev)} style={{ padding: 4 }}>
+                  {showGeminiKey ? <EyeOff size={17} color="#64748b" /> : <Eye size={17} color="#64748b" />}
+                </TouchableOpacity>
+              </View>
+
+              <Text style={{ fontSize: 11, color: '#64748b', marginBottom: 12, lineHeight: 16 }}>
+                Diisi 1x oleh Operator Sekolah. Seluruh akun guru (Web-App & Mobile-App) otomatis menggunakannya untuk fitur Generate Soal & Gambar AI.
+              </Text>
+
+              <TouchableOpacity
+                onPress={handleSaveApiKeyOnly}
+                disabled={savingApiKey}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  backgroundColor: '#1E257F',
+                  paddingVertical: 12,
+                  borderRadius: 12,
+                  opacity: savingApiKey ? 0.6 : 1,
+                }}
+              >
+                {savingApiKey ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <>
+                    <Save size={16} color="#fff" />
+                    <Text style={{ color: '#fff', fontSize: 13, fontWeight: '700' }}>Simpan API Key Sekolah</Text>
+                  </>
+                )}
               </TouchableOpacity>
             </View>
           </View>
@@ -691,6 +829,19 @@ export default function IdentitasLembaga() {
 
               <Text style={styles.inputLabel}>Ketua Yayasan</Text>
               <TextInput style={styles.input} value={formData.ketua_yayasan} onChangeText={t => setFormData({...formData, ketua_yayasan: t})} placeholder="Nama Ketua Yayasan" />
+
+              <Text style={styles.inputLabel}>Google Gemini API Key Sekolah (CBT AI)</Text>
+              <TextInput
+                style={styles.input}
+                value={formData.cbt_gemini_api_key || ''}
+                onChangeText={t => setFormData({...formData, cbt_gemini_api_key: t})}
+                placeholder="AIzaSy... (opsional, dari aistudio.google.com)"
+                secureTextEntry
+                autoCapitalize="none"
+              />
+              <Text style={{ fontSize: 11, color: '#64748b', marginTop: -8, marginBottom: 14 }}>
+                Diisi 1x oleh Operator Sekolah untuk dipakai seluruh guru saat Generate Soal AI.
+              </Text>
 
               <TouchableOpacity style={[styles.saveBtn, saving && { opacity: 0.7 }]} onPress={handleSave} disabled={saving}>
                 {saving ? (

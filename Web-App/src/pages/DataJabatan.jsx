@@ -3,6 +3,7 @@ import { supabase } from '../services/supabaseClient';
 import { Briefcase, Plus, RefreshCw, Trash2, Edit, Save, X, ShieldCheck, Filter, Award, Users } from 'lucide-react';
 import { menusConfig } from '../utils/menuConfig';
 import Swal from 'sweetalert2';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function DataJabatan() {
   const [dataJabatan, setDataJabatan] = useState([]);
@@ -231,7 +232,7 @@ export default function DataJabatan() {
 
   const handleDelete = (id) => {
     Swal.fire({
-      title: 'Apakah Anda yakin?',
+      title: `Apakah ${getSapaanPegawai()} yakin?`,
       text: "Data jabatan ini akan dihapus permanen!",
       icon: 'warning',
       showCancelButton: true,

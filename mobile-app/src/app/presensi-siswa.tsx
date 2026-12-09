@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Platform, DeviceEventEmitter, ToastAndroid, Modal } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Platform, DeviceEventEmitter, ToastAndroid, Modal, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CameraView, useCameraPermissions } from 'expo-camera';
@@ -11,8 +11,10 @@ import CustomDatePicker from '../components/CustomDatePicker';
 import { Picker } from '@react-native-picker/picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { getOperationalDate, getOperationalDayIndex, getLocalDate } from '../utils/dateUtils';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export default function PresensiSiswa() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [currentTab, setCurrentTab] = useState<'scan' | 'manual' | 'rekap' | 'peringatan'>('scan');
   const [tanggal, setTanggal] = useState(getLocalDate());
 
@@ -1135,7 +1137,7 @@ export default function PresensiSiswa() {
 
       {/* TAB SCAN */}
       {currentTab === 'scan' && (
-        <ScrollView
+        <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
           style={styles.scanScroll}
           contentContainerStyle={styles.scanScrollContent}
           showsVerticalScrollIndicator={false}
@@ -1254,7 +1256,7 @@ export default function PresensiSiswa() {
                 </TouchableOpacity>
               </View>
 
-              <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.siswaList}>
+              <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={{ flex: 1 }} contentContainerStyle={styles.siswaList}>
                 <TouchableOpacity style={styles.selectAllBtn} onPress={() => {
                   if (selectedSiswaIds.length === filteredSiswa.length && filteredSiswa.length > 0) setSelectedSiswaIds([]);
                   else setSelectedSiswaIds(filteredSiswa.map(s => s.nipd));
@@ -1305,7 +1307,7 @@ export default function PresensiSiswa() {
 
       {/* TAB REKAP */}
       {currentTab === 'rekap' && (
-        <ScrollView style={styles.contentRekapScroll} contentContainerStyle={{ paddingBottom: 60 }}>
+        <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.contentRekapScroll} contentContainerStyle={{ paddingBottom: 60 }}>
           <View style={styles.rekapHeaderCard}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -1554,7 +1556,7 @@ export default function PresensiSiswa() {
 
       {/* TAB PERINGATAN */}
       {currentTab === 'peringatan' && (
-        <ScrollView style={styles.contentRekapScroll} contentContainerStyle={{ paddingBottom: 60 }}>
+        <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.contentRekapScroll} contentContainerStyle={{ paddingBottom: 60 }}>
           {/* Header Banner */}
           <View style={styles.warningBanner}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>

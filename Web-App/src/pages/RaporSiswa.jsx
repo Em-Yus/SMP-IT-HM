@@ -1,17 +1,27 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../services/supabaseClient';
 import { Award, Eye, FileText } from 'lucide-react';
 import Swal from 'sweetalert2';
+import {
+  getDefaultTahunPelajaran,
+  getDefaultSemester,
+  getDaftarTahunPelajaran,
+  extractTpIdsFromNilaiRows,
+  buildCapaianKompetensiFromNilaiMapel,
+  groupMapelForRapor,
+  fetchAllNilaiForRapor,
+} from '../utils/nilaiHelper';
 
 export default function RaporSiswa() {
   const [isLoading, setIsLoading] = useState(false);
   const [userData, setUserData] = useState(null);
-  
-  const currentYear = new Date().getFullYear();
-  const defaultTahun = new Date().getMonth() >= 6 ? `${currentYear}/${currentYear + 1}` : `${currentYear - 1}/${currentYear}`;
-  
+
+  const defaultTahun = getDefaultTahunPelajaran();
+  const defaultSemester = getDefaultSemester();
+  const tahunOptions = useMemo(() => getDaftarTahunPelajaran(2023), []);
+
   const [filterTahun, setFilterTahun] = useState(defaultTahun);
-  const [filterSemester, setFilterSemester] = useState('Ganjil');
+  const [filterSemester, setFilterSemester] = useState(defaultSemester);
   
   const [raporData, setRaporData] = useState(null);
 
@@ -43,31 +53,23 @@ export default function RaporSiswa() {
       // 4. Fetch Mapel
       const { data: mapelData } = await supabase.from('data_mapel').select('*').order('urutan', { ascending: true });
       
-      // 5. Fetch Nilai
-      const { data: nilaiData } = await supabase.from('nilai_siswa').select('*')
-        .eq('nipd', nipd).eq('tahun_ajaran', filterTahun).eq('semester', filterSemester);
-        
-      // 6. Fetch TP
-      const tpIds = [];
-      nilaiData?.forEach(n => {
-        if (n.id_tujuan_pembelajaran) {
-          try {
-            const parsed = JSON.parse(n.id_tujuan_pembelajaran);
-            const combined = [...(parsed.optimal || []), ...(parsed.peningkatan || [])];
-            combined.forEach(id => tpIds.push(String(id)));
-          } catch(e) {
-            n.id_tujuan_pembelajaran.split(',').forEach(id => tpIds.push(id.trim()));
-          }
-        }
+      // 5. Fetch Nilai (paginated + trim nipd)
+      const nilaiData = await fetchAllNilaiForRapor(supabase, {
+        nipds: [nipd],
+        tahunAjaran: filterTahun,
+        semester: filterSemester,
       });
-      
+        
+      // 6. Fetch TP (membaca kolom `id_tujuan_pemb` format JSON { optimal, peningkatan } maupun fallback lama)
+      const tpIds = extractTpIdsFromNilaiRows(nilaiData);
+
       let tpData = [];
       if (tpIds.length > 0) {
-        const { data } = await supabase.from('tujuan_pembelajaran').select('id, tujuan_pembelajaran').in('id', [...new Set(tpIds)]);
+        const { data } = await supabase.from('tujuan_pembelajaran').select('id, tujuan_pembelajaran').in('id', tpIds);
         tpData = data || [];
       }
       
-      // 7. Fetch Ekskul, Koku, Presensi, Catatan
+      // 7. Fetch Ekskul, Koku, Presensi (via nipd), Catatan
       const { data: ekskulData } = await supabase.from('anggota_ekskul')
         .select(`siswa_id, predikat, deskripsi, data_ekskul!inner ( nama_ekskul, tahun_ajaran, semester )`)
         .eq('siswa_id', siswaId)
@@ -81,8 +83,8 @@ export default function RaporSiswa() {
         .eq('data_kokurikuler.semester', filterSemester);
         
       const { data: presensiData } = await supabase.from('presensi_siswa')
-        .select('siswa_id, status')
-        .eq('siswa_id', siswaId).eq('tahun_ajaran', filterTahun).eq('semester', filterSemester);
+        .select('nipd, status')
+        .eq('nipd', nipd).eq('tahun_ajaran', filterTahun).eq('semester', filterSemester);
         
       const { data: catatanData } = await supabase.from('catatan_wali')
         .select('*')
@@ -115,52 +117,32 @@ export default function RaporSiswa() {
       const nilaiMapel = nilaiSiswa.filter(n => String(n.id_mapel) === String(m.id));
       let total = 0;
       let count = 0;
-      let tpsOptimal = [];
-      let tpsPeningkatan = [];
 
-      ['Tugas 1', 'Tugas 2', 'Tugas 3', 'Tugas 4', 'Tugas', 'PTS', 'PAS'].forEach(jenis => {
-        const n = nilaiMapel.find(x => x.jenis_nilai === jenis);
-        if (n && n.nilai_siswa !== null) {
+      const slotGroups = [
+        ['Tugas 1'],
+        ['Tugas 2'],
+        ['Tugas 3'],
+        ['Tugas 4'],
+        ['Tugas'],
+        ['PTS', 'PSTS'],
+        ['PAS', 'PAT', 'PSAS', 'PSAT', 'PSAJ'],
+      ];
+
+      slotGroups.forEach(aliases => {
+        const n = nilaiMapel.find(x => aliases.includes(x.jenis_nilai));
+        if (n && n.nilai_siswa !== null && n.nilai_siswa !== undefined && n.nilai_siswa !== '') {
           total += Number(n.nilai_siswa);
           count++;
-        }
-        if (n && n.id_tujuan_pembelajaran) {
-          try {
-            const parsed = JSON.parse(n.id_tujuan_pembelajaran);
-            (parsed.optimal || []).forEach(id => {
-              const tpObj = tpData?.find(t => String(t.id) === String(id));
-              if (tpObj && !tpsOptimal.includes(tpObj.tujuan_pembelajaran)) tpsOptimal.push(tpObj.tujuan_pembelajaran);
-            });
-            (parsed.peningkatan || []).forEach(id => {
-              const tpObj = tpData?.find(t => String(t.id) === String(id));
-              if (tpObj && !tpsPeningkatan.includes(tpObj.tujuan_pembelajaran)) tpsPeningkatan.push(tpObj.tujuan_pembelajaran);
-            });
-          } catch(e) {
-            // fallback old comma separated
-            const ids = n.id_tujuan_pembelajaran.split(',');
-            ids.forEach(id => {
-              const tpObj = tpData?.find(t => String(t.id) === String(id.trim()));
-              if (tpObj && !tpsOptimal.includes(tpObj.tujuan_pembelajaran)) tpsOptimal.push(tpObj.tujuan_pembelajaran);
-            });
-          }
         }
       });
 
       const nilaiAkhir = count > 0 ? Math.round(total / count) : null;
-      
-      let capaian_kompetensi = '';
-      if (tpsOptimal.length > 0) {
-        capaian_kompetensi += `Mencapai Kompetensi dengan sangat baik dalam hal ${tpsOptimal.join(', ')}. `;
-      }
-      if (tpsPeningkatan.length > 0) {
-        capaian_kompetensi += `Perlu peningkatan dalam hal ${tpsPeningkatan.join(', ')}.`;
-      }
+      const capaian_kompetensi = buildCapaianKompetensiFromNilaiMapel(nilaiMapel, tpData);
 
-      return { ...m, nilai_akhir: nilaiAkhir, capaian_kompetensi: capaian_kompetensi.trim() || '-' };
+      return { ...m, nilai_akhir: nilaiAkhir, capaian_kompetensi: capaian_kompetensi || '-' };
     });
 
-    const mapelWajib = mapelWithNilai.filter(m => m.kelompok?.toLowerCase().includes('wajib') || !m.kelompok || m.kelompok === 'A' || m.kelompok === 'B');
-    const mapelPilihan = mapelWithNilai.filter(m => m.kelompok?.toLowerCase().includes('pilihan') || m.kelompok === 'C');
+    const { mapelGroups, mapelWajib, mapelPilihan } = groupMapelForRapor(mapelWithNilai);
 
     const formatEkskul = (ekskulData || []).map(e => {
       let desc = e.deskripsi || '';
@@ -178,9 +160,10 @@ export default function RaporSiswa() {
 
     const presensi = { sakit: 0, izin: 0, alpha: 0 };
     (presensiData || []).forEach(p => {
-      if (p.status === 'Sakit') presensi.sakit++;
-      if (p.status === 'Izin') presensi.izin++;
-      if (p.status === 'Alpha') presensi.alpha++;
+      const st = String(p.status || '').trim().toLowerCase();
+      if (st === 'sakit') presensi.sakit++;
+      if (st === 'izin') presensi.izin++;
+      if (st === 'alpha' || st === 'alpa') presensi.alpha++;
     });
 
     return {
@@ -191,6 +174,7 @@ export default function RaporSiswa() {
       kepalaSekolah: { nama: lembagaData?.kepala_sekolah, nip: lembagaData?.nip_kepsek },
       tahunAjaran: filterTahun,
       semester: filterSemester,
+      mapelGroups,
       mapelWajib,
       mapelPilihan,
       ekskul: formatEkskul,
@@ -229,9 +213,9 @@ export default function RaporSiswa() {
                 onChange={(e) => {setFilterTahun(e.target.value); setRaporData(null);}}
                 className="w-full min-w-0 px-2 sm:px-4 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-orange-500 outline-none text-sm font-semibold text-gray-700 text-ellipsis overflow-hidden"
               >
-                <option value={`${currentYear - 1}/${currentYear}`}>{currentYear - 1}/{currentYear}</option>
-                <option value={`${currentYear}/${currentYear + 1}`}>{currentYear}/{currentYear + 1}</option>
-                <option value={`${currentYear + 1}/${currentYear + 2}`}>{currentYear + 1}/{currentYear + 2}</option>
+                {tahunOptions.map((tp) => (
+                  <option key={tp} value={tp}>{tp}</option>
+                ))}
               </select>
             </div>
             <button 
@@ -290,22 +274,45 @@ export default function RaporSiswa() {
                   {/* Summary of Nilai */}
                   <h4 className="font-bold mb-3 border-l-4 border-orange-500 pl-3">Ringkasan Nilai Akhir</h4>
                   <div className="overflow-x-auto custom-scrollbar mb-8 w-full">
-                    <table className="w-full min-w-max border-collapse border border-gray-300 text-sm">
+                    <table className="w-full border-collapse border border-gray-300 text-sm">
                     <thead className="bg-gray-100">
                       <tr>
                         <th className="border border-gray-300 px-4 py-2 w-10 text-center">No</th>
-                        <th className="border border-gray-300 px-4 py-2 text-left">Mata Pelajaran</th>
+                        <th className="border border-gray-300 px-4 py-2 text-left min-w-[180px]">Mata Pelajaran</th>
                         <th className="border border-gray-300 px-4 py-2 w-24 text-center">Nilai Akhir</th>
+                        <th className="border border-gray-300 px-4 py-2 text-left min-w-[260px]">Capaian Kompetensi</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {raporData.mapelWajib?.map((m, i) => (
-                        <tr key={i} className="hover:bg-gray-50">
-                          <td className="border border-gray-300 px-4 py-2 text-center">{i + 1}</td>
-                          <td className="border border-gray-300 px-4 py-2 font-medium">{m.nama_mapel}</td>
-                          <td className="border border-gray-300 px-4 py-2 text-center font-bold text-orange-600">{m.nilai_akhir || '-'}</td>
+                      {(raporData.mapelGroups || []).length > 0 ? (
+                        raporData.mapelGroups.map((group, gIdx) => (
+                          <React.Fragment key={`grp-${group.kelompok}-${gIdx}`}>
+                            <tr className="bg-gray-50 font-bold text-xs text-gray-600">
+                              <td colSpan={4} className="border border-gray-300 px-4 py-1.5">
+                                {group.kelompok}
+                              </td>
+                            </tr>
+                            {group.items.map((m, i) => (
+                              <tr key={`m-${m.id || i}`} className="hover:bg-gray-50">
+                                <td className="border border-gray-300 px-4 py-2 text-center align-top">{i + 1}</td>
+                                <td className="border border-gray-300 px-4 py-2 font-medium align-top">{m.nama_mapel}</td>
+                                <td className="border border-gray-300 px-4 py-2 text-center font-bold text-orange-600 align-top">
+                                  {m.nilai_akhir !== null && m.nilai_akhir !== undefined ? m.nilai_akhir : '-'}
+                                </td>
+                                <td className="border border-gray-300 px-4 py-2 text-gray-700 text-xs leading-relaxed align-top">
+                                  {m.capaian_kompetensi || '-'}
+                                </td>
+                              </tr>
+                            ))}
+                          </React.Fragment>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan={4} className="border border-gray-300 px-4 py-3 text-center italic text-gray-400">
+                            Tidak ada data mata pelajaran
+                          </td>
                         </tr>
-                      ))}
+                      )}
                     </tbody>
                   </table>
                   </div>
@@ -334,7 +341,7 @@ export default function RaporSiswa() {
                   </div>
                   
                   <div className="text-center mt-10">
-                     <p className="text-gray-500 text-sm mb-4">Laporan Hasil Belajar ini hanya dapat dilihat (dibaca). Untuk mendapatkan dokumen cetak resmi, silakan hubungi Wali Kelas Anda.</p>
+                     <p className="text-gray-500 text-sm mb-4">Laporan Hasil Belajar ini hanya dapat dilihat (dibaca). Untuk mendapatkan dokumen cetak resmi, silakan hubungi Wali Kelas kamu.</p>
                   </div>
                 </div>
              </div>
@@ -344,7 +351,7 @@ export default function RaporSiswa() {
             <div className="bg-white p-12 rounded-2xl border border-gray-100 text-center shadow-sm">
               <Award size={64} className="mx-auto text-gray-200 mb-4" />
               <h3 className="text-lg font-bold text-gray-700">Pilih Periode Rapor</h3>
-              <p className="text-gray-500 mt-2 max-w-md mx-auto">Silakan pilih Tahun Pelajaran dan Semester, lalu klik tombol "Tampilkan Rapor" untuk melihat hasil evaluasi belajar Anda.</p>
+              <p className="text-gray-500 mt-2 max-w-md mx-auto">Silakan pilih Tahun Pelajaran dan Semester, lalu klik tombol "Tampilkan Rapor" untuk melihat hasil evaluasi belajar kamu.</p>
             </div>
           )
         )}

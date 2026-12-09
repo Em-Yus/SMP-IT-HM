@@ -137,7 +137,7 @@ export const sendAnnouncementPushNotification = async ({
       // Ambil daftar siswa untuk menyaring NIPD sesuai target kelas/siswa spesifik
       const { data: allSiswa } = await supabase.from('data_siswa').select('id, nama, nipd, nisn, kelas');
       const matchingSiswa = (allSiswa || []).filter((s: any) => isPengumumanVisibleForSiswa(target, s));
-      const targetNipds = matchingSiswa.map((s: any) => s.nipd).filter(Boolean);
+      const targetNipds = [...new Set(matchingSiswa.map((s: any) => s.nipd).filter(Boolean))];
 
       if (targetNipds.length === 0) {
         console.log('Tidak ada siswa yang cocok dengan target pengumuman:', target);
@@ -176,8 +176,9 @@ export const sendAnnouncementPushNotification = async ({
           route: isGuru ? '/pengumuman' : '/(tabs)/pengumuman',
           type: 'pengumuman',
         },
-        channelId: 'pengumuman-channel',
+        channelId: 'pengumuman-channel-v2',
         priority: 'high',
+        ttl: 3600,
         _displayInForeground: true,
       };
     });

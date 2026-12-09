@@ -1,17 +1,34 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabaseClient';
 import { QRCodeSVG } from 'qrcode.react';
-import { QrCode, Printer, DoorOpen, LogIn, LogOut, BookOpen, School, Filter, Download, ShieldAlert, DollarSign } from 'lucide-react';
+import {
+  QrCode,
+  Printer,
+  School,
+  Filter,
+  ShieldAlert,
+  DollarSign,
+  CheckSquare,
+  Square,
+  Building,
+  BookOpen,
+  RotateCcw,
+} from 'lucide-react';
 import Swal from 'sweetalert2';
 
 export default function CetakQrPresensiGuru() {
   const navigate = useNavigate();
   const [kelasList, setKelasList] = useState([]);
+  const [ruangList, setRuangList] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isAuthorized, setIsAuthorized] = useState(null);
   const [activeTab, setActiveTab] = useState('semua'); // 'semua' | 'kehadiran' | 'kbm'
   const [dataLembaga, setDataLembaga] = useState(null);
+
+  // State Filter Ceklis Beberapa Ruangan & Kelas
+  const [selectedRuangIds, setSelectedRuangIds] = useState([]);
+  const [selectedKelasIds, setSelectedKelasIds] = useState([]);
 
   useEffect(() => {
     checkRoleAndFetch();
@@ -56,20 +73,28 @@ export default function CetakQrPresensiGuru() {
         return;
       }
 
-      // If authorized, fetch data
-      const { data: lembaga } = await supabase.from('data_lembaga').select('*').limit(1).maybeSingle();
-      if (lembaga) setDataLembaga(lembaga);
+      // If authorized, fetch data lembaga, kelas, dan ruang secara paralel
+      const [lembagaRes, kelasRes, ruangRes] = await Promise.all([
+        supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
+        supabase.from('data_kelas').select('*, data_ruang(id, kode_ruang, nama_ruang)').order('nama_kelas', { ascending: true }),
+        supabase.from('data_ruang').select('*').order('nama_ruang', { ascending: true }),
+      ]);
 
-      const { data: kelas, error } = await supabase
-        .from('data_kelas')
-        .select('*')
-        .order('nama_kelas', { ascending: true });
+      if (lembagaRes.data) setDataLembaga(lembagaRes.data);
+      if (kelasRes.error) throw kelasRes.error;
 
-      if (error) throw error;
-      setKelasList(kelas || []);
+      const fetchedKelas = kelasRes.data || [];
+      const fetchedRuang = ruangRes.data || [];
+
+      setKelasList(fetchedKelas);
+      setRuangList(fetchedRuang);
+
+      // Default: ceklis semua ruangan dan semua kelas
+      setSelectedRuangIds(fetchedRuang.map(r => r.id));
+      setSelectedKelasIds(fetchedKelas.map(k => k.id));
     } catch (err) {
       console.error('Error fetching data:', err);
-      Swal.fire({ icon: 'error', title: 'Gagal', text: 'Gagal memuat data kelas.' });
+      Swal.fire({ icon: 'error', title: 'Gagal', text: 'Gagal memuat data ruangan dan kelas.' });
     } finally {
       setIsLoading(false);
     }
@@ -79,11 +104,125 @@ export default function CetakQrPresensiGuru() {
     window.print();
   };
 
+  // Pemetaan Ruangan Kantor (untuk QR Kehadiran Masuk / Pulang) vs Ruangan Kelas
+  const { officeRuangIds, ruangToKelasIdsMap } = useMemo(() => {
+    const map = {};
+    kelasList.forEach(k => {
+      if (k.ruang_id) {
+        if (!map[k.ruang_id]) map[k.ruang_id] = [];
+        map[k.ruang_id].push(k.id);
+      }
+    });
+
+    const offIds = ruangList
+      .filter(r => {
+        const hasLinkedClass = Array.isArray(map[r.id]) && map[r.id].length > 0;
+        const nameLower = (r.nama_ruang || '').toLowerCase();
+        return !hasLinkedClass && (nameLower.includes('kantor') || nameLower.includes('teras') || nameLower.includes('guru') || nameLower.includes('gerbang'));
+      })
+      .map(r => r.id);
+
+    return { officeRuangIds: offIds, ruangToKelasIdsMap: map };
+  }, [ruangList, kelasList]);
+
+  // Toggle ceklis 1 Ruangan (sinkron dengan kelas yang menempati ruangan tersebut)
+  const handleToggleRuang = (ruangId) => {
+    const isCurrentlySelected = selectedRuangIds.includes(ruangId);
+    const linkedKelasIds = ruangToKelasIdsMap[ruangId] || [];
+
+    if (isCurrentlySelected) {
+      setSelectedRuangIds(prev => prev.filter(id => id !== ruangId));
+      if (linkedKelasIds.length > 0) {
+        setSelectedKelasIds(prev => prev.filter(kId => !linkedKelasIds.includes(kId)));
+      }
+    } else {
+      setSelectedRuangIds(prev => [...prev, ruangId]);
+      if (linkedKelasIds.length > 0) {
+        setSelectedKelasIds(prev => Array.from(new Set([...prev, ...linkedKelasIds])));
+      }
+    }
+  };
+
+  // Toggle ceklis 1 Kelas (sinkron dengan ruang_id kelas tersebut)
+  const handleToggleKelas = (kelasObj) => {
+    const kelasId = kelasObj.id;
+    const ruangId = kelasObj.ruang_id;
+    const isCurrentlySelected = selectedKelasIds.includes(kelasId);
+
+    if (isCurrentlySelected) {
+      const nextKelasIds = selectedKelasIds.filter(id => id !== kelasId);
+      setSelectedKelasIds(nextKelasIds);
+      if (ruangId) {
+        const siblingKelasIds = ruangToKelasIdsMap[ruangId] || [];
+        const anySiblingStillSelected = siblingKelasIds.some(id => nextKelasIds.includes(id));
+        if (!anySiblingStillSelected) {
+          setSelectedRuangIds(prev => prev.filter(rId => rId !== ruangId));
+        }
+      }
+    } else {
+      setSelectedKelasIds(prev => [...prev, kelasId]);
+      if (ruangId && !selectedRuangIds.includes(ruangId)) {
+        setSelectedRuangIds(prev => [...prev, ruangId]);
+      }
+    }
+  };
+
+  const handleSelectAllRuang = () => {
+    const allRIds = ruangList.map(r => r.id);
+    setSelectedRuangIds(allRIds);
+    // Ikut ceklis semua kelas yang berada di dalam ruangan
+    const linkedKIds = kelasList.filter(k => k.ruang_id && allRIds.includes(k.ruang_id)).map(k => k.id);
+    setSelectedKelasIds(prev => Array.from(new Set([...prev, ...linkedKIds])));
+  };
+
+  const handleClearAllRuang = () => {
+    setSelectedRuangIds([]);
+    // Kosongkan juga kelas yang terhubung ke ruangan
+    const linkedKIds = kelasList.filter(k => k.ruang_id).map(k => k.id);
+    setSelectedKelasIds(prev => prev.filter(id => !linkedKIds.includes(id)));
+  };
+
+  const handleSelectAllKelas = () => {
+    setSelectedKelasIds(kelasList.map(k => k.id));
+    const kRuangIds = kelasList.map(k => k.ruang_id).filter(Boolean);
+    setSelectedRuangIds(prev => Array.from(new Set([...prev, ...kRuangIds])));
+  };
+
+  const handleClearAllKelas = () => {
+    const kRuangIds = kelasList.map(k => k.ruang_id).filter(Boolean);
+    setSelectedKelasIds([]);
+    setSelectedRuangIds(prev => prev.filter(rId => !kRuangIds.includes(rId)));
+  };
+
+  const handleResetAllFilters = () => {
+    setSelectedRuangIds(ruangList.map(r => r.id));
+    setSelectedKelasIds(kelasList.map(k => k.id));
+    setActiveTab('semua');
+  };
+
+  // Cari ruangan Teras Kantor & Kantor (jika ada di data_ruang)
+  const terasKantorRuang = useMemo(
+    () => ruangList.find(r => (r.nama_ruang || '').toLowerCase().includes('teras')),
+    [ruangList]
+  );
+  const dalamKantorRuang = useMemo(
+    () =>
+      ruangList.find(r => {
+        const lower = (r.nama_ruang || '').toLowerCase();
+        return lower === 'kantor' || (lower.includes('kantor') && !lower.includes('teras') && !lower.includes('mdta'));
+      }),
+    [ruangList]
+  );
+
   // Generate All QR Item definitions
   const qrKehadiranMasuk = {
     id: 'kehadiran-masuk',
     title: 'ABSEN KEHADIRAN: MASUK',
-    posisi: 'Ditempel di LUAR PINTU Gerbang / Kantor',
+    posisi: terasKantorRuang
+      ? `Ditempel di LUAR PINTU Gerbang / ${terasKantorRuang.nama_ruang}`
+      : 'Ditempel di LUAR PINTU Gerbang / Kantor',
+    nama_ruang: terasKantorRuang?.nama_ruang || 'Teras Kantor',
+    ruang_id: terasKantorRuang?.id || null,
     deskripsi: 'Scan saat baru tiba di sekolah untuk mendapatkan honor kehadiran Rp 5.000 (Wajib s/d 08:00)',
     type: 'GURU_KEHADIRAN',
     action: 'MASUK',
@@ -99,7 +238,11 @@ export default function CetakQrPresensiGuru() {
   const qrKehadiranPulang = {
     id: 'kehadiran-pulang',
     title: 'ABSEN KEHADIRAN: PULANG',
-    posisi: 'Ditempel di DALAM Ruang Guru / Kantor',
+    posisi: dalamKantorRuang
+      ? `Ditempel di DALAM Ruang Guru / ${dalamKantorRuang.nama_ruang}`
+      : 'Ditempel di DALAM Ruang Guru / Kantor',
+    nama_ruang: dalamKantorRuang?.nama_ruang || 'Kantor',
+    ruang_id: dalamKantorRuang?.id || null,
     deskripsi: 'Scan saat selesai jam kerja sebelum meninggalkan sekolah (Wajib mulai 13:00)',
     type: 'GURU_KEHADIRAN',
     action: 'PULANG',
@@ -112,54 +255,80 @@ export default function CetakQrPresensiGuru() {
     })
   };
 
-  const qrKbmList = kelasList.flatMap((k) => [
-    {
-      id: `kbm-masuk-${k.id}`,
-      title: `KBM MASUK: KELAS ${k.nama_kelas}`,
-      posisi: `Ditempel di LUAR PINTU Kelas ${k.nama_kelas}`,
-      deskripsi: `Scan oleh Guru Mapel / Guru Pengganti saat MASUK memulai jam pelajaran (${k.nama_kelas})`,
-      type: 'GURU_KBM',
-      action: 'MASUK',
-      kelas_id: k.id,
-      nama_kelas: k.nama_kelas,
-      color: '#d97706',
-      payload: JSON.stringify({
-        app: 'SMPITHM',
+  const allKehadiranQrs = [qrKehadiranMasuk, qrKehadiranPulang];
+
+  // Filter Kehadiran berdasarkan ceklis Ruangan Kantor
+  const filteredKehadiranQrs = allKehadiranQrs.filter(item => {
+    if (officeRuangIds.length === 0) return true;
+    if (item.ruang_id) {
+      return selectedRuangIds.includes(item.ruang_id);
+    }
+    return officeRuangIds.some(id => selectedRuangIds.includes(id));
+  });
+
+  const allQrKbmList = kelasList.flatMap((k) => {
+    const namaRuang = k.data_ruang?.nama_ruang || ruangList.find(r => r.id === k.ruang_id)?.nama_ruang || '';
+    const infoRuang = namaRuang ? ` (${namaRuang})` : '';
+    return [
+      {
+        id: `kbm-masuk-${k.id}`,
+        title: `KBM MASUK: KELAS ${k.nama_kelas}`,
+        posisi: `Ditempel di LUAR PINTU Kelas ${k.nama_kelas}${infoRuang}`,
+        deskripsi: `Scan oleh Guru Mapel / Guru Pengganti saat MASUK memulai jam pelajaran (${k.nama_kelas})`,
         type: 'GURU_KBM',
         action: 'MASUK',
         kelas_id: k.id,
+        ruang_id: k.ruang_id,
         nama_kelas: k.nama_kelas,
-        posisi: `Luar Pintu Kelas ${k.nama_kelas}`
-      })
-    },
-    {
-      id: `kbm-keluar-${k.id}`,
-      title: `KBM KELUAR: KELAS ${k.nama_kelas}`,
-      posisi: `Ditempel di DALAM RUANG Kelas ${k.nama_kelas}`,
-      deskripsi: `Scan oleh Guru Mapel / Pengganti saat SELESAI mengajar sebelum keluar dari kelas (${k.nama_kelas})`,
-      type: 'GURU_KBM',
-      action: 'KELUAR',
-      kelas_id: k.id,
-      nama_kelas: k.nama_kelas,
-      color: '#7c3aed',
-      payload: JSON.stringify({
-        app: 'SMPITHM',
+        nama_ruang: namaRuang,
+        color: '#d97706',
+        payload: JSON.stringify({
+          app: 'SMPITHM',
+          type: 'GURU_KBM',
+          action: 'MASUK',
+          kelas_id: k.id,
+          nama_kelas: k.nama_kelas,
+          posisi: `Luar Pintu Kelas ${k.nama_kelas}`
+        })
+      },
+      {
+        id: `kbm-keluar-${k.id}`,
+        title: `KBM KELUAR: KELAS ${k.nama_kelas}`,
+        posisi: `Ditempel di DALAM RUANG Kelas ${k.nama_kelas}${infoRuang}`,
+        deskripsi: `Scan oleh Guru Mapel / Pengganti saat SELESAI mengajar sebelum keluar dari kelas (${k.nama_kelas})`,
         type: 'GURU_KBM',
         action: 'KELUAR',
         kelas_id: k.id,
+        ruang_id: k.ruang_id,
         nama_kelas: k.nama_kelas,
-        posisi: `Dalam Ruang Kelas ${k.nama_kelas}`
-      })
-    }
-  ]);
+        nama_ruang: namaRuang,
+        color: '#7c3aed',
+        payload: JSON.stringify({
+          app: 'SMPITHM',
+          type: 'GURU_KBM',
+          action: 'KELUAR',
+          kelas_id: k.id,
+          nama_kelas: k.nama_kelas,
+          posisi: `Dalam Ruang Kelas ${k.nama_kelas}`
+        })
+      }
+    ];
+  });
+
+  // Filter QR KBM berdasarkan ceklis Kelas & Ruangan
+  const filteredQrKbmList = allQrKbmList.filter(item => {
+    const isKelasChecked = selectedKelasIds.includes(item.kelas_id);
+    const isRuangChecked = item.ruang_id ? selectedRuangIds.includes(item.ruang_id) : true;
+    return isKelasChecked && isRuangChecked;
+  });
 
   let displayedQrs = [];
   if (activeTab === 'semua') {
-    displayedQrs = [qrKehadiranMasuk, qrKehadiranPulang, ...qrKbmList];
+    displayedQrs = [...filteredKehadiranQrs, ...filteredQrKbmList];
   } else if (activeTab === 'kehadiran') {
-    displayedQrs = [qrKehadiranMasuk, qrKehadiranPulang];
+    displayedQrs = filteredKehadiranQrs;
   } else if (activeTab === 'kbm') {
-    displayedQrs = qrKbmList;
+    displayedQrs = filteredQrKbmList;
   }
 
   if (isLoading) {
@@ -201,35 +370,211 @@ export default function CetakQrPresensiGuru() {
             Cetak stiker QR Code resmi untuk ditempel di pintu gerbang/kantor (Kehadiran) dan di setiap pintu kelas (KBM Mengajar).
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handleResetAllFilters}
+            className="flex items-center gap-1.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-xs transition"
+            title="Reset Semua Filter"
+          >
+            <RotateCcw size={15} /> Reset Filter
+          </button>
           <button
             onClick={handlePrint}
-            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl font-bold shadow-lg shadow-emerald-600/20 transition"
+            disabled={displayedQrs.length === 0}
+            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl font-bold shadow-lg shadow-emerald-600/20 transition"
           >
-            <Printer size={18} /> Cetak Semua QR (Print A4)
+            <Printer size={18} /> Cetak QR Terpilih ({displayedQrs.length})
           </button>
         </div>
       </div>
 
-      {/* Tabs Filter (Hidden on Print) */}
+      {/* Panel Filter Ceklis Beberapa Ruangan & Kelas (Hidden on Print) */}
+      <div className="print:hidden bg-white border border-gray-200 rounded-2xl p-4 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
+          <div className="flex items-center gap-2">
+            <Filter size={16} className="text-primary" />
+            <h3 className="text-sm font-bold text-gray-800">
+              Filter Ceklis Ruangan & Kelas yang Akan Dicetak
+            </h3>
+          </div>
+          <span className="text-xs font-bold text-primary bg-blue-50 border border-blue-200 px-3 py-1 rounded-full">
+            Menampilkan {displayedQrs.length} Stiker QR Code
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* 1. Filter Ceklis Ruangan */}
+          <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Building size={15} className="text-indigo-600" />
+                <span className="text-xs font-extrabold text-gray-800 uppercase tracking-wide">
+                  Ceklis Ruangan ({selectedRuangIds.length}/{ruangList.length})
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleSelectAllRuang}
+                  className="px-2.5 py-1 text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg border border-indigo-200 transition"
+                >
+                  Pilih Semua
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearAllRuang}
+                  className="px-2.5 py-1 text-[11px] font-bold bg-white hover:bg-gray-100 text-gray-600 rounded-lg border border-gray-200 transition"
+                >
+                  Kosongkan
+                </button>
+              </div>
+            </div>
+
+            {ruangList.length === 0 ? (
+              <p className="text-xs text-gray-400 italic py-2">Belum ada data ruangan.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto pr-1">
+                {ruangList.map((r) => {
+                  const isChecked = selectedRuangIds.includes(r.id);
+                  const linkedKelasNames = kelasList
+                    .filter((k) => k.ruang_id === r.id)
+                    .map((k) => k.nama_kelas)
+                    .join(', ');
+                  const isOffice = officeRuangIds.includes(r.id);
+
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => handleToggleRuang(r.id)}
+                      className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs transition cursor-pointer ${
+                        isChecked
+                          ? 'bg-indigo-600 border-indigo-600 text-white font-bold shadow-xs'
+                          : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50 font-medium'
+                      }`}
+                    >
+                      {isChecked ? (
+                        <CheckSquare size={14} className="text-white shrink-0" />
+                      ) : (
+                        <Square size={14} className="text-gray-400 shrink-0" />
+                      )}
+                      <span>{r.nama_ruang}</span>
+                      {linkedKelasNames ? (
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                            isChecked ? 'bg-white/20 text-white' : 'bg-indigo-50 text-indigo-700'
+                          }`}
+                        >
+                          {linkedKelasNames}
+                        </span>
+                      ) : isOffice ? (
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                            isChecked ? 'bg-amber-300/25 text-amber-100' : 'bg-emerald-50 text-emerald-700'
+                          }`}
+                        >
+                          Kehadiran
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 2. Filter Ceklis Kelas */}
+          <div className="bg-amber-50/40 border border-amber-200/80 rounded-xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <BookOpen size={15} className="text-amber-600" />
+                <span className="text-xs font-extrabold text-gray-800 uppercase tracking-wide">
+                  Ceklis Kelas ({selectedKelasIds.length}/{kelasList.length})
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleSelectAllKelas}
+                  className="px-2.5 py-1 text-[11px] font-bold bg-amber-100/80 hover:bg-amber-200/70 text-amber-900 rounded-lg border border-amber-300 transition"
+                >
+                  Pilih Semua
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearAllKelas}
+                  className="px-2.5 py-1 text-[11px] font-bold bg-white hover:bg-gray-100 text-gray-600 rounded-lg border border-gray-200 transition"
+                >
+                  Kosongkan
+                </button>
+              </div>
+            </div>
+
+            {kelasList.length === 0 ? (
+              <p className="text-xs text-gray-400 italic py-2">Belum ada data kelas.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto pr-1">
+                {kelasList.map((k) => {
+                  const isChecked = selectedKelasIds.includes(k.id);
+                  const namaRuang =
+                    k.data_ruang?.nama_ruang ||
+                    ruangList.find((r) => r.id === k.ruang_id)?.nama_ruang ||
+                    '';
+
+                  return (
+                    <button
+                      key={k.id}
+                      type="button"
+                      onClick={() => handleToggleKelas(k)}
+                      className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs transition cursor-pointer ${
+                        isChecked
+                          ? 'bg-amber-600 border-amber-600 text-white font-bold shadow-xs'
+                          : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50 font-medium'
+                      }`}
+                    >
+                      {isChecked ? (
+                        <CheckSquare size={14} className="text-white shrink-0" />
+                      ) : (
+                        <Square size={14} className="text-gray-400 shrink-0" />
+                      )}
+                      <span>Kelas {k.nama_kelas}</span>
+                      {namaRuang && (
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                            isChecked ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600'
+                          }`}
+                        >
+                          {namaRuang}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Tabs Filter Kategori QR (Hidden on Print) */}
       <div className="print:hidden flex flex-wrap gap-2 border-b border-gray-200 pb-3">
         <button
           onClick={() => setActiveTab('semua')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition ${activeTab === 'semua' ? 'bg-primary text-white shadow-md' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
         >
-          Semua QR ({2 + qrKbmList.length})
+          Semua QR Terpilih ({filteredKehadiranQrs.length + filteredQrKbmList.length})
         </button>
         <button
           onClick={() => setActiveTab('kehadiran')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition ${activeTab === 'kehadiran' ? 'bg-primary text-white shadow-md' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
         >
-          QR Kehadiran Sekolah (2)
+          QR Kehadiran Sekolah ({filteredKehadiranQrs.length})
         </button>
         <button
           onClick={() => setActiveTab('kbm')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition ${activeTab === 'kbm' ? 'bg-primary text-white shadow-md' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
         >
-          QR KBM Kelas ({qrKbmList.length})
+          QR KBM Kelas ({filteredQrKbmList.length})
         </button>
       </div>
 
@@ -248,63 +593,73 @@ export default function CetakQrPresensiGuru() {
       </div>
 
       {/* QR Code Cards Grid (Designed for Screen & Print) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 print:grid-cols-2 print:gap-4 print:m-0">
-        {displayedQrs.map((item) => (
-          <div
-            key={item.id}
-            className="bg-white rounded-3xl border-2 border-gray-800 p-6 flex flex-col items-center text-center shadow-md print:shadow-none print:rounded-2xl print:border-2 print:border-black print:p-4 print:break-inside-avoid relative overflow-hidden"
-          >
-            {/* Header Badge */}
-            <div className="flex items-center gap-2 mb-3">
-              {dataLembaga?.logo_url && (
-                <img
-                  src={dataLembaga.logo_url}
-                  alt="Logo"
-                  className="w-8 h-8 object-contain"
-                  onError={(e) => { e.target.style.display = 'none'; }}
+      {displayedQrs.length === 0 ? (
+        <div className="print:hidden bg-white rounded-2xl border border-dashed border-gray-300 p-12 text-center space-y-2">
+          <QrCode size={40} className="text-gray-300 mx-auto" />
+          <h4 className="text-sm font-bold text-gray-700">Tidak Ada QR Code yang Terpilih</h4>
+          <p className="text-xs text-gray-500">
+            Silakan ceklis minimal satu <b>Ruangan</b> atau <b>Kelas</b> pada panel filter di atas untuk menampilkan dan mencetak stiker QR Code.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 print:grid-cols-2 print:gap-4 print:m-0">
+          {displayedQrs.map((item) => (
+            <div
+              key={item.id}
+              className="bg-white rounded-3xl border-2 border-gray-800 p-6 flex flex-col items-center text-center shadow-md print:shadow-none print:rounded-2xl print:border-2 print:border-black print:p-4 print:break-inside-avoid relative overflow-hidden"
+            >
+              {/* Header Badge */}
+              <div className="flex items-center gap-2 mb-3">
+                {dataLembaga?.logo_url && (
+                  <img
+                    src={dataLembaga.logo_url}
+                    alt="Logo"
+                    className="w-8 h-8 object-contain"
+                    onError={(e) => { e.target.style.display = 'none'; }}
+                  />
+                )}
+                <div>
+                  <h4 className="text-xs font-black tracking-wider uppercase text-gray-900">{dataLembaga?.nama_lembaga || 'SMP IT HIDAYATUL MUBTADI-IEN'}</h4>
+                  <p className="text-[9px] text-gray-500 font-medium">Sistem Presensi Digital Guru</p>
+                </div>
+              </div>
+
+              {/* Title Banner */}
+              <div
+                className="w-full py-2 px-3 rounded-xl font-black text-xs text-white uppercase tracking-wider mb-4 shadow-sm"
+                style={{ backgroundColor: item.color }}
+              >
+                {item.title}
+              </div>
+
+              {/* QR Code SVG */}
+              <div className="p-3 bg-white border-2 border-gray-200 rounded-2xl shadow-inner mb-4 flex items-center justify-center">
+                <QRCodeSVG
+                  value={item.payload}
+                  size={180}
+                  level="H"
+                  includeMargin={false}
                 />
-              )}
-              <div>
-                <h4 className="text-xs font-black tracking-wider uppercase text-gray-900">{dataLembaga?.nama_lembaga || 'SMP IT HIDAYATUL MUBTADI-IEN'}</h4>
-                <p className="text-[9px] text-gray-500 font-medium">Sistem Presensi Digital Guru</p>
+              </div>
+
+              {/* Posisi & Petunjuk */}
+              <div className="w-full bg-gray-50 rounded-xl p-2.5 border border-gray-200 mb-3 text-left">
+                <p className="text-[10px] font-bold text-gray-500 uppercase">Lokasi Penempelan:</p>
+                <p className="text-xs font-black text-gray-800">{item.posisi}</p>
+              </div>
+
+              <p className="text-[10px] text-gray-500 leading-tight">
+                {item.deskripsi}
+              </p>
+
+              <div className="w-full border-t border-dashed border-gray-300 mt-4 pt-2 flex justify-between items-center text-[9px] text-gray-400 font-mono">
+                <span>SCAN DENGAN APLIKASI SIAKAD MOBILE</span>
+                <span>KODE: {item.action}</span>
               </div>
             </div>
-
-            {/* Title Banner */}
-            <div
-              className="w-full py-2 px-3 rounded-xl font-black text-xs text-white uppercase tracking-wider mb-4 shadow-sm"
-              style={{ backgroundColor: item.color }}
-            >
-              {item.title}
-            </div>
-
-            {/* QR Code SVG */}
-            <div className="p-3 bg-white border-2 border-gray-200 rounded-2xl shadow-inner mb-4 flex items-center justify-center">
-              <QRCodeSVG
-                value={item.payload}
-                size={180}
-                level="H"
-                includeMargin={false}
-              />
-            </div>
-
-            {/* Posisi & Petunjuk */}
-            <div className="w-full bg-gray-50 rounded-xl p-2.5 border border-gray-200 mb-3 text-left">
-              <p className="text-[10px] font-bold text-gray-500 uppercase">Lokasi Penempelan:</p>
-              <p className="text-xs font-black text-gray-800">{item.posisi}</p>
-            </div>
-
-            <p className="text-[10px] text-gray-500 leading-tight">
-              {item.deskripsi}
-            </p>
-
-            <div className="w-full border-t border-dashed border-gray-300 mt-4 pt-2 flex justify-between items-center text-[9px] text-gray-400 font-mono">
-              <span>SCAN DENGAN APLIKASI SIAKAD MOBILE</span>
-              <span>KODE: {item.action}</span>
-            </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

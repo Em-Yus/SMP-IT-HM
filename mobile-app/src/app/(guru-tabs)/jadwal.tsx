@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, Modal, TextInput, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, Modal, TextInput, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
 import { supabase } from '../../../services/supabaseClient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CalendarDays, Clock, MapPin, Plus, X, Edit, Trash2, Save, Filter, Settings, User, ArrowUpDown } from 'lucide-react-native';
@@ -8,6 +8,8 @@ import * as Animatable from 'react-native-animatable';
 import { router } from 'expo-router';
 import { getOperationalDayName } from '../../utils/dateUtils';
 import { scheduleGuruReminders } from '../../services/scheduleNotificationHelper';
+import { getSapaanPegawai } from '../../utils/sapaanHelper';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 type JadwalForm = {
   id?: number;
@@ -44,6 +46,7 @@ const getTimeInMinutes = (item: any) => {
 };
 
 export default function JadwalGuru() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [jadwal, setJadwal] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const getHariIni = () => {
@@ -234,7 +237,7 @@ export default function JadwalGuru() {
     if (!isOperator) return;
     Alert.alert(
       "Hapus Jadwal",
-      "Apakah Anda yakin ingin menghapus jadwal ini?",
+      `Apakah ${getSapaanPegawai()} yakin ingin menghapus jadwal ini?`,
       [
         { text: "Batal", style: "cancel" },
         { 
@@ -445,7 +448,7 @@ export default function JadwalGuru() {
           <ActivityIndicator size="large" color="#2a2c87" />
         </View>
       ) : (
-        <ScrollView contentContainerStyle={styles.listContainer}>
+        <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.listContainer}>
           {jadwalHariIni.length === 0 ? (
             <View style={styles.emptyState}>
               <CalendarDays size={48} color="#d1d5db" />
@@ -578,7 +581,7 @@ export default function JadwalGuru() {
                       {getLabel('guru', formData.guru_id)}
                     </Text>
                   </TouchableOpacity>
-                  {!isOperator && <Text style={styles.helperText}>Anda hanya dapat menambah jadwal untuk diri sendiri.</Text>}
+                  {!isOperator && <Text style={styles.helperText}>{getSapaanPegawai()} hanya dapat menambah jadwal untuk diri sendiri.</Text>}
                   </>
                   );
                 }

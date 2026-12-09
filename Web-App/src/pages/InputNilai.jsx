@@ -1,7 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { Edit3, Check, RefreshCw } from 'lucide-react';
+import { Edit3, Check, RefreshCw, Search, X, MonitorCheck } from 'lucide-react';
 import Swal from 'sweetalert2';
+import {
+  parseTingkatNumber,
+  getKolomUjianAkhirLabel,
+  getDefaultTahunPelajaran,
+  getDefaultSemester,
+  getDaftarTahunPelajaran,
+  fetchCbtFinalScores,
+} from '../utils/nilaiHelper';
 
 export default function InputNilai() {
   const [dataKelas, setDataKelas] = useState([]);
@@ -10,20 +18,38 @@ export default function InputNilai() {
   const [myPembelajaran, setMyPembelajaran] = useState([]); // Simpan relasi kelas <-> mapel guru
 
   const [dataTP, setDataTP] = useState([]); // State untuk Tujuan Pembelajaran
-  
-  const currentYear = new Date().getFullYear();
-  const defaultTahun = new Date().getMonth() >= 6 ? `${currentYear}/${currentYear + 1}` : `${currentYear - 1}/${currentYear}`;
-  
+
+  const defaultTahun = getDefaultTahunPelajaran();
+  const defaultSemester = getDefaultSemester();
+  const tahunOptions = useMemo(() => getDaftarTahunPelajaran(2023), []);
+
   const [filterTahun, setFilterTahun] = useState(defaultTahun);
-  const [filterSemester, setFilterSemester] = useState('Ganjil');
-  
+  const [filterSemester, setFilterSemester] = useState(defaultSemester);
+
   // Kita simpan string JSON agar bisa mendapat ID dan NAMA sekaligus
   const [selectedKelasJson, setSelectedKelasJson] = useState('');
   const [selectedMapelJson, setSelectedMapelJson] = useState('');
-  
+
   const [dataNilai, setDataNilai] = useState([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [cbtMeta, setCbtMeta] = useState({ matchedJadwals: [], syncedCount: 0, error: null });
   const [isLoading, setIsLoading] = useState(false);
+  const [isSyncingCbt, setIsSyncingCbt] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  const selectedKelasObj = useMemo(() => {
+    if (!selectedKelasJson) return null;
+    try {
+      return JSON.parse(selectedKelasJson);
+    } catch {
+      return null;
+    }
+  }, [selectedKelasJson]);
+
+  const akhirLabel = useMemo(
+    () => getKolomUjianAkhirLabel(filterSemester, selectedKelasObj?.tingkat, selectedKelasObj?.nama),
+    [filterSemester, selectedKelasObj]
+  );
 
   useEffect(() => {
     const fetchMasterData = async () => {
@@ -78,22 +104,32 @@ export default function InputNilai() {
       const allowedMapelIds = myPembelajaran
         .filter(p => Number(p.kelas_id) === kelasObj.id)
         .map(p => Number(p.mapel_id));
-        
+
       setDataMapel(rawMapels.filter(m => allowedMapelIds.includes(m.id)));
-      
+
       // Reset pilihan mapel jika mapel yg dipilih sebelumnya tidak ada di kelas ini
-      if (selectedMapelJson) {
-         const mapelObj = JSON.parse(selectedMapelJson);
-         if (!allowedMapelIds.includes(mapelObj.id)) {
-            setSelectedMapelJson('');
-         }
-      }
+      setSelectedMapelJson(prev => {
+        if (!prev) return prev;
+        try {
+          const mapelObj = JSON.parse(prev);
+          return allowedMapelIds.includes(mapelObj.id) ? prev : '';
+        } catch {
+          return '';
+        }
+      });
     } else if (!selectedKelasJson && myPembelajaran.length > 0) {
       // Jika tidak ada kelas dipilih, kembalikan ke semua mapel yang diajar guru
       const allMyMapelIds = [...new Set(myPembelajaran.map(p => Number(p.mapel_id)))];
       setDataMapel(rawMapels.filter(m => allMyMapelIds.includes(m.id)));
     }
   }, [selectedKelasJson, myPembelajaran, rawMapels]);
+
+  const resetDataState = () => {
+    setDataNilai([]);
+    setDataTP([]);
+    setSearchQuery('');
+    setCbtMeta({ matchedJadwals: [], syncedCount: 0, error: null });
+  };
 
   const fetchSiswaDanNilai = async () => {
     if (!selectedKelasJson || !selectedMapelJson) {
@@ -103,21 +139,29 @@ export default function InputNilai() {
 
     const kelasObj = JSON.parse(selectedKelasJson);
     const mapelObj = JSON.parse(selectedMapelJson);
+    const targetAkhirLabel = getKolomUjianAkhirLabel(filterSemester, kelasObj.tingkat, kelasObj.nama);
+    const tingkatNumber = parseTingkatNumber(kelasObj.tingkat, kelasObj.nama);
+    const tpKelasKey = String(tingkatNumber ?? kelasObj.tingkat ?? '');
 
     setIsLoading(true);
+    setSearchQuery('');
     try {
       // 1. Ambil Tujuan Pembelajaran (Capaian TP) untuk dropdown berdasarkan Mapel & Kelas
       const { data: tpData, error: tpError } = await supabase
         .from('tujuan_pembelajaran')
         .select('id, tujuan_pembelajaran')
         .eq('id_mapel', mapelObj.id)
-        .eq('id_kelas', String(kelasObj.tingkat))
+        .eq('id_kelas', tpKelasKey)
         .eq('semester', filterSemester)
         .eq('tahun_pelajaran', filterTahun)
-        .eq('status', true);
-        
-      if (tpError) console.error("Error fetch TP:", tpError);
-      setDataTP(tpData || []);
+        .eq('status', true)
+        .order('id', { ascending: true });
+
+      if (tpError) console.error('Error fetch TP:', tpError);
+      const activeTPs = tpData || [];
+      const allTpIds = activeTPs.map(tp => Number(tp.id));
+      const allTpIdSet = new Set(allTpIds);
+      setDataTP(activeTPs);
 
       // 2. Ambil data siswa di kelas tersebut (berdasarkan nama kelas karena di data_siswa simpannya string)
       const { data: siswaData, error: siswaError } = await supabase
@@ -130,64 +174,126 @@ export default function InputNilai() {
       if (siswaError) throw siswaError;
 
       if (!siswaData || siswaData.length === 0) {
-        setDataNilai([]);
+        resetDataState();
         Swal.fire('Info', 'Tidak ada siswa yang terdaftar di kelas ini.', 'info');
         return;
       }
 
-      // 3. Ambil nilai yang sudah ada dari database (Berdasarkan ID Kelas dan ID Mapel)
-      const nipdList = siswaData.map(s => s.nipd);
-      const { data: existingNilai, error: nilaiError } = await supabase
-        .from('nilai_siswa')
-        .select('*')
-        .eq('tahun_ajaran', filterTahun)
-        .eq('semester', filterSemester)
-        .eq('id_kelas', String(kelasObj.id)) // Menggunakan id_kelas
-        .eq('id_mapel', String(mapelObj.id)) // Menggunakan id_mapel
-        .in('nipd', nipdList);
+      // 3. Ambil nilai tersimpan di nilai_siswa DAN hasil nilai Ujian CBT (kolom terakhir) secara paralel
+      const nipdList = siswaData.map(s => s.nipd).filter(Boolean);
+      const siswaIds = siswaData.map(s => Number(s.id)).filter(Boolean);
 
-      if (nilaiError) throw nilaiError;
+      const [nilaiRes, cbtRes] = await Promise.all([
+        nipdList.length > 0
+          ? supabase
+              .from('nilai_siswa')
+              .select('*')
+              .eq('tahun_ajaran', filterTahun)
+              .eq('semester', filterSemester)
+              .eq('id_kelas', String(kelasObj.id))
+              .eq('id_mapel', String(mapelObj.id))
+              .in('nipd', nipdList)
+          : Promise.resolve({ data: [], error: null }),
+        fetchCbtFinalScores(supabase, {
+          tahunAjaran: filterTahun,
+          semester: filterSemester,
+          kelasObj,
+          mapelObj,
+          siswaIds,
+          targetLabel: targetAkhirLabel,
+        }),
+      ]);
 
-      // 4. Gabungkan data
-      const combinedData = siswaData.map(siswa => {
-        const nilaiSiswa = (existingNilai || []).filter(n => n.nipd === siswa.nipd);
+      if (nilaiRes.error) throw nilaiRes.error;
+      const existingNilai = nilaiRes.data || [];
+      const cbtScoreMap = cbtRes.scoreMap || new Map();
+
+      // 4. Gabungkan data siswa + nilai_siswa + nilai CBT untuk kolom terakhir
+      let syncedCount = 0;
+      const combinedData = siswaData.map((siswa, idx) => {
+        const nilaiSiswa = existingNilai.filter(n => n.nipd === siswa.nipd);
         const tugas1 = nilaiSiswa.find(n => n.jenis_nilai === 'Tugas 1');
         const tugas2 = nilaiSiswa.find(n => n.jenis_nilai === 'Tugas 2');
         const tugas3 = nilaiSiswa.find(n => n.jenis_nilai === 'Tugas 3');
         const tugas4 = nilaiSiswa.find(n => n.jenis_nilai === 'Tugas 4');
-        const pts = nilaiSiswa.find(n => n.jenis_nilai === 'PTS');
-        const pas = nilaiSiswa.find(n => n.jenis_nilai === 'PAS');
-        
+        const pts = nilaiSiswa.find(n => n.jenis_nilai === 'PTS' || n.jenis_nilai === 'PSTS');
+        const pas = nilaiSiswa.find(n => ['PAS', 'PAT', 'PSAS', 'PSAT', 'PSAJ'].includes(n.jenis_nilai));
+
+        const cbtScore = cbtScoreMap.get(Number(siswa.id)) || null;
+        if (cbtScore) syncedCount += 1;
+
         // Ambil id_tujuan_pemb dari salah satu row jika sudah pernah diisi
-        let rawCapaian = (tugas1?.id_tujuan_pemb || tugas2?.id_tujuan_pemb || tugas3?.id_tujuan_pemb || tugas4?.id_tujuan_pemb || pts?.id_tujuan_pemb || pas?.id_tujuan_pemb);
+        const rawCapaian =
+          tugas1?.id_tujuan_pemb ||
+          tugas2?.id_tujuan_pemb ||
+          tugas3?.id_tujuan_pemb ||
+          tugas4?.id_tujuan_pemb ||
+          pts?.id_tujuan_pemb ||
+          pas?.id_tujuan_pemb;
+
+        // Default: kolom TP yang Perlu Peningkatan terceklis semua;
+        // TP yang sudah terceklis di TP Tercapai otomatis tidak terceklis di TP yang Perlu Peningkatan.
         let optimal = [];
-        let peningkatan = [];
+        let peningkatan = [...allTpIds];
         if (rawCapaian) {
-           try {
-              const parsed = JSON.parse(rawCapaian);
-              optimal = parsed.optimal || [];
-              peningkatan = parsed.peningkatan || [];
-           } catch(e) {
-              // Ignore if it's old non-JSON data
-           }
+          try {
+            const parsed = JSON.parse(rawCapaian);
+            if (parsed && typeof parsed === 'object') {
+              optimal = [...new Set((parsed.optimal || []).map(Number).filter(id => allTpIdSet.has(id)))];
+              const optimalSet = new Set(optimal);
+              if (Array.isArray(parsed.peningkatan)) {
+                peningkatan = [
+                  ...new Set(
+                    parsed.peningkatan
+                      .map(Number)
+                      .filter(id => allTpIdSet.has(id) && !optimalSet.has(id))
+                  ),
+                ];
+              } else {
+                peningkatan = allTpIds.filter(id => !optimalSet.has(id));
+              }
+            }
+          } catch {
+            // Fallback bila data lama bukan JSON -> gunakan default peningkatan terceklis semua
+          }
         }
 
+        const resolvedPas = cbtScore
+          ? String(cbtScore.nilai)
+          : (pas !== undefined && pas !== null ? String(pas.nilai_siswa) : '');
+
+        const pasNeedsSave = Boolean(
+          cbtScore && (!pas || Number(pas.nilai_siswa) !== Number(cbtScore.nilai))
+        );
+
         return {
+          row_key: String(siswa.id ?? siswa.nipd ?? idx),
+          no_urut: idx + 1,
           id_siswa: siswa.id,
           nipd: siswa.nipd,
           nisn: siswa.nisn,
           nama_lengkap: siswa.nama,
-          nilai_tugas_1: tugas1 ? tugas1.nilai_siswa : '',
-          nilai_tugas_2: tugas2 ? tugas2.nilai_siswa : '',
-          nilai_tugas_3: tugas3 ? tugas3.nilai_siswa : '',
-          nilai_tugas_4: tugas4 ? tugas4.nilai_siswa : '',
-          nilai_pts: pts ? pts.nilai_siswa : '',
-          nilai_pas: pas ? pas.nilai_siswa : '',
+          nilai_tugas_1: tugas1 ? String(tugas1.nilai_siswa) : '',
+          nilai_tugas_2: tugas2 ? String(tugas2.nilai_siswa) : '',
+          nilai_tugas_3: tugas3 ? String(tugas3.nilai_siswa) : '',
+          nilai_tugas_4: tugas4 ? String(tugas4.nilai_siswa) : '',
+          nilai_pts: pts ? String(pts.nilai_siswa) : '',
+          nilai_pas: resolvedPas,
+          existing_jenis: nilaiSiswa.map(n => n.jenis_nilai),
+          pas_from_cbt: Boolean(cbtScore),
+          pas_cbt_raw: cbtScore ? cbtScore.rawNilai : null,
+          pas_cbt_ujian: cbtScore ? cbtScore.namaUjian : '',
+          pas_needs_save: pasNeedsSave,
           capaian_optimal: optimal,
           capaian_peningkatan: peningkatan
         };
       });
 
+      setCbtMeta({
+        matchedJadwals: cbtRes.matchedJadwals || [],
+        syncedCount,
+        error: cbtRes.error || null,
+      });
       setDataNilai(combinedData);
     } catch (err) {
       console.error(err);
@@ -197,41 +303,179 @@ export default function InputNilai() {
     }
   };
 
-  const handleInputChange = (index, field, value) => {
-    const newData = [...dataNilai];
-    newData[index][field] = value;
-    setDataNilai(newData);
+  const handleSyncCbtOnly = async () => {
+    if (!selectedKelasJson || !selectedMapelJson || dataNilai.length === 0) return;
+    const kelasObj = JSON.parse(selectedKelasJson);
+    const mapelObj = JSON.parse(selectedMapelJson);
+    const targetAkhirLabel = getKolomUjianAkhirLabel(filterSemester, kelasObj.tingkat, kelasObj.nama);
+    const siswaIds = dataNilai.map(s => Number(s.id_siswa)).filter(Boolean);
+
+    setIsSyncingCbt(true);
+    try {
+      const cbtRes = await fetchCbtFinalScores(supabase, {
+        tahunAjaran: filterTahun,
+        semester: filterSemester,
+        kelasObj,
+        mapelObj,
+        siswaIds,
+        targetLabel: targetAkhirLabel,
+      });
+
+      const cbtScoreMap = cbtRes.scoreMap || new Map();
+      // Hitung syncedCount di luar state updater agar tidak terpengaruh batching async React 18
+      const syncedCount = dataNilai.reduce(
+        (acc, item) => acc + (cbtScoreMap.has(Number(item.id_siswa)) ? 1 : 0),
+        0
+      );
+
+      setDataNilai(prev =>
+        prev.map(item => {
+          const cbtScore = cbtScoreMap.get(Number(item.id_siswa)) || null;
+          if (!cbtScore) return item;
+          const changed = String(item.nilai_pas) !== String(cbtScore.nilai);
+          return {
+            ...item,
+            nilai_pas: String(cbtScore.nilai),
+            pas_from_cbt: true,
+            pas_cbt_raw: cbtScore.rawNilai,
+            pas_cbt_ujian: cbtScore.namaUjian,
+            pas_needs_save: item.pas_needs_save || changed,
+          };
+        })
+      );
+
+      setCbtMeta({
+        matchedJadwals: cbtRes.matchedJadwals || [],
+        syncedCount,
+        error: cbtRes.error || null,
+      });
+
+      Swal.fire({
+        icon: syncedCount > 0 ? 'success' : 'info',
+        title: syncedCount > 0 ? 'Sinkronisasi CBT Berhasil' : 'Belum Ada Nilai CBT',
+        text:
+          syncedCount > 0
+            ? `${syncedCount} dari ${dataNilai.length} siswa telah diperbarui dari hasil Ujian CBT ${targetAkhirLabel}. Jangan lupa klik Simpan Nilai.`
+            : `Belum ditemukan sesi Ujian CBT ${targetAkhirLabel} yang selesai untuk kelas & mapel ini.`,
+        timer: 2200,
+      });
+    } catch (err) {
+      console.error(err);
+      Swal.fire('Error', `Gagal menyinkronkan nilai CBT: ${err.message}`, 'error');
+    } finally {
+      setIsSyncingCbt(false);
+    }
   };
 
-  const handleCheckboxChange = (index, listName, tpId, isChecked) => {
-    const newData = [...dataNilai];
-    const currentList = newData[index][listName] || [];
-    if (isChecked) {
-      newData[index][listName] = [...currentList, tpId];
-    } else {
-      newData[index][listName] = currentList.filter(id => id !== tpId);
-    }
-    setDataNilai(newData);
+  const sanitizeScoreInput = (rawValue) => {
+    const trimmed = String(rawValue ?? '').trim();
+    if (trimmed === '') return '';
+    const num = Number(trimmed);
+    if (Number.isNaN(num)) return '';
+    if (num < 0) return '0';
+    if (num > 100) return '100';
+    return trimmed;
+  };
+
+  const handleInputChange = (rowKey, field, value) => {
+    const cleaned = sanitizeScoreInput(value);
+    setDataNilai(prev =>
+      prev.map(item => (item.row_key === rowKey ? { ...item, [field]: cleaned } : item))
+    );
+  };
+
+  const handleCheckboxChange = (rowKey, listName, tpId, isChecked) => {
+    const numTpId = Number(tpId);
+    setDataNilai(prev =>
+      prev.map(item => {
+        if (item.row_key !== rowKey) return item;
+        const currentOptimal = (item.capaian_optimal || []).map(Number);
+        const currentPeningkatan = (item.capaian_peningkatan || []).map(Number);
+
+        if (listName === 'capaian_optimal') {
+          if (isChecked) {
+            // Ceklis di TP Tercapai -> otomatis hapus ceklis TP yang sama di TP yang Perlu Peningkatan
+            return {
+              ...item,
+              capaian_optimal: [...new Set([...currentOptimal, numTpId])],
+              capaian_peningkatan: currentPeningkatan.filter(id => id !== numTpId),
+            };
+          }
+          // Batal ceklis di TP Tercapai -> kembalikan ke TP yang Perlu Peningkatan (konsisten dengan default)
+          return {
+            ...item,
+            capaian_optimal: currentOptimal.filter(id => id !== numTpId),
+            capaian_peningkatan: [...new Set([...currentPeningkatan, numTpId])],
+          };
+        }
+
+        if (listName === 'capaian_peningkatan') {
+          if (isChecked) {
+            // Ceklis di TP yang Perlu Peningkatan -> pastikan TP yang sama tidak terceklis di TP Tercapai
+            return {
+              ...item,
+              capaian_peningkatan: [...new Set([...currentPeningkatan, numTpId])],
+              capaian_optimal: currentOptimal.filter(id => id !== numTpId),
+            };
+          }
+          // Guru tetap dapat menghapus centang secara manual di kolom TP yang Perlu Peningkatan
+          return {
+            ...item,
+            capaian_peningkatan: currentPeningkatan.filter(id => id !== numTpId),
+          };
+        }
+
+        return item;
+      })
+    );
   };
 
   const handleSimpan = async () => {
     if (dataNilai.length === 0) return;
-    
+
     setIsSaving(true);
     try {
       const kelasObj = JSON.parse(selectedKelasJson);
       const mapelObj = JSON.parse(selectedMapelJson);
-      
+
+      let nik_guru = 'admin';
+      try {
+        const userSession = localStorage.getItem('user_guru');
+        if (userSession) {
+          const userObj = JSON.parse(userSession);
+          nik_guru = String(userObj?.nik || userObj?.nuptk || userObj?.username || userObj?.id || 'admin');
+        }
+      } catch {
+        nik_guru = 'admin';
+      }
+
       const payload = [];
-      const nik_guru = 'admin';
+      const toDeleteByNipd = [];
+      const hasScore = (v) => v !== '' && v !== null && v !== undefined && !Number.isNaN(Number(v));
+      const toScoreInt = (v) => {
+        const num = Number(v);
+        if (Number.isNaN(num)) return 0;
+        return Math.min(100, Math.max(0, Math.round(num)));
+      };
+
+      const scoreFields = [
+        { field: 'nilai_tugas_1', jenis: 'Tugas 1', aliases: ['Tugas 1'] },
+        { field: 'nilai_tugas_2', jenis: 'Tugas 2', aliases: ['Tugas 2'] },
+        { field: 'nilai_tugas_3', jenis: 'Tugas 3', aliases: ['Tugas 3'] },
+        { field: 'nilai_tugas_4', jenis: 'Tugas 4', aliases: ['Tugas 4'] },
+        { field: 'nilai_pts', jenis: 'PTS', aliases: ['PTS', 'PSTS'] },
+        { field: 'nilai_pas', jenis: 'PAS', aliases: ['PAS', 'PAT', 'PSAS', 'PSAT', 'PSAJ'] },
+      ];
 
       dataNilai.forEach(siswa => {
+        if (!siswa.nipd) return;
+
         let capaianValue = null;
-        if (siswa.capaian_optimal?.length || siswa.capaian_peningkatan?.length) {
-           capaianValue = JSON.stringify({
-              optimal: siswa.capaian_optimal || [],
-              peningkatan: siswa.capaian_peningkatan || []
-           });
+        if (dataTP.length > 0 || siswa.capaian_optimal?.length || siswa.capaian_peningkatan?.length) {
+          capaianValue = JSON.stringify({
+            optimal: siswa.capaian_optimal || [],
+            peningkatan: siswa.capaian_peningkatan || [],
+          });
         }
 
         const baseRow = {
@@ -241,36 +485,76 @@ export default function InputNilai() {
           id_mapel: String(mapelObj.id),
           nipd: siswa.nipd,
           id_tujuan_pemb: capaianValue,
-          nik_guru: nik_guru
+          nik_guru,
         };
 
-        if (siswa.nilai_tugas_1 !== '') {
-          payload.push({ ...baseRow, jenis_nilai: 'Tugas 1', nilai_siswa: parseInt(siswa.nilai_tugas_1) || 0 });
-        }
-        if (siswa.nilai_tugas_2 !== '') {
-          payload.push({ ...baseRow, jenis_nilai: 'Tugas 2', nilai_siswa: parseInt(siswa.nilai_tugas_2) || 0 });
-        }
-        if (siswa.nilai_tugas_3 !== '') {
-          payload.push({ ...baseRow, jenis_nilai: 'Tugas 3', nilai_siswa: parseInt(siswa.nilai_tugas_3) || 0 });
-        }
-        if (siswa.nilai_tugas_4 !== '') {
-          payload.push({ ...baseRow, jenis_nilai: 'Tugas 4', nilai_siswa: parseInt(siswa.nilai_tugas_4) || 0 });
-        }
-        if (siswa.nilai_pts !== '') {
-          payload.push({ ...baseRow, jenis_nilai: 'PTS', nilai_siswa: parseInt(siswa.nilai_pts) || 0 });
-        }
-        if (siswa.nilai_pas !== '') {
-          payload.push({ ...baseRow, jenis_nilai: 'PAS', nilai_siswa: parseInt(siswa.nilai_pas) || 0 });
+        const existingJenisSet = new Set(siswa.existing_jenis || []);
+        const clearedJenis = [];
+
+        scoreFields.forEach(({ field, jenis, aliases }) => {
+          if (hasScore(siswa[field])) {
+            payload.push({ ...baseRow, jenis_nilai: jenis, nilai_siswa: toScoreInt(siswa[field]) });
+          } else {
+            aliases.forEach(alias => {
+              if (existingJenisSet.has(alias)) clearedJenis.push(alias);
+            });
+          }
+        });
+
+        if (clearedJenis.length > 0) {
+          toDeleteByNipd.push({ nipd: siswa.nipd, jenisList: [...new Set(clearedJenis)] });
         }
       });
+
+      if (payload.length === 0 && toDeleteByNipd.length === 0) {
+        Swal.fire({
+          icon: 'info',
+          title: 'Belum Ada Nilai',
+          text: 'Masukkan minimal satu nilai siswa terlebih dahulu sebelum menyimpan.',
+        });
+        return;
+      }
 
       if (payload.length > 0) {
         const { error } = await supabase
           .from('nilai_siswa')
           .upsert(payload, { onConflict: 'tahun_ajaran, semester, id_kelas, id_mapel, jenis_nilai, nipd' });
-          
+
         if (error) throw error;
       }
+
+      if (toDeleteByNipd.length > 0) {
+        await Promise.all(
+          toDeleteByNipd.map(async ({ nipd, jenisList }) => {
+            const { error: delErr } = await supabase
+              .from('nilai_siswa')
+              .delete()
+              .eq('tahun_ajaran', filterTahun)
+              .eq('semester', filterSemester)
+              .eq('id_kelas', String(kelasObj.id))
+              .eq('id_mapel', String(mapelObj.id))
+              .eq('nipd', nipd)
+              .in('jenis_nilai', jenisList);
+            if (delErr) throw delErr;
+          })
+        );
+      }
+
+      // Sinkronkan state lokal dengan angka yang tersimpan & tandai sudah tersimpan
+      setDataNilai(prev =>
+        prev.map(item => {
+          const nextExisting = [];
+          const nextItem = { ...item, pas_needs_save: false };
+          scoreFields.forEach(({ field, jenis }) => {
+            if (hasScore(item[field])) {
+              nextItem[field] = String(toScoreInt(item[field]));
+              nextExisting.push(jenis);
+            }
+          });
+          nextItem.existing_jenis = nextExisting;
+          return nextItem;
+        })
+      );
 
       Swal.fire({ icon: 'success', title: 'Berhasil', text: 'Data nilai berhasil disimpan ke database.', timer: 1500 });
     } catch (err) {
@@ -281,29 +565,60 @@ export default function InputNilai() {
     }
   };
 
-  // Hitung Peringkat secara dinamis
-  const ranksMap = {};
-  if (dataNilai.length > 0) {
-    const scoredData = dataNilai.map(item => {
-      const scores = [
-        parseFloat(item.nilai_tugas_1), parseFloat(item.nilai_tugas_2),
-        parseFloat(item.nilai_tugas_3), parseFloat(item.nilai_tugas_4),
-        parseFloat(item.nilai_pts), parseFloat(item.nilai_pas)
-      ].filter(v => !isNaN(v));
+  // Hitung Peringkat secara dinamis dari SELURUH siswa di kelas (tidak terpengaruh filter pencarian)
+  const ranksMap = useMemo(() => {
+    const map = {};
+    if (dataNilai.length > 0) {
+      const scoredData = dataNilai.map(item => {
+        const scores = [
+          parseFloat(item.nilai_tugas_1), parseFloat(item.nilai_tugas_2),
+          parseFloat(item.nilai_tugas_3), parseFloat(item.nilai_tugas_4),
+          parseFloat(item.nilai_pts), parseFloat(item.nilai_pas)
+        ].filter(v => !isNaN(v));
 
-      const total = scores.reduce((sum, v) => sum + v, 0);
-      const avg = scores.length > 0 ? (total / scores.length) : 0;
-      return { nipd: item.nipd, avg: avg };
-    });
-    scoredData.sort((a, b) => b.avg - a.avg);
-    let currentRank = 1;
-    scoredData.forEach((sd, index) => {
-      if (index > 0 && sd.avg < scoredData[index-1].avg) {
-        currentRank = index + 1;
-      }
-      ranksMap[sd.nipd] = { rank: currentRank, avg: sd.avg };
-    });
-  }
+        if (scores.length === 0) {
+          return { row_key: item.row_key, hasScore: false, avg: null };
+        }
+        const total = scores.reduce((sum, v) => sum + v, 0);
+        const avg = total / scores.length;
+        return { row_key: item.row_key, hasScore: true, avg };
+      });
+
+      const rankedOnly = scoredData
+        .filter(sd => sd.hasScore)
+        .sort((a, b) => b.avg - a.avg);
+
+      let currentRank = 1;
+      rankedOnly.forEach((sd, index) => {
+        if (index > 0 && sd.avg < rankedOnly[index - 1].avg) {
+          currentRank = index + 1;
+        }
+        map[sd.row_key] = { rank: currentRank, avg: sd.avg };
+      });
+
+      scoredData.forEach(sd => {
+        if (!sd.hasScore) {
+          map[sd.row_key] = { rank: null, avg: null };
+        }
+      });
+    }
+    return map;
+  }, [dataNilai]);
+
+  const filteredDataNilai = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return dataNilai;
+    return dataNilai.filter(item =>
+      String(item.nama_lengkap || '').toLowerCase().includes(q) ||
+      String(item.nipd || '').toLowerCase().includes(q) ||
+      String(item.nisn || '').toLowerCase().includes(q)
+    );
+  }, [dataNilai, searchQuery]);
+
+  const unsavedCbtCount = useMemo(
+    () => dataNilai.filter(item => item.pas_from_cbt && item.pas_needs_save).length,
+    [dataNilai]
+  );
 
   return (
     <div>
@@ -312,7 +627,9 @@ export default function InputNilai() {
           <h2 className="text-2xl font-bold text-primary flex items-center gap-2">
             <Edit3 className="text-primary" /> Input Nilai Akademik
           </h2>
-          <p className="text-gray-500 text-sm mt-1">Masukkan nilai tugas, PTS, dan PAS siswa per mata pelajaran.</p>
+          <p className="text-gray-500 text-sm mt-1">
+            Masukkan nilai Tugas 1–4, PSTS, dan {akhirLabel} (otomatis dari hasil Ujian CBT) per mata pelajaran.
+          </p>
         </div>
         <div className="flex gap-2">
           <button 
@@ -330,19 +647,19 @@ export default function InputNilai() {
         <div className="flex-1 min-w-[120px]">
           <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Tahun Pelajaran</label>
           <select 
-            value={filterTahun} onChange={e => { setFilterTahun(e.target.value); setDataNilai([]); }}
+            value={filterTahun} onChange={e => { setFilterTahun(e.target.value); resetDataState(); }}
             className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-accent outline-none text-sm font-semibold"
           >
-            <option value={`${currentYear - 1}/${currentYear}`}>{currentYear - 1}/{currentYear}</option>
-            <option value={`${currentYear}/${currentYear + 1}`}>{currentYear}/{currentYear + 1}</option>
-            <option value={`${currentYear + 1}/${currentYear + 2}`}>{currentYear + 1}/{currentYear + 2}</option>
+            {tahunOptions.map(tp => (
+              <option key={tp} value={tp}>{tp}</option>
+            ))}
           </select>
         </div>
 
         <div className="flex-1 min-w-[120px]">
           <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Semester</label>
           <select 
-            value={filterSemester} onChange={e => { setFilterSemester(e.target.value); setDataNilai([]); }}
+            value={filterSemester} onChange={e => { setFilterSemester(e.target.value); resetDataState(); }}
             className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-accent outline-none text-sm font-semibold"
           >
             <option value="Ganjil">Ganjil</option>
@@ -355,7 +672,7 @@ export default function InputNilai() {
           <select 
             className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-accent outline-none text-sm font-semibold"
             value={selectedKelasJson}
-            onChange={(e) => { setSelectedKelasJson(e.target.value); setDataNilai([]); }}
+            onChange={(e) => { setSelectedKelasJson(e.target.value); resetDataState(); }}
           >
             <option value="">-- Pilih Kelas --</option>
             {dataKelas.map((k, idx) => (
@@ -371,7 +688,7 @@ export default function InputNilai() {
           <select 
             className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-accent outline-none text-sm font-semibold"
             value={selectedMapelJson}
-            onChange={(e) => { setSelectedMapelJson(e.target.value); setDataNilai([]); }}
+            onChange={(e) => { setSelectedMapelJson(e.target.value); resetDataState(); }}
           >
             <option value="">-- Pilih Mapel --</option>
             {dataMapel.map((m, idx) => (
@@ -391,6 +708,64 @@ export default function InputNilai() {
 
       {dataNilai.length > 0 ? (
         <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+          {/* Toolbar: Search Bar + Info Sinkronisasi CBT */}
+          <div className="p-4 border-b border-gray-100 flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3 bg-gray-50/60">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1">
+              <div className="relative flex-1 max-w-md">
+                <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari nama siswa, NIPD, atau NISN..."
+                  className="w-full pl-10 pr-9 py-2 bg-white border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-primary/30 focus:border-primary outline-none transition"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    title="Hapus pencarian"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 rounded"
+                  >
+                    <X size={15} />
+                  </button>
+                )}
+              </div>
+              <span className="text-xs font-medium text-gray-500 whitespace-nowrap">
+                {searchQuery
+                  ? `Menampilkan ${filteredDataNilai.length} dari ${dataNilai.length} siswa`
+                  : `Total ${dataNilai.length} siswa`}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 border border-indigo-100 text-xs font-semibold text-[#1E257F]">
+                <MonitorCheck size={14} />
+                <span>
+                  {akhirLabel} CBT: {cbtMeta.syncedCount}/{dataNilai.length} siswa
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleSyncCbtOnly}
+                disabled={isSyncingCbt}
+                title={`Ambil ulang nilai ${akhirLabel} terbaru dari hasil Ujian CBT`}
+                className="px-3 py-1.5 rounded-lg bg-white hover:bg-indigo-50 border border-indigo-200 text-[#1E257F] text-xs font-bold transition flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw size={13} className={isSyncingCbt ? 'animate-spin' : ''} />
+                Sinkron CBT
+              </button>
+            </div>
+          </div>
+
+          {unsavedCbtCount > 0 && (
+            <div className="px-4 py-2.5 bg-amber-50 border-b border-amber-100 text-xs text-amber-800 flex items-center justify-between gap-2">
+              <span>
+                Terdapat <strong>{unsavedCbtCount} siswa</strong> dengan nilai <strong>{akhirLabel}</strong> terbaru dari hasil Ujian CBT yang belum disimpan ke Rapor. Klik <strong>Simpan Nilai</strong> untuk menyimpannya.
+              </span>
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse whitespace-nowrap">
               <thead className="bg-gray-50 text-gray-600 uppercase text-xs font-bold border-b border-gray-100">
@@ -401,8 +776,15 @@ export default function InputNilai() {
                   <th className="px-2 py-4 w-16 text-center">Tugas 2</th>
                   <th className="px-2 py-4 w-16 text-center">Tugas 3</th>
                   <th className="px-2 py-4 w-16 text-center">Tugas 4</th>
-                  <th className="px-2 py-4 w-16 text-center">PTS</th>
-                  <th className="px-2 py-4 w-16 text-center">PAS</th>
+                  <th className="px-2 py-4 w-16 text-center">PSTS</th>
+                  <th className="px-2 py-4 w-20 text-center bg-indigo-50/70 text-[#1E257F]">
+                    <div className="flex flex-col items-center leading-tight">
+                      <span>{akhirLabel}</span>
+                      <span className="text-[9px] font-extrabold tracking-wider px-1.5 py-0.5 rounded bg-[#1E257F] text-white mt-0.5">
+                        CBT
+                      </span>
+                    </div>
+                  </th>
                   <th className="px-4 py-4 w-20 text-center text-blue-700">Rapor</th>
                   <th className="px-4 py-4 w-20 text-center text-primary">Peringkat</th>
                   <th className="px-4 py-4 min-w-[250px] border-l border-gray-100 bg-blue-50/50">TP Tercapai dengan Optimal</th>
@@ -410,102 +792,148 @@ export default function InputNilai() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 text-sm">
-                {dataNilai.map((item, idx) => (
-                  <tr key={item.nipd} className="hover:bg-gray-50 transition border-b border-gray-100">
-                    <td className="px-4 py-4 text-center text-gray-500 align-top">{idx + 1}</td>
-                    <td className="px-4 py-4 font-semibold text-gray-800 align-top">
-                      {item.nama_lengkap} <br/><span className="text-xs text-gray-400 font-normal">{item.nisn} / {item.nipd}</span>
-                    </td>
-                    <td className="px-2 py-4 align-top">
-                      <input 
-                        type="number" 
-                        min="0" max="100"
-                        value={item.nilai_tugas_1} 
-                        onChange={(e) => handleInputChange(idx, 'nilai_tugas_1', e.target.value)}
-                        className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
-                      />
-                    </td>
-                    <td className="px-2 py-4 align-top">
-                      <input 
-                        type="number" 
-                        min="0" max="100"
-                        value={item.nilai_tugas_2} 
-                        onChange={(e) => handleInputChange(idx, 'nilai_tugas_2', e.target.value)}
-                        className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
-                      />
-                    </td>
-                    <td className="px-2 py-4 align-top">
-                      <input 
-                        type="number" 
-                        min="0" max="100"
-                        value={item.nilai_tugas_3} 
-                        onChange={(e) => handleInputChange(idx, 'nilai_tugas_3', e.target.value)}
-                        className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
-                      />
-                    </td>
-                    <td className="px-2 py-4 align-top">
-                      <input 
-                        type="number" 
-                        min="0" max="100"
-                        value={item.nilai_tugas_4} 
-                        onChange={(e) => handleInputChange(idx, 'nilai_tugas_4', e.target.value)}
-                        className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
-                      />
-                    </td>
-                    <td className="px-2 py-4 align-top">
-                      <input 
-                        type="number" 
-                        min="0" max="100"
-                        value={item.nilai_pts} 
-                        onChange={(e) => handleInputChange(idx, 'nilai_pts', e.target.value)}
-                        className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
-                      />
-                    </td>
-                    <td className="px-2 py-4 align-top">
-                      <input 
-                        type="number" 
-                        min="0" max="100"
-                        value={item.nilai_pas} 
-                        onChange={(e) => handleInputChange(idx, 'nilai_pas', e.target.value)}
-                        className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
-                      />
-                    </td>
-                    <td className="px-4 py-4 align-top text-center">
-                      <div className="font-bold text-xl text-blue-700 mt-1">{ranksMap[item.nipd]?.avg?.toFixed(1) || '-'}</div>
-                    </td>
-                    <td className="px-4 py-4 align-top text-center">
-                      <div className="font-bold text-xl text-primary mt-1">{ranksMap[item.nipd]?.rank || '-'}</div>
-                    </td>
-                    <td className="px-4 py-4 align-top border-l border-gray-100">
-                      {dataTP.map(tp => (
-                        <label key={tp.id} className="flex items-start gap-2 mb-3 text-sm text-gray-700 cursor-pointer">
-                          <input 
-                            type="checkbox" 
-                            checked={item.capaian_optimal?.includes(tp.id)}
-                            onChange={(e) => handleCheckboxChange(idx, 'capaian_optimal', tp.id, e.target.checked)}
-                            className="mt-1 rounded text-primary w-4 h-4"
-                          />
-                          <span className="leading-tight flex-1">{tp.tujuan_pembelajaran}</span>
-                        </label>
-                      ))}
-                      {dataTP.length === 0 && <span className="text-xs text-gray-400 italic">TP belum diatur</span>}
-                    </td>
-                    <td className="px-4 py-4 align-top border-l border-gray-100">
-                      {dataTP.map(tp => (
-                        <label key={tp.id} className="flex items-start gap-2 mb-3 text-sm text-gray-700 cursor-pointer">
-                          <input 
-                            type="checkbox" 
-                            checked={item.capaian_peningkatan?.includes(tp.id)}
-                            onChange={(e) => handleCheckboxChange(idx, 'capaian_peningkatan', tp.id, e.target.checked)}
-                            className="mt-1 rounded text-red-500 focus:ring-red-500 w-4 h-4"
-                          />
-                          <span className="leading-tight flex-1">{tp.tujuan_pembelajaran}</span>
-                        </label>
-                      ))}
-                      {dataTP.length === 0 && <span className="text-xs text-gray-400 italic">TP belum diatur</span>}
+                {filteredDataNilai.length === 0 ? (
+                  <tr>
+                    <td colSpan={12} className="px-6 py-12 text-center text-gray-500">
+                      <Search size={32} className="mx-auto text-gray-300 mb-2" />
+                      <p className="font-semibold text-gray-700">
+                        Siswa dengan kata kunci &ldquo;{searchQuery}&rdquo; tidak ditemukan.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        className="mt-3 px-4 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-blue-900 transition"
+                      >
+                        Reset Pencarian
+                      </button>
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filteredDataNilai.map((item) => {
+                    const rankInfo = ranksMap[item.row_key];
+                    const hasAvg = rankInfo && rankInfo.avg !== null && rankInfo.avg !== undefined;
+                    return (
+                    <tr key={item.row_key} className="hover:bg-gray-50 transition border-b border-gray-100">
+                      <td className="px-4 py-4 text-center text-gray-500 align-top">{item.no_urut}</td>
+                      <td className="px-4 py-4 font-semibold text-gray-800 align-top">
+                        {item.nama_lengkap} <br/><span className="text-xs text-gray-400 font-normal">{item.nisn || '-'} / {item.nipd || '-'}</span>
+                      </td>
+                      <td className="px-2 py-4 align-top">
+                        <input 
+                          type="number" 
+                          min="0" max="100"
+                          value={item.nilai_tugas_1} 
+                          onWheel={(e) => e.currentTarget.blur()}
+                          onChange={(e) => handleInputChange(item.row_key, 'nilai_tugas_1', e.target.value)}
+                          className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
+                        />
+                      </td>
+                      <td className="px-2 py-4 align-top">
+                        <input 
+                          type="number" 
+                          min="0" max="100"
+                          value={item.nilai_tugas_2} 
+                          onWheel={(e) => e.currentTarget.blur()}
+                          onChange={(e) => handleInputChange(item.row_key, 'nilai_tugas_2', e.target.value)}
+                          className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
+                        />
+                      </td>
+                      <td className="px-2 py-4 align-top">
+                        <input 
+                          type="number" 
+                          min="0" max="100"
+                          value={item.nilai_tugas_3} 
+                          onWheel={(e) => e.currentTarget.blur()}
+                          onChange={(e) => handleInputChange(item.row_key, 'nilai_tugas_3', e.target.value)}
+                          className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
+                        />
+                      </td>
+                      <td className="px-2 py-4 align-top">
+                        <input 
+                          type="number" 
+                          min="0" max="100"
+                          value={item.nilai_tugas_4} 
+                          onWheel={(e) => e.currentTarget.blur()}
+                          onChange={(e) => handleInputChange(item.row_key, 'nilai_tugas_4', e.target.value)}
+                          className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
+                        />
+                      </td>
+                      <td className="px-2 py-4 align-top">
+                        <input 
+                          type="number" 
+                          min="0" max="100"
+                          value={item.nilai_pts} 
+                          onWheel={(e) => e.currentTarget.blur()}
+                          onChange={(e) => handleInputChange(item.row_key, 'nilai_pts', e.target.value)}
+                          className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
+                        />
+                      </td>
+                      <td className="px-2 py-4 align-top bg-indigo-50/30">
+                        <input 
+                          type="number" 
+                          min="0" max="100"
+                          value={item.nilai_pas} 
+                          readOnly={item.pas_from_cbt}
+                          placeholder={item.pas_from_cbt ? '' : 'CBT'}
+                          title={
+                            item.pas_from_cbt
+                              ? `Otomatis dari Ujian CBT (${item.pas_cbt_ujian} • Skor asli: ${item.pas_cbt_raw})`
+                              : `Belum ada nilai Ujian CBT ${akhirLabel} (dapat diisi manual jika non-CBT)`
+                          }
+                          onWheel={(e) => e.currentTarget.blur()}
+                          onChange={(e) => {
+                            if (!item.pas_from_cbt) handleInputChange(item.row_key, 'nilai_pas', e.target.value);
+                          }}
+                          className={`w-full px-1 py-2 border rounded-lg text-center outline-none ${
+                            item.pas_from_cbt
+                              ? 'bg-indigo-50 border-indigo-200 text-[#1E257F] font-bold cursor-default'
+                              : 'bg-white border-gray-200 focus:ring-2 focus:ring-primary'
+                          }`}
+                        />
+                        {item.pas_from_cbt && (
+                          <div className="text-[10px] font-bold text-center text-[#1E257F] mt-1">
+                            CBT{item.pas_cbt_raw !== null && Number(item.pas_cbt_raw) !== Number(item.nilai_pas) ? ` (${item.pas_cbt_raw})` : ''}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-4 align-top text-center">
+                        <div className="font-bold text-xl text-blue-700 mt-1">{hasAvg ? rankInfo.avg.toFixed(1) : '-'}</div>
+                      </td>
+                      <td className="px-4 py-4 align-top text-center">
+                        <div className="font-bold text-xl text-primary mt-1">{rankInfo?.rank ?? '-'}</div>
+                      </td>
+                      <td className="px-4 py-4 align-top border-l border-gray-100 whitespace-normal">
+                        {dataTP.map(tp => (
+                          <label key={tp.id} className="flex items-start gap-2 mb-3 text-sm text-gray-700 cursor-pointer">
+                            <input 
+                              type="checkbox" 
+                              checked={item.capaian_optimal?.includes(Number(tp.id))}
+                              onChange={(e) => handleCheckboxChange(item.row_key, 'capaian_optimal', tp.id, e.target.checked)}
+                              className="mt-1 rounded text-primary w-4 h-4 shrink-0"
+                            />
+                            <span className="leading-tight flex-1">{tp.tujuan_pembelajaran}</span>
+                          </label>
+                        ))}
+                        {dataTP.length === 0 && <span className="text-xs text-gray-400 italic">TP belum diatur</span>}
+                      </td>
+                      <td className="px-4 py-4 align-top border-l border-gray-100 whitespace-normal">
+                        {dataTP.map(tp => (
+                          <label key={tp.id} className="flex items-start gap-2 mb-3 text-sm text-gray-700 cursor-pointer">
+                            <input 
+                              type="checkbox" 
+                              checked={item.capaian_peningkatan?.includes(Number(tp.id))}
+                              onChange={(e) => handleCheckboxChange(item.row_key, 'capaian_peningkatan', tp.id, e.target.checked)}
+                              className="mt-1 rounded text-red-500 focus:ring-red-500 w-4 h-4 shrink-0"
+                            />
+                            <span className="leading-tight flex-1">{tp.tujuan_pembelajaran}</span>
+                          </label>
+                        ))}
+                        {dataTP.length === 0 && <span className="text-xs text-gray-400 italic">TP belum diatur</span>}
+                      </td>
+                    </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>

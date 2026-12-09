@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Modal, TextInput, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, Dimensions, Animated, Easing } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Modal, TextInput, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, Dimensions, Animated, Easing, RefreshControl } from 'react-native';
 import { supabase } from '../../../services/supabaseClient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CheckCircle, Clock, LogOut, FileText, UserCheck, ChevronLeft, ChevronRight, Edit, X, AlertCircle, Calendar, QrCode, BookOpen, DollarSign, Camera as CameraIcon, Award, ShieldCheck, Sparkles, SwitchCamera } from 'lucide-react-native';
@@ -8,8 +8,11 @@ import { router } from 'expo-router';
 
 const { width } = Dimensions.get('window');
 import { getOperationalDate, getOperationalDayName, getLocalDate } from '../../utils/dateUtils';
+import { getSapaanPegawai } from '../../utils/sapaanHelper';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 export default function PresensiGuruScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [isOperator, setIsOperator] = useState(false);
   const [activeView, setActiveView] = useState<'guru' | 'operator'>('guru');
@@ -165,23 +168,42 @@ export default function PresensiGuruScreen() {
     setLoadingSaya(true);
     const today = getLocalDate();
     try {
-      // 1. Fetch Kehadiran Sekolah
-      const { data: presensi } = await supabase
-        .from('presensi_guru')
-        .select('*')
-        .eq('guru_id', currentUser.id)
-        .eq('tanggal', today)
-        .maybeSingle();
-      setMyPresensi(presensi || null);
+      // 1. Fetch Kehadiran Sekolah & Sesi KBM Mengajar secara paralel (tanpa join FK pada presensi_kbm_guru)
+      const [presensiRes, kbmRes, kelasRes, mapelRes] = await Promise.all([
+        supabase
+          .from('presensi_guru')
+          .select('*')
+          .eq('guru_id', currentUser.id)
+          .eq('tanggal', today)
+          .maybeSingle(),
+        supabase
+          .from('presensi_kbm_guru')
+          .select('*')
+          .eq('guru_id', currentUser.id)
+          .eq('tanggal', today)
+          .order('created_at', { ascending: false }),
+        supabase.from('data_kelas').select('id, nama_kelas'),
+        supabase.from('data_mapel').select('id, nama_mapel'),
+      ]);
 
-      // 2. Fetch KBM Mengajar
-      const { data: kbm } = await supabase
-        .from('presensi_kbm_guru')
-        .select('*, data_kelas(nama_kelas), data_mapel(nama_mapel)')
-        .eq('guru_id', currentUser.id)
-        .eq('tanggal', today)
-        .order('created_at', { ascending: false });
-      setMyKbmList(kbm || []);
+      setMyPresensi(presensiRes.data || null);
+
+      const kelasMap = new Map<number, string>();
+      (kelasRes.data || []).forEach((k: any) => kelasMap.set(Number(k.id), k.nama_kelas));
+
+      const mapelMap = new Map<number, string>();
+      (mapelRes.data || []).forEach((m: any) => mapelMap.set(Number(m.id), m.nama_mapel));
+
+      const enrichedKbm = (kbmRes.data || []).map((item: any) => ({
+        ...item,
+        data_kelas: item.kelas_id
+          ? { nama_kelas: kelasMap.get(Number(item.kelas_id)) || `Kelas ${item.kelas_id}` }
+          : null,
+        data_mapel: item.mapel_id
+          ? { nama_mapel: mapelMap.get(Number(item.mapel_id)) || 'Mata Pelajaran' }
+          : null,
+      }));
+      setMyKbmList(enrichedKbm);
     } catch (e) {
       console.error('Fetch guru data error:', e);
     } finally {
@@ -276,7 +298,7 @@ export default function PresensiGuruScreen() {
             .maybeSingle();
 
           if (!existingPresensi || !existingPresensi.waktu_datang) {
-            Alert.alert('Belum Absen Masuk', 'Anda belum melakukan scan Absen Masuk hari ini.');
+            Alert.alert('Belum Absen Masuk', `${getSapaanPegawai()} belum melakukan scan Absen Masuk hari ini.`);
             setIsProcessing(false);
             setScannerVisible(false);
             return;
@@ -339,7 +361,7 @@ export default function PresensiGuruScreen() {
           if (!checkKehadiran || !checkKehadiran.waktu_datang) {
             Alert.alert(
               'Akses Ditolak',
-              'Anda belum melakukan scan kehadiran di luar pintu kantor hari ini.\n\nSilakan scan kehadiran masuk kantor terlebih dahulu sebelum melakukan scan masuk ruang kelas untuk mengajar atau menggantikan pelajaran guru lain.'
+              `${getSapaanPegawai()} belum melakukan scan kehadiran di luar pintu kantor hari ini.\n\nSilakan scan kehadiran masuk kantor terlebih dahulu sebelum melakukan scan masuk ruang kelas untuk mengajar atau menggantikan pelajaran guru lain.`
             );
             setIsProcessing(false);
             setScannerVisible(false);
@@ -349,7 +371,7 @@ export default function PresensiGuruScreen() {
           if (checkKehadiran.waktu_pulang) {
             Alert.alert(
               'Akses Ditolak',
-              'Anda sudah melakukan scan absen pulang sekolah hari ini.'
+              `${getSapaanPegawai()} sudah melakukan scan absen pulang sekolah hari ini.`
             );
             setIsProcessing(false);
             setScannerVisible(false);
@@ -481,7 +503,7 @@ export default function PresensiGuruScreen() {
           if (isPengganti) {
             Alert.alert(
               'Konfirmasi Guru Pengganti (Inval)',
-              `Jadwal di ${namaKelas} saat ini terdaftar untuk ${matchedJadwal?.data_guru?.nama || 'Guru Lain'}.\n\nApakah Anda mengisi jam ini sebagai Guru Pengganti (Inval)?`,
+              `Jadwal di ${namaKelas} saat ini terdaftar untuk ${matchedJadwal?.data_guru?.nama || 'Guru Lain'}.\n\nApakah ${getSapaanPegawai()} mengisi jam ini sebagai Guru Pengganti (Inval)?`,
               [
                 {
                   text: 'Batal',
@@ -513,7 +535,7 @@ export default function PresensiGuruScreen() {
             .maybeSingle();
 
           if (!activeKbm) {
-            Alert.alert('Tidak Ditemukan', `Anda belum melakukan scan KBM Masuk di ${namaKelas} hari ini.`);
+            Alert.alert('Tidak Ditemukan', `${getSapaanPegawai()} belum melakukan scan KBM Masuk di ${namaKelas} hari ini.`);
             setIsProcessing(false);
             setScannerVisible(false);
             return;
@@ -695,7 +717,7 @@ export default function PresensiGuruScreen() {
 
       {/* ================= TAMPILAN PRESENSI SAYA (UNIFIED 1 HALAMAN) ================= */}
       {activeView === 'guru' && (
-        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
           {/* 1. TOMBOL HERO UNIVERSAL SCANNER (1 SCANNER UNTUK SEMUA) */}
           <TouchableOpacity
             style={styles.heroScannerCard}
@@ -905,7 +927,7 @@ export default function PresensiGuruScreen() {
           {loadingRekap ? (
             <ActivityIndicator size="large" color="#1E257F" style={{ marginTop: 20 }} />
           ) : (
-            <ScrollView contentContainerStyle={styles.listContainer}>
+            <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.listContainer}>
               {pegawaiList.filter(p => p.nama.toLowerCase().includes(searchRekap.toLowerCase())).map(p => {
                 const pr = presensiMap[p.id];
                 const status = pr?.status || 'Belum Absen';

@@ -8,11 +8,13 @@ import {
   TextInput,
   Platform,
   RefreshControl,
+  Alert,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
 import { supabase } from '../../../services/supabaseClient';
+import { checkSiswaCbtExamEligibility } from '../../utils/cbtKeuanganHelper';
 import {
   CalendarDays,
   Award,
@@ -22,6 +24,7 @@ import {
   FileText,
   GraduationCap,
   ClipboardCheck,
+  ClipboardList,
   Wallet,
   Megaphone,
   UserCircle,
@@ -124,12 +127,13 @@ export default function SiswaMenuScreen() {
       if (jadwals && jadwals.length > 0) {
         const active = jadwals.find((j: any) => {
           const isAllocated = allocatedJadwalIds.includes(Number(j.id));
+          if (allocatedJadwalIds.length > 0 && !isAllocated) return false;
+          if (j.status === 'selesai' || j.status === 'dibatalkan') return false;
           const isToday = j.tanggal_ujian === todayStr;
           const mulai = j.jam_mulai?.slice(0, 5) || '00:00';
           const selesai = j.jam_selesai?.slice(0, 5) || '23:59';
-          const inTime = isToday && (currentTime >= mulai && currentTime <= selesai);
-          const isStatusActive = j.status === 'aktif' || j.status === 'berlangsung';
-          return (inTime || isStatusActive) || isAllocated;
+          const inTime = isToday && currentTime >= mulai && currentTime <= selesai;
+          return inTime;
         });
         setActiveCbtExam(active || null);
       } else {
@@ -164,6 +168,14 @@ export default function SiswaMenuScreen() {
           color: '#dc2626',
           bgColor: '#fee2e2',
           isCbt: true,
+        },
+        {
+          name: 'Kisi-Kisi Ujian',
+          desc: 'Materi & indikator ujian CBT',
+          icon: ClipboardList,
+          route: '/kisi-kisi-ujian',
+          color: '#7c3aed',
+          bgColor: '#ede9fe',
         },
         {
           name: 'Jadwal Pelajaran',
@@ -259,7 +271,36 @@ export default function SiswaMenuScreen() {
     },
   ];
 
-  const handleNavigate = (route: string) => {
+  const handleOpenActiveCbtExam = async () => {
+    if (!activeCbtExam?.id) {
+      router.push('/cbt-jadwal-siswa' as any);
+      return;
+    }
+    if (userData?.id) {
+      const elig = await checkSiswaCbtExamEligibility(userData.id, {
+        jadwalId: activeCbtExam.id,
+        namaUjian: activeCbtExam.nama_ujian,
+        jenisUjian: activeCbtExam.jenis_ujian,
+        tanggalUjian: activeCbtExam.tanggal_ujian,
+      });
+      if (!elig.isEligible) {
+        Alert.alert(
+          elig.reason === 'CHECK_ERROR' ? 'Gagal Memverifikasi Akses' : 'Akses Ujian Ditolak',
+          elig.reason === 'CHECK_ERROR'
+            ? elig.errorMessage || 'Tidak dapat memverifikasi status administrasi keuangan. Periksa koneksi internet kamu dan coba lagi.'
+            : `Administrasi keuangan kamu belum lunas (Sisa tunggakan: Rp ${(elig.sisaTunggakan || 0).toLocaleString('id-ID')}).\n\nHanya siswa yang sudah lunas atau memiliki izin resmi Kepala Sekolah yang dapat mengikuti ujian CBT.`
+        );
+        return;
+      }
+    }
+    router.push({ pathname: '/cbt-ujian' as any, params: { jadwalId: activeCbtExam.id } });
+  };
+
+  const handleNavigate = async (route: string) => {
+    if (route.startsWith('/cbt-ujian')) {
+      await handleOpenActiveCbtExam();
+      return;
+    }
     router.push(route as any);
   };
 
@@ -338,7 +379,7 @@ export default function SiswaMenuScreen() {
             <TouchableOpacity
               style={styles.activeExamBanner}
               activeOpacity={0.88}
-              onPress={() => router.push({ pathname: '/cbt-ujian' as any, params: { jadwalId: activeCbtExam.id } })}
+              onPress={handleOpenActiveCbtExam}
             >
               <View style={styles.activeExamTop}>
                 <View style={styles.activeExamDot} />

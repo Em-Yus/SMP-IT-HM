@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Modal, KeyboardAvoidingView, Platform, Image, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Modal, KeyboardAvoidingView, Platform, Image, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Picker } from '@react-native-picker/picker';
 import { ChevronLeft, Search, Plus, Edit, Trash2, Trophy, Award, Target, User, Calendar, X, Save } from 'lucide-react-native';
 import { router } from 'expo-router';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export default function PrestasiSiswa() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [dataPrestasi, setDataPrestasi] = useState<any[]>([]);
   const [dataKelas, setDataKelas] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -159,7 +161,7 @@ export default function PrestasiSiswa() {
         </TouchableOpacity>
       </View>
 
-      <ScrollView style={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content} keyboardShouldPersistTaps="handled">
         {isLoading ? (
           <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
         ) : filteredData.length === 0 ? (

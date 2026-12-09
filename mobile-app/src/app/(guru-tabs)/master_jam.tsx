@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Modal, TextInput, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Modal, TextInput, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, RefreshControl } from 'react-native';
 import { supabase } from '../../../services/supabaseClient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Clock, Plus, X, Edit, Trash2, Save } from 'lucide-react-native';
 import * as Animatable from 'react-native-animatable';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { getSapaanPegawai } from '../../utils/sapaanHelper';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 type MasterJamForm = {
   id?: string;
@@ -20,6 +22,7 @@ const DEFAULT_FORM: MasterJamForm = {
 };
 
 export default function MasterJamScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   
@@ -115,7 +118,7 @@ export default function MasterJamScreen() {
   const handleDelete = (id: string) => {
     Alert.alert(
       "Hapus Master Jam",
-      "Apakah Anda yakin ingin menghapus data ini? Jadwal yang menggunakan jam ini akan ikut terhapus!",
+      `Apakah ${getSapaanPegawai()} yakin ingin menghapus data ini? Jadwal yang menggunakan jam ini akan ikut terhapus!`,
       [
         { text: "Batal", style: "cancel" },
         { 
@@ -205,7 +208,7 @@ export default function MasterJamScreen() {
           <Text style={styles.emptyText}>Belum ada data Master Jam.</Text>
         </View>
       ) : (
-        <ScrollView contentContainerStyle={styles.contentContainer}>
+        <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.contentContainer}>
           {data.map((item, idx) => (
             <Animatable.View key={item.id} animation="fadeInUp" delay={idx * 50} style={styles.card}>
               <View style={styles.cardLeft}>

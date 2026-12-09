@@ -16,6 +16,38 @@
  *                 Formula: (KKM - 10) + ((100 - (KKM - 10)) / 100) * NilaiMentah
  */
 
+export const SKEMA_KONVERSI_LABELS = {
+  asli: 'Nilai Asli (0–100)',
+  kkm: 'Di atas KKM (75–100)',
+  kompres: 'Kompres (65–100)',
+};
+
+export function normalizeCbtSkemaKonversi(val) {
+  const normalized = String(val || '').trim().toLowerCase();
+  if (normalized === 'asli' || normalized === 'kkm' || normalized === 'kompres') {
+    return normalized;
+  }
+  return null;
+}
+
+/**
+ * Menentukan skema konversi nilai CBT dengan prioritas ketat:
+ * Bank Soal aktual siswa -> Bank Soal terhubung jadwal -> Jadwal Ujian -> fallback 'asli'
+ */
+export function resolveCbtSkemaKonversi({
+  bankSkema = null,
+  jadwalBankSkema = null,
+  jadwalSkema = null,
+  fallback = 'asli',
+} = {}) {
+  return (
+    normalizeCbtSkemaKonversi(bankSkema) ||
+    normalizeCbtSkemaKonversi(jadwalBankSkema) ||
+    normalizeCbtSkemaKonversi(jadwalSkema) ||
+    fallback
+  );
+}
+
 export function calculateCbtFinalScore({
   skorPg = 0,
   maxBobotPg = 0,

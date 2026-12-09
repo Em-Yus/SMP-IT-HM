@@ -4,6 +4,7 @@ import { School, Plus, RefreshCw, Trash2, Edit, Users } from 'lucide-react';
 import Swal from 'sweetalert2';
 import KelasFormModal from '../components/KelasFormModal';
 import AnggotaRombelModal from '../components/AnggotaRombelModal';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function DataKelas() {
   const [dataKelas, setDataKelas] = useState([]);
@@ -58,7 +59,7 @@ export default function DataKelas() {
 
     const result = await Swal.fire({
       title: 'Hapus Kelas?',
-      text: `Anda yakin ingin menghapus kelas ${item.nama_kelas}? Data siswa di kelas ini mungkin perlu diperbarui.`,
+      text: `${getSapaanPegawai()} yakin ingin menghapus kelas ${item.nama_kelas}? Data siswa di kelas ini mungkin perlu diperbarui.`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonColor: '#d33',

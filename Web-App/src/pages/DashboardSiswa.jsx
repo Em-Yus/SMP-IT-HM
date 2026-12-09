@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Clock, CalendarDays, Award, Megaphone, Wallet, ChevronRight, Laptop } from 'lucide-react';
+import { Clock, CalendarDays, Award, Megaphone, Wallet, ChevronRight, Laptop, ClipboardList } from 'lucide-react';
 import { supabase } from '../services/supabaseClient';
 import { getOperationalDayName } from '../utils/dateUtils';
 import { isPengumumanVisibleForSiswa } from '../utils/pengumumanHelper';
+import { resolveStudentBiayaMutu } from '../utils/biayaMutuHelper';
+import { fetchPublishedKisiKisiForSiswa } from '../utils/cbtKisiKisiHelper';
+import { fetchStudentMergedNilai, groupStudentNilaiByMapel } from '../utils/nilaiHelper';
 
 export default function DashboardSiswa() {
   const currentYear = new Date().getFullYear();
@@ -143,39 +146,20 @@ export default function DashboardSiswa() {
         const defaultTahun = `${currentSchoolYear}/${currentSchoolYear + 1}`;
         const tahunPelajaran = user.tahun_ajaran || defaultTahun;
 
-        // Tentukan Tipe Siswa berdasarkan status_siswa di data_siswa
-        let tipeSiswa = 'Siswa Baru';
-        if (user.status_siswa) {
-          const statusLower = String(user.status_siswa).toLowerCase();
-          if (statusLower === 'baru') {
-            tipeSiswa = 'Siswa Baru';
-          } else if (statusLower === 'pindahan') {
-            // Hitung tingkat saat siswa MASUK berdasarkan selisih tahun
-            const entryYear = parseInt((tahunPelajaran || '').split('/')[0]) || currentSchoolYear;
-            const yearsPassed = Math.max(0, currentSchoolYear - entryYear);
-            const entryTingkat = Math.max(7, tingkatSiswa - yearsPassed);
-            tipeSiswa = `Pindahan Kelas ${entryTingkat}`;
-          } else {
-            tipeSiswa = user.status_siswa;
-          }
-        }
-
-        // A. Total Biaya
-        const { data: bpm } = await supabase
+        // A. Total Biaya (sesuai aturan Pindahan Kelas 7 & Pengganti Dana BOS > 31 Agu)
+        const { data: bpmList } = await supabase
           .from('biaya_pengembangan_mutu')
-          .select('data_anggaran')
+          .select('data_anggaran, tipe_siswa, tahun_pelajaran, semester')
           .eq('semester', semester)
-          .eq('tipe_siswa', tipeSiswa)
-          .eq('tahun_pelajaran', tahunPelajaran)
-          .maybeSingle();
+          .eq('tahun_pelajaran', tahunPelajaran);
 
-        let totalBiaya = 0;
-        if (bpm && bpm.data_anggaran) {
-          bpm.data_anggaran.forEach(item => {
-            const cost = item[`tingkat${tingkatSiswa}`] || item[`kelas${tingkatSiswa}`] || 0;
-            totalBiaya += Number(cost);
-          });
-        }
+        const { totalHarus1Tahun: totalBiaya } = resolveStudentBiayaMutu({
+          siswa: user,
+          allConfigs: bpmList || [],
+          defaultTahun,
+          tingkat: tingkatSiswa,
+          forcedTahun: tahunPelajaran,
+        });
 
         // B. Total Pemasukan
         const { data: pemasukan } = await supabase
@@ -199,30 +183,26 @@ export default function DashboardSiswa() {
         const saldoSblm = Number(saldo?.saldo_sebelumnya || 0);
         const subsidi = Number(saldo?.subsidi_pip || 0);
 
-        // Rumus tagihan selaras Mobile App: totalBiaya + saldoSebelumnya - subsidi - totalPemasukan
-        totalTagihan = totalBiaya + saldoSblm - subsidi - totalPemasukan;
+        // Rumus tagihan sinkron dengan KeuanganSiswa & TagihanSiswa: totalBiaya - (totalPemasukan + saldoSebelumnya + subsidi)
+        totalTagihan = totalBiaya - (totalPemasukan + saldoSblm + subsidi);
         if (totalTagihan < 0) totalTagihan = 0;
       } catch (errTagihan) {
         console.error('Error calculating tagihan:', errTagihan);
       }
 
 
-      // 4. Fetch Rata-rata Nilai
-      const targetNilaiNipd = user.nipd || user.nisn || user.nis;
+      // 4. Fetch Rata-rata Nilai (gabungan nilai_siswa + hasil Ujian CBT selesai, sinkron dengan NilaiSiswa)
       let avgNilai = 0;
-      if (targetNilaiNipd) {
-        let nilaiQuery = supabase.from('nilai_siswa').select('nilai_siswa');
-        if (user.nipd && user.nisn && user.nipd !== user.nisn) {
-          nilaiQuery = nilaiQuery.or(`nipd.eq.${user.nipd},nipd.eq.${user.nisn}`);
-        } else {
-          nilaiQuery = nilaiQuery.eq('nipd', targetNilaiNipd);
-        }
-        const { data: nilaiSiswa } = await nilaiQuery;
-        
-        if (nilaiSiswa && nilaiSiswa.length > 0) {
-          const total = nilaiSiswa.reduce((sum, item) => sum + (Number(item.nilai_siswa) || 0), 0);
-          avgNilai = (total / nilaiSiswa.length).toFixed(1);
-        }
+      try {
+        const { rows: mergedNilaiRows } = await fetchStudentMergedNilai(supabase, {
+          siswa: user,
+          filterTahun: 'Semua',
+          filterSemester: 'Semua',
+        });
+        const { rataRataKeseluruhan, countMapelWithScores } = groupStudentNilaiByMapel(mergedNilaiRows);
+        avgNilai = countMapelWithScores > 0 ? rataRataKeseluruhan : 0;
+      } catch (errNilai) {
+        console.error('Error calculating rata-rata nilai:', errNilai);
       }
 
       setMetrics({
@@ -276,6 +256,7 @@ export default function DashboardSiswa() {
   };
 
   const [activeExam, setActiveExam] = useState(null);
+  const [publishedKisiList, setPublishedKisiList] = useState([]);
 
   useEffect(() => {
     const checkActiveCbt = async () => {
@@ -316,6 +297,11 @@ export default function DashboardSiswa() {
             if (m) tingkatSiswa = m[1];
           }
         }
+
+        // Ambil kisi-kisi ujian yang sudah diterbitkan guru untuk tingkat siswa
+        fetchPublishedKisiKisiForSiswa(supabase, { tingkatSiswa, kelasId })
+          .then((list) => setPublishedKisiList(list || []))
+          .catch(() => setPublishedKisiList([]));
 
         // Cek alokasi ruangan siswa di cbt_peserta_ruang
         let allocatedJadwalIds = [];
@@ -361,15 +347,15 @@ export default function DashboardSiswa() {
         if (jadwals && jadwals.length > 0) {
           const active = jadwals.find(j => {
             const isAllocated = allocatedJadwalIds.includes(Number(j.id));
+            if (j.status === 'selesai' || j.status === 'dibatalkan') return false;
             const isToday = j.tanggal_ujian === todayStr;
             const mulai = j.jam_mulai?.slice(0, 5) || '00:00';
             const selesai = j.jam_selesai?.slice(0, 5) || '23:59';
             const inTime = isToday && (currentTime >= mulai && currentTime <= selesai);
-            const isStatusActive = j.status === 'aktif' || j.status === 'berlangsung';
 
-            if (!inTime && !isStatusActive) return false;
+            if (!inTime) return false;
 
-            if (isAllocated) return true;
+            if (allocatedJadwalIds.length > 0) return isAllocated;
 
             const bTingkat = j.cbt_bank_soal?.tingkat_kelas;
             if (!bTingkat || bTingkat === 'Semua' || bTingkat === tingkatSiswa) return true;
@@ -457,7 +443,7 @@ export default function DashboardSiswa() {
           </div>
           <div>
             <h4 className="text-sm font-bold text-[#1A1818]">Ujian Berbasis Komputer (CBT)</h4>
-            <p className="text-xs text-[#6C757D]">Lihat jadwal ujian, alokasi ruang ujian, dan nomor meja Anda.</p>
+            <p className="text-xs text-[#6C757D]">Lihat jadwal ujian, alokasi ruang ujian, dan nomor meja kamu.</p>
           </div>
         </div>
         <Link
@@ -469,13 +455,43 @@ export default function DashboardSiswa() {
         </Link>
       </div>
 
+      {/* Kartu Pintasan Kisi-Kisi Ujian (Hanya muncul bila ada kisi-kisi terbit untuk tingkat kelas siswa) */}
+      {publishedKisiList.length > 0 && (
+        <div className="mb-6 p-4 bg-gradient-to-r from-[#ECEEFF] to-[#F5F3FF] rounded-2xl border border-indigo-200 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#1E257F] text-[#84D43F] flex items-center justify-center shrink-0 shadow-sm">
+              <ClipboardList size={20} />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h4 className="text-sm font-extrabold text-[#1E257F]">Kisi-Kisi Ujian Tersedia</h4>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-[#84D43F] text-[#1E257F]">
+                  {publishedKisiList.length} Mapel Siap Dipelajari
+                </span>
+              </div>
+              <p className="text-xs text-gray-600 truncate mt-0.5">
+                {publishedKisiList.slice(0, 4).map((k) => k.namaMapel).join(', ')}
+                {publishedKisiList.length > 4 ? ` +${publishedKisiList.length - 4} lainnya` : ''}
+              </p>
+            </div>
+          </div>
+          <Link
+            to="/cbt/kisi-kisi-siswa"
+            className="px-4 py-2 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 shadow-sm shrink-0 self-end sm:self-auto"
+          >
+            <span>Buka Kisi-Kisi</span>
+            <ChevronRight size={14} />
+          </Link>
+        </div>
+      )}
+
       {/* 3 Kartu Metrik Utama Sesuai warna.json */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
         {/* Card 1: Kehadiran (Brand Primary #1E257F) */}
         <div className="bg-gradient-to-br from-[#3740A1] to-[#1E257F] rounded-2xl p-6 text-white shadow-md relative overflow-hidden">
           <CalendarDays className="absolute right-[-10px] bottom-[-10px] text-white/15" size={100} />
           <div className="relative z-10">
-            <h3 className="text-white/90 font-medium text-sm">Kehadiran Anda</h3>
+            <h3 className="text-white/90 font-medium text-sm">Kehadiran Kamu</h3>
             <div className="text-3xl font-bold mt-1">{metrics.kehadiran}%</div>
             <p className="text-xs text-white/75 mt-2">Sepanjang masa akademik</p>
           </div>
@@ -554,7 +570,7 @@ export default function DashboardSiswa() {
             {isLoadingPengumuman ? (
               <div className="text-center text-[#ADB5BD] py-8 text-xs bg-[#F8F9FA] rounded-xl">Memuat pengumuman...</div>
             ) : pengumuman.length === 0 ? (
-              <div className="text-center text-[#ADB5BD] py-8 text-xs bg-[#F8F9FA] rounded-xl">Belum ada pengumuman untuk Anda.</div>
+              <div className="text-center text-[#ADB5BD] py-8 text-xs bg-[#F8F9FA] rounded-xl">Belum ada pengumuman untuk kamu.</div>
             ) : (
               pengumuman.map((item) => (
                 <div key={item.id} className="bg-[#F8F9FA] p-4 rounded-xl border border-[#E2E8F0] hover:border-[#CBD5E1] transition">

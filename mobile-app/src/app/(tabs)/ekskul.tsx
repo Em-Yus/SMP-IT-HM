@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import {   View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity , DeviceEventEmitter , ToastAndroid, Platform } from 'react-native';
+import {   View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity , DeviceEventEmitter , ToastAndroid, Platform, RefreshControl } from 'react-native';
 import { supabase } from '../../../services/supabaseClient';
 import { Tent, Users, Clock, User, CalendarDays } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Animatable from 'react-native-animatable';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 export default function EkskulScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [loading, setLoading] = useState(true);
   const [myEkskul, setMyEkskul] = useState<any[]>([]);
   const [expandedId, setExpandedId] = useState<number | null>(null);
@@ -125,14 +127,14 @@ export default function EkskulScreen() {
     <View style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Ekstrakurikuler</Text>
-        <Text style={styles.headerSubtitle}>Kegiatan yang Anda ikuti</Text>
+        <Text style={styles.headerSubtitle}>Kegiatan yang kamu ikuti</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
         {myEkskul.length === 0 ? (
           <Animatable.View animation="fadeIn" style={styles.emptyBox}>
             <Tent size={48} color="#d1d5db" style={{ marginBottom: 12 }} />
-            <Text style={styles.emptyText}>Anda belum terdaftar di ekstrakurikuler manapun.</Text>
+            <Text style={styles.emptyText}>Kamu belum terdaftar di ekstrakurikuler manapun.</Text>
           </Animatable.View>
         ) : (
           myEkskul.map((ekskul, idx) => {

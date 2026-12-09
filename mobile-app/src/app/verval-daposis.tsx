@@ -14,6 +14,7 @@ import {
   ToastAndroid,
   DeviceEventEmitter,
   KeyboardAvoidingView,
+  RefreshControl,
 } from 'react-native';
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -55,8 +56,11 @@ import {
   StudentValidationResult,
 } from '../utils/vervalComparator';
 import { Picker } from '@react-native-picker/picker';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export default function VerValDapoSisScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   // State Data SIAKAD
   const [dataSiswa, setDataSiswa] = useState<any[]>([]);
   const [loadingSiswa, setLoadingSiswa] = useState(true);
@@ -391,9 +395,6 @@ export default function VerValDapoSisScreen() {
             <Text style={styles.headerTitle}>VerVal DapoSis</Text>
             <Text style={styles.headerSubtitle}>Validasi SIAKAD vs Dapodik</Text>
           </View>
-          <TouchableOpacity onPress={fetchSiswa} style={styles.refreshButton}>
-            <RefreshCw color="#fff" size={20} />
-          </TouchableOpacity>
         </View>
       </LinearGradient>
 
@@ -410,7 +411,7 @@ export default function VerValDapoSisScreen() {
             <Text style={styles.uploadTitle}>
               {isParsingFile ? 'Sedang Membaca File...' : 'Pilih Berkas Ekspor Dapodik (.xlsx / .csv)'}
             </Text>
-            <Text style={styles.uploadSubtitle}>Klik untuk memilih file hasil unduhan Dapodik dari HP Anda</Text>
+            <Text style={styles.uploadSubtitle}>Klik untuk memilih file hasil unduhan Dapodik dari HP {getSapaanPegawai()}</Text>
           </TouchableOpacity>
         ) : (
           <View style={styles.fileActiveBox}>
@@ -583,10 +584,10 @@ export default function VerValDapoSisScreen() {
         <View style={styles.centerContainer}>
           <Search color="#CBD5E1" size={48} />
           <Text style={styles.emptyTitle}>Tidak ada data siswa ditemukan</Text>
-          <Text style={styles.emptySubtitle}>Coba ubah kata kunci pencarian atau filter status Anda.</Text>
+          <Text style={styles.emptySubtitle}>Coba ubah kata kunci pencarian atau filter status {getSapaanPegawai()}.</Text>
         </View>
       ) : (
-        <FlatList
+        <FlatList refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
           data={filteredAndSortedList}
           keyExtractor={item => String(item.id)}
           contentContainerStyle={styles.listContainer}

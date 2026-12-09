@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Outlet, useNavigate, Link, useLocation } from 'react-router-dom';
-import { Menu, X, LogOut, Home, User, CalendarDays, CheckSquare, Book, FileText, Award, Wallet, Receipt, Trophy, Mail, Radio, Laptop } from 'lucide-react';
+import { Menu, X, LogOut, Home, User, CalendarDays, CheckSquare, Book, FileText, Award, Wallet, Receipt, Trophy, Mail, Radio, Laptop, Megaphone, ClipboardList } from 'lucide-react';
 
 export default function SiswaLayout() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -106,15 +106,15 @@ export default function SiswaLayout() {
           if (jadwals && jadwals.length > 0) {
             const active = jadwals.find(j => {
               const isAllocated = allocatedJadwalIds.includes(Number(j.id));
+              if (j.status === 'selesai' || j.status === 'dibatalkan') return false;
               const isToday = j.tanggal_ujian === todayStr;
               const mulai = j.jam_mulai?.slice(0, 5) || '00:00';
               const selesai = j.jam_selesai?.slice(0, 5) || '23:59';
               const inTime = isToday && (currentTime >= mulai && currentTime <= selesai);
-              const isStatusActive = j.status === 'aktif' || j.status === 'berlangsung';
 
-              if (!inTime && !isStatusActive) return false;
+              if (!inTime) return false;
 
-              if (isAllocated) return true;
+              if (allocatedJadwalIds.length > 0) return isAllocated;
 
               const bTingkat = j.cbt_bank_soal?.tingkat_kelas;
               if (!bTingkat || bTingkat === 'Semua' || bTingkat === tingkatSiswa) return true;
@@ -197,6 +197,7 @@ export default function SiswaLayout() {
           
           <div className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2 mt-6 px-3">Akademik & Kelas</div>
           <NavItem to="/cbt/jadwal-siswa" icon={Laptop}>Ujian CBT</NavItem>
+          <NavItem to="/cbt/kisi-kisi-siswa" icon={ClipboardList}>Kisi-Kisi Ujian</NavItem>
           <NavItem to="/jadwal-pelajaran-siswa" icon={CalendarDays}>Jadwal Pelajaran</NavItem>
           <NavItem to="/presensi-saya" icon={CheckSquare}>Presensi Saya</NavItem>
           <NavItem to="/mengaji-siswa" icon={Book}>Kelas Mengaji</NavItem>
@@ -208,8 +209,9 @@ export default function SiswaLayout() {
           <div className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2 mt-6 px-3">Keuangan</div>
           <NavItem to="/tagihan-saya" icon={Wallet}>Tagihan & Pembayaran</NavItem>
 
-          <div className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2 mt-6 px-3">Kesiswaan</div>
+          <div className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2 mt-6 px-3">Kesiswaan & Informasi</div>
           <NavItem to="/prestasi-ekskul-siswa" icon={Trophy}>Prestasi & Ekskul</NavItem>
+          <NavItem to="/pengumuman-siswa" icon={Megaphone}>Pengumuman Sekolah</NavItem>
         </nav>
 
         <div className="p-4 border-t border-gray-100 shrink-0 bg-white flex gap-2">

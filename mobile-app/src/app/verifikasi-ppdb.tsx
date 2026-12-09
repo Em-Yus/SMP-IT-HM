@@ -1,11 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Modal, KeyboardAvoidingView, Platform, Switch, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Modal, KeyboardAvoidingView, Platform, Switch, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Picker } from '@react-native-picker/picker';
 import { ChevronLeft, Search, CheckCircle, XCircle, Clock, CheckSquare, Trash2, UserCheck, X } from 'lucide-react-native';
 import { router } from 'expo-router';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export default function VerifikasiPPDB() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [dataPendaftar, setDataPendaftar] = useState<any[]>([]);
   const [dataKelas, setDataKelas] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -73,7 +76,7 @@ export default function VerifikasiPPDB() {
 
   // --- DELETE ---
   const handleDelete = (id: number, nama: string) => {
-    Alert.alert('Hapus Pendaftar?', `Anda yakin ingin menghapus data ${nama}?`, [
+    Alert.alert('Hapus Pendaftar?', `${getSapaanPegawai()} yakin ingin menghapus data ${nama}?`, [
       { text: 'Batal', style: 'cancel' },
       { text: 'Hapus', style: 'destructive', onPress: async () => {
           setIsLoading(true);
@@ -250,7 +253,7 @@ export default function VerifikasiPPDB() {
         </View>
       </View>
 
-      <ScrollView style={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content} keyboardShouldPersistTaps="handled">
         {isLoading ? (
           <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
         ) : filteredData.length === 0 ? (

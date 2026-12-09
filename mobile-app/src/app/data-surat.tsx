@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Platform, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Platform, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Search, ArrowLeft, Mail, X, Filter, ArrowDownUp } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { Picker } from '@react-native-picker/picker';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export type Surat = {
   id: number;
@@ -17,6 +18,7 @@ export type Surat = {
 };
 
 export default function DataSurat() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [dataSurat, setDataSurat] = useState<Array<Surat>>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -154,7 +156,7 @@ export default function DataSurat() {
       {loading ? (
         <ActivityIndicator size="large" color="#1E257F" style={{ marginTop: 20 }} />
       ) : (
-        <FlatList
+        <FlatList refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
           data={processedData}
           keyExtractor={(item) => item.id.toString()}
           renderItem={renderItem}

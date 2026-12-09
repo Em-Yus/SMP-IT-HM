@@ -11,6 +11,8 @@ import * as Device from 'expo-device';
 import Constants from 'expo-constants';
 import * as Animatable from 'react-native-animatable';
 import { X, SwitchCamera, QrCode } from 'lucide-react-native';
+import { syncUserPushToken } from '../services/scheduleNotificationHelper';
+import { setCachedGuru } from '../utils/sapaanHelper';
 
 export default function LoginScreen() {
   const [email, setEmail] = useState('');
@@ -43,56 +45,18 @@ export default function LoginScreen() {
   };
 
   const registerPushToken = async (id: string, isGuru: boolean) => {
-    try {
-      if (Platform.OS === 'android') {
-        await Notifications.setNotificationChannelAsync('default', {
-          name: 'default',
-          importance: Notifications.AndroidImportance.MAX,
-          vibrationPattern: [0, 250, 250, 250],
-          lightColor: '#FF231F7C',
-          sound: null,
-        });
-      }
-
-      if (Device.isDevice) {
-        const { status: existingStatus } = await Notifications.getPermissionsAsync();
-        let finalStatus = existingStatus;
-        if (existingStatus !== 'granted') {
-          const { status } = await Notifications.requestPermissionsAsync();
-          finalStatus = status;
-        }
-        if (finalStatus !== 'granted') {
-          return;
-        }
-
-        const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
-        const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
-
-        if (token) {
-          const pseudoNipd = isGuru ? `GURU_${id}` : id;
-          const { data: existing } = await supabase.from('user_push_tokens').select('id').eq('nipd', pseudoNipd).maybeSingle();
-          if (existing) {
-            await supabase.from('user_push_tokens').update({ expo_push_token: token }).eq('id', existing.id);
-          } else {
-            const { error } = await supabase.from('user_push_tokens').insert({ nipd: pseudoNipd, expo_push_token: token });
-            if (error) {
-              console.log('Gagal menyimpan token (mungkin karena foreign key / RLS):', error.message);
-            }
-          }
-        }
-      }
-    } catch (e) {
-      console.log('Error register push token:', e);
-    }
+    await syncUserPushToken(id, isGuru);
   };
 
   const loginWithDataSiswa = async (siswaData: any) => {
+    setCachedGuru(null);
     await AsyncStorage.setItem('user_siswa', JSON.stringify(siswaData));
     await registerPushToken(siswaData.nipd, false);
     router.replace('/(tabs)/dashboard');
   };
 
   const loginWithDataGuru = async (guruData: any) => {
+    setCachedGuru(guruData);
     await AsyncStorage.setItem('user_guru', JSON.stringify(guruData));
     await registerPushToken(guruData.id, true);
     router.replace('/(guru-tabs)/dashboard');

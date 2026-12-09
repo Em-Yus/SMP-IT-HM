@@ -1,11 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Modal, TextInput, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Modal, TextInput, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { BookOpen, Plus, Edit3, Trash2, Users, ChevronLeft, X, Search, CheckCircle } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { Picker } from '@react-native-picker/picker';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export default function KelasMengaji() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [dataKelas, setDataKelas] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -72,7 +75,7 @@ export default function KelasMengaji() {
   };
 
   const handleDelete = (item: any) => {
-    Alert.alert('Hapus Kelas?', `Anda yakin ingin menghapus kelas ${item.nama_kelas}? Data siswa di kelas ini mungkin perlu diperbarui.`, [
+    Alert.alert('Hapus Kelas?', `${getSapaanPegawai()} yakin ingin menghapus kelas ${item.nama_kelas}? Data siswa di kelas ini mungkin perlu diperbarui.`, [
       { text: 'Batal', style: 'cancel' },
       {
         text: 'Hapus', style: 'destructive', onPress: async () => {
@@ -194,7 +197,7 @@ export default function KelasMengaji() {
         <Text style={styles.headerSubtitle}>Kelola rombongan belajar dan anggota.</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.listContainer}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.listContainer}>
         {isLoading ? (
           <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
         ) : dataKelas.length === 0 ? (

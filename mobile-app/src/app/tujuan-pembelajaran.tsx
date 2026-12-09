@@ -13,15 +13,18 @@ import {
   Platform, 
   Switch, 
   DeviceEventEmitter, 
-  ToastAndroid 
+  ToastAndroid,
+  RefreshControl,
 } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Target, Plus, Edit3, ChevronLeft, Trash2, X } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { Picker } from '@react-native-picker/picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export default function TujuanPembelajaran() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [dataTP, setDataTP] = useState<any[]>([]);
   const [dataMapel, setDataMapel] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -40,8 +43,27 @@ export default function TujuanPembelajaran() {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingData, setEditingData] = useState<any>(null);
-  const [formValues, setFormValues] = useState({ tujuan_pembelajaran: '' });
+  const [formValues, setFormValues] = useState({
+    id_kelas: '',
+    semester: '',
+    tujuan_pembelajaran: '',
+  });
   const [isSaving, setIsSaving] = useState(false);
+
+  const normalizeTingkat = (val: any) => {
+    const s = String(val || '').trim().toUpperCase();
+    if (s === '7' || s === 'VII') return '7';
+    if (s === '8' || s === 'VIII') return '8';
+    if (s === '9' || s === 'IX') return '9';
+    return s;
+  };
+
+  const normalizeSemester = (val: any) => {
+    const s = String(val || '').trim().toLowerCase();
+    if (s === 'ganjil') return 'Ganjil';
+    if (s === 'genap') return 'Genap';
+    return val ? String(val).trim() : '';
+  };
 
   const insets = useSafeAreaInsets();
   const fabBottom = Math.max(insets.bottom, Platform.OS === 'android' ? 44 : 20) + 16;
@@ -141,17 +163,31 @@ export default function TujuanPembelajaran() {
       return;
     }
     setEditingData(null);
-    setFormValues({ tujuan_pembelajaran: '' });
+    setFormValues({
+      id_kelas: filterKelas,
+      semester: filterSemester,
+      tujuan_pembelajaran: '',
+    });
     setIsModalOpen(true);
   };
 
   const openEditModal = (item: any) => {
     setEditingData(item);
-    setFormValues({ tujuan_pembelajaran: item.tujuan_pembelajaran });
+    setFormValues({
+      id_kelas: normalizeTingkat(item.id_kelas) || filterKelas,
+      semester: normalizeSemester(item.semester) || filterSemester,
+      tujuan_pembelajaran: item.tujuan_pembelajaran || '',
+    });
     setIsModalOpen(true);
   };
 
   const saveTP = async () => {
+    if (!formValues.id_kelas) {
+      return Alert.alert('Peringatan', 'Tingkat kelas wajib dipilih');
+    }
+    if (!formValues.semester) {
+      return Alert.alert('Peringatan', 'Semester wajib dipilih');
+    }
     if (!formValues.tujuan_pembelajaran.trim()) {
       return Alert.alert('Peringatan', 'Tujuan pembelajaran tidak boleh kosong');
     }
@@ -160,10 +196,10 @@ export default function TujuanPembelajaran() {
     try {
       const payload: any = {
         id_mapel: Number(filterMapel),
-        id_kelas: filterKelas, // Disimpan sebagai tingkat: '7', '8', atau '9'
-        semester: filterSemester,
+        id_kelas: formValues.id_kelas, // Disimpan sebagai tingkat: '7', '8', atau '9'
+        semester: formValues.semester,
         tahun_pelajaran: filterTahun,
-        tujuan_pembelajaran: formValues.tujuan_pembelajaran.trim()
+        tujuan_pembelajaran: formValues.tujuan_pembelajaran.trim(),
       };
 
       if (editingData) {
@@ -175,8 +211,18 @@ export default function TujuanPembelajaran() {
         if (error) throw error;
       }
 
+      const movedTarget =
+        editingData &&
+        (String(formValues.id_kelas) !== String(filterKelas) ||
+          String(formValues.semester) !== String(filterSemester));
+
       setIsModalOpen(false);
-      Alert.alert('Berhasil', 'Tujuan pembelajaran berhasil disimpan');
+      Alert.alert(
+        'Berhasil',
+        movedTarget
+          ? `Tujuan pembelajaran berhasil diperbarui dan dipindahkan ke Tingkat ${formValues.id_kelas} Semester ${formValues.semester}.`
+          : 'Tujuan pembelajaran berhasil disimpan'
+      );
       fetchTP();
     } catch (e: any) {
       console.error(e);
@@ -199,7 +245,7 @@ export default function TujuanPembelajaran() {
         <Text style={styles.headerSubtitle}>Kelola TP untuk penyusunan rapor dan bahan ajar.</Text>
       </View>
 
-      <ScrollView style={styles.content}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content}>
         {/* Filters */}
         <View style={styles.filterCard}>
           <Text style={styles.filterLabel}>Mata Pelajaran</Text>
@@ -329,8 +375,8 @@ export default function TujuanPembelajaran() {
                 <Text style={styles.modalTitle}>
                   {editingData ? 'Edit' : 'Tambah'} Tujuan Pembelajaran
                 </Text>
-                <Text style={styles.modalSubtitle}>
-                  Tingkat {filterKelas} • Semester {filterSemester}
+                <Text style={styles.modalSubtitle} numberOfLines={1}>
+                  {dataMapel.find((m) => String(m.id) === String(filterMapel))?.nama_mapel || 'Mapel'} • TP {filterTahun}
                 </Text>
               </View>
               <TouchableOpacity 
@@ -341,16 +387,70 @@ export default function TujuanPembelajaran() {
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.inputLabel}>Deskripsi Tujuan Pembelajaran *</Text>
-            <TextInput 
-              style={styles.inputField}
-              value={formValues.tujuan_pembelajaran}
-              onChangeText={t => setFormValues({ tujuan_pembelajaran: t })}
-              placeholder="Contoh: Peserta didik mampu memahami dan menerapkan..."
-              placeholderTextColor="#ADB5BD"
-              multiline
-              numberOfLines={4}
-            />
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              style={{ maxHeight: 420 }}
+            >
+              <Text style={styles.inputLabel}>Tingkat Kelas *</Text>
+              <View style={styles.optionRow}>
+                {['7', '8', '9'].map((t) => {
+                  const active = formValues.id_kelas === t;
+                  return (
+                    <TouchableOpacity
+                      key={t}
+                      style={[styles.optionBtn, active && styles.optionBtnActive]}
+                      onPress={() => setFormValues((prev) => ({ ...prev, id_kelas: t }))}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.optionBtnText, active && styles.optionBtnTextActive]}>
+                        Tingkat {t}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.inputLabel}>Semester *</Text>
+              <View style={styles.optionRow}>
+                {['Ganjil', 'Genap'].map((sem) => {
+                  const active = formValues.semester === sem;
+                  return (
+                    <TouchableOpacity
+                      key={sem}
+                      style={[styles.optionBtn, active && styles.optionBtnActive]}
+                      onPress={() => setFormValues((prev) => ({ ...prev, semester: sem }))}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.optionBtnText, active && styles.optionBtnTextActive]}>
+                        {sem}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {editingData &&
+                (String(formValues.id_kelas) !== String(filterKelas) ||
+                  String(formValues.semester) !== String(filterSemester)) && (
+                  <View style={styles.moveNoticeBox}>
+                    <Text style={styles.moveNoticeText}>
+                      Data TP akan dipindahkan ke Tingkat {formValues.id_kelas || '-'} • Semester {formValues.semester || '-'} setelah disimpan.
+                    </Text>
+                  </View>
+                )}
+
+              <Text style={styles.inputLabel}>Deskripsi Tujuan Pembelajaran *</Text>
+              <TextInput 
+                style={styles.inputField}
+                value={formValues.tujuan_pembelajaran}
+                onChangeText={t => setFormValues((prev) => ({ ...prev, tujuan_pembelajaran: t }))}
+                placeholder="Contoh: Peserta didik mampu memahami dan menerapkan..."
+                placeholderTextColor="#ADB5BD"
+                multiline
+                numberOfLines={4}
+              />
+            </ScrollView>
 
             <View style={styles.modalActions}>
               <TouchableOpacity 
@@ -473,6 +573,48 @@ const styles = StyleSheet.create({
     color: '#1A1818', 
     marginBottom: 8 
   },
+  optionRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
+  optionBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  optionBtnActive: {
+    backgroundColor: '#1E257F',
+    borderColor: '#1E257F',
+  },
+  optionBtnText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  optionBtnTextActive: {
+    color: '#FFFFFF',
+  },
+  moveNoticeBox: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 14,
+  },
+  moveNoticeText: {
+    fontSize: 11.5,
+    color: '#92400E',
+    fontWeight: '600',
+    lineHeight: 16,
+  },
   inputField: { 
     backgroundColor: '#F8F9FA', 
     borderWidth: 1, 
@@ -483,7 +625,7 @@ const styles = StyleSheet.create({
     color: '#1A1818', 
     minHeight: 110, 
     textAlignVertical: 'top', 
-    marginBottom: 20 
+    marginBottom: 16 
   },
   modalActions: { 
     flexDirection: 'row', 

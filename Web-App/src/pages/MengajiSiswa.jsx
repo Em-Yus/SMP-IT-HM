@@ -88,7 +88,7 @@ export default function MengajiSiswa() {
         <div className="bg-white rounded-2xl p-10 text-center shadow-sm border border-gray-100">
           <BookOpen size={48} className="mx-auto text-gray-300 mb-4" />
           <h3 className="text-lg font-bold text-gray-700">Belum Ada Kelas Mengaji</h3>
-          <p className="text-gray-500 max-w-md mx-auto mt-2">Anda belum dimasukkan ke dalam kelompok kelas mengaji. Silakan hubungi admin atau guru pengampu untuk pembagian kelas.</p>
+          <p className="text-gray-500 max-w-md mx-auto mt-2">Kamu belum dimasukkan ke dalam kelompok kelas mengaji. Silakan hubungi admin atau guru pengampu untuk pembagian kelas.</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -164,7 +164,7 @@ export default function MengajiSiswa() {
                       {teman.nama.substring(0, 1).toUpperCase()}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <h4 className="font-bold text-gray-800 truncate">{teman.nama} {teman.nipd === userData?.nipd && <span className="text-xs bg-green-500 text-white px-2 py-0.5 rounded-full ml-2 align-middle">Anda</span>}</h4>
+                      <h4 className="font-bold text-gray-800 truncate">{teman.nama} {teman.nipd === userData?.nipd && <span className="text-xs bg-green-500 text-white px-2 py-0.5 rounded-full ml-2 align-middle">Kamu</span>}</h4>
                       <p className="text-xs text-gray-500 mt-0.5">Kelas Reguler: {teman.kelas || 'Belum ada'}</p>
                     </div>
                   </div>

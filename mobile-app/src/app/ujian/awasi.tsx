@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -12,8 +12,11 @@ import {
   TextInput,
   Platform,
   Image,
-  Dimensions
+  Dimensions,
+  PanResponder,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import Svg, { Path } from 'react-native-svg';
 import { useLocalSearchParams, router } from 'expo-router';
 import {
   ChevronLeft,
@@ -36,10 +39,111 @@ import {
   Check,
   Building,
   Clock,
-  Search
+  Search,
+  Printer,
+  FileText,
+  PenTool,
 } from 'lucide-react-native';
+import * as Print from 'expo-print';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../../../services/supabaseClient';
+import { calculateCbtFinalScore } from '../../services/cbt/scoringService';
+import {
+  evaluateShortAnswer,
+  evaluateAnswersBatchWithAI,
+  evaluateEssayLocalFallback,
+  BatchGradingInputItem,
+} from '../../services/cbt/aiGradingService';
+import { getSapaanPegawai } from '../../utils/sapaanHelper';
+
+function PengawasSignatureCanvas({
+  onChange,
+  height = 160,
+}: {
+  onChange: (svgStr: string) => void;
+  height?: number;
+}) {
+  const [paths, setPaths] = useState<string[]>([]);
+  const [currentPath, setCurrentPath] = useState('');
+  const [canvasWidth, setCanvasWidth] = useState(300);
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponderCapture: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponderCapture: () => true,
+      onPanResponderGrant: (evt) => {
+        const { locationX, locationY } = evt.nativeEvent;
+        setCurrentPath(`M ${locationX.toFixed(1)} ${locationY.toFixed(1)}`);
+      },
+      onPanResponderMove: (evt) => {
+        const { locationX, locationY } = evt.nativeEvent;
+        setCurrentPath((prev) => `${prev} L ${locationX.toFixed(1)} ${locationY.toFixed(1)}`);
+      },
+      onPanResponderRelease: () => {
+        setCurrentPath((latest) => {
+          if (latest) {
+            setPaths((prev) => {
+              const updated = [...prev, latest];
+              const w = canvasWidth > 0 ? canvasWidth : 300;
+              const svgStr = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${height}" width="${w}" height="${height}"><path d="${updated.join(' ')}" stroke="#1e3a8a" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>`;
+              onChange(svgStr);
+              return updated;
+            });
+          }
+          return '';
+        });
+      },
+    })
+  ).current;
+
+  return (
+    <View>
+      <View
+        style={{
+          height,
+          borderWidth: 1.5,
+          borderStyle: 'dashed',
+          borderColor: '#cbd5e1',
+          borderRadius: 12,
+          backgroundColor: '#f8fafc',
+          overflow: 'hidden',
+        }}
+        onLayout={(e) => {
+          const w = e.nativeEvent.layout.width;
+          if (w > 0) setCanvasWidth(w);
+        }}
+      >
+        <View {...panResponder.panHandlers} style={StyleSheet.absoluteFill}>
+          <Svg style={StyleSheet.absoluteFill}>
+            {paths.map((d, i) => (
+              <Path key={i} d={d} stroke="#1e3a8a" strokeWidth={2.5} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            ))}
+            {currentPath ? (
+              <Path d={currentPath} stroke="#1e3a8a" strokeWidth={2.5} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            ) : null}
+          </Svg>
+        </View>
+        {paths.length === 0 && !currentPath && (
+          <View pointerEvents="none" style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ fontSize: 12, color: '#94a3b8' }}>Goreskan tanda tangan di sini</Text>
+          </View>
+        )}
+      </View>
+      <TouchableOpacity
+        onPress={() => {
+          setPaths([]);
+          setCurrentPath('');
+          onChange('');
+        }}
+        style={{ alignSelf: 'flex-end', marginTop: 6, paddingHorizontal: 10, paddingVertical: 4 }}
+      >
+        <Text style={{ fontSize: 11, fontWeight: '700', color: '#dc2626' }}>Hapus / Ulangi TTD</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CARD_WIDTH = (SCREEN_WIDTH - 6) / 2;
@@ -68,17 +172,52 @@ export default function UjianAwasi() {
 
   const [sesiList, setSesiList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const hasCompletedInitialLoadRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
 
   // Live Video Feed Siswa (Realtime stream)
   const [liveVideoFeeds, setLiveVideoFeeds] = useState<Record<string, any>>({});
   const [studentPresence, setStudentPresence] = useState<Record<string, any>>({});
   const [nowTs, setNowTs] = useState<number>(Date.now());
+  const [isGlobalTimerPaused, setIsGlobalTimerPaused] = useState<boolean>(false);
 
   useEffect(() => {
-    const t = setInterval(() => setNowTs(Date.now()), 3000);
+    const t = setInterval(() => setNowTs(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
+
+  useEffect(() => {
+    const loadTimerSetting = async () => {
+      try {
+        const { data } = await supabase
+          .from('cbt_pengaturan_ujian')
+          .select('hentikan_timer')
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (data) setIsGlobalTimerPaused(Boolean(data.hentikan_timer));
+      } catch (_e) {}
+    };
+    loadTimerSetting();
+
+    const settingChan = supabase
+      .channel(`cbt_pengawas_setting_mob_${selectedJadwalId || 'all'}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'cbt_pengaturan_ujian' },
+        (payload: any) => {
+          if (payload?.new && payload.new.hentikan_timer !== undefined) {
+            setIsGlobalTimerPaused(Boolean(payload.new.hentikan_timer));
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(settingChan);
+    };
+  }, [selectedJadwalId]);
 
   // Modal Kirim Pesan
   const [isMsgModalOpen, setIsMsgModalOpen] = useState(false);
@@ -90,6 +229,26 @@ export default function UjianAwasi() {
   const [isTimeModalOpen, setIsTimeModalOpen] = useState(false);
   const [timeTargetStudent, setTimeTargetStudent] = useState<any>(null); // null = seluruh siswa aktif
   const [inputMinutes, setInputMinutes] = useState('10');
+  const [printingDoc, setPrintingDoc] = useState<'hadir' | 'ba' | null>(null);
+
+  // Tanda Tangan Pengawas Selesai Ujian (3b & 4b)
+  const [currentGuru, setCurrentGuru] = useState<any>(null);
+  const [isSignModalOpen, setIsSignModalOpen] = useState(false);
+  const [signCatatan, setSignCatatan] = useState(
+    'Pelaksanaan ujian CBT berlangsung tertib, aman, dan terkendali.'
+  );
+  const [signSvgData, setSignSvgData] = useState('');
+  const [savingSign, setSavingSign] = useState(false);
+
+  useEffect(() => {
+    const loadGuruSession = async () => {
+      try {
+        const s = (await AsyncStorage.getItem('user_guru')) || (await AsyncStorage.getItem('user'));
+        if (s) setCurrentGuru(JSON.parse(s));
+      } catch {}
+    };
+    loadGuruSession();
+  }, []);
 
   useEffect(() => {
     fetchJadwalList();
@@ -125,9 +284,15 @@ export default function UjianAwasi() {
       if (data) {
         setSelectedJadwal(data.find((j: any) => String(j.id) === String(chosen)) || null);
       }
+      if (!chosen) {
+        hasCompletedInitialLoadRef.current = true;
+        setInitialLoading(false);
+        setLoading(false);
+      }
     } catch (e: any) {
       Alert.alert('Error', e.message || 'Gagal memuat jadwal ujian.');
-    } finally {
+      hasCompletedInitialLoadRef.current = true;
+      setInitialLoading(false);
       setLoading(false);
     }
   };
@@ -382,10 +547,53 @@ export default function UjianAwasi() {
     } finally {
       setRefreshing(false);
       setLoading(false);
+      if (!hasCompletedInitialLoadRef.current) {
+        hasCompletedInitialLoadRef.current = true;
+        setInitialLoading(false);
+      }
     }
   };
 
   const setupRealtime = (jId: string) => {
+    let debounceRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleSessionsOnlyRefresh = () => {
+      if (debounceRefreshTimer) clearTimeout(debounceRefreshTimer);
+      debounceRefreshTimer = setTimeout(async () => {
+        try {
+          const { data: sesiData } = await supabase
+            .from('cbt_sesi_siswa')
+            .select('*')
+            .eq('jadwal_id', jId);
+          if (!sesiData) return;
+          const sesiMap: Record<string, any> = {};
+          sesiData.forEach((s: any) => {
+            sesiMap[String(s.siswa_id)] = s;
+          });
+          setSesiList((prev) =>
+            prev.map((item) => {
+              const found = sesiMap[String(item.id)];
+              if (!found) {
+                return {
+                  ...item,
+                  sesi: null,
+                  status: 'belum_mulai',
+                  total_pelanggaran: 0,
+                };
+              }
+              return {
+                ...item,
+                sesi: found,
+                status: found.status || 'mengerjakan',
+                sisa_detik: found.sisa_detik ?? item.sisa_detik,
+                total_pelanggaran: found.total_pelanggaran || 0,
+              };
+            })
+          );
+        } catch (_err) {}
+      }, 2500);
+    };
+
+    // Patch langsung di memori saat ada UPDATE/INSERT cbt_sesi_siswa (0 query DB tambahan!)
     const channel = supabase
       .channel(`proctor_room_${jId}`)
       .on(
@@ -396,8 +604,29 @@ export default function UjianAwasi() {
           table: 'cbt_sesi_siswa',
           filter: `jadwal_id=eq.${jId}`
         },
-        () => {
-          fetchSesiData(jId, currentRuangId);
+        (payload: any) => {
+          const row = payload?.new;
+          if ((payload?.eventType === 'UPDATE' || payload?.eventType === 'INSERT') && row?.siswa_id) {
+            let matched = false;
+            setSesiList((prev) =>
+              prev.map((item) => {
+                if (String(item.id) === String(row.siswa_id)) {
+                  matched = true;
+                  return {
+                    ...item,
+                    sesi: { ...(item.sesi || {}), ...row },
+                    status: row.status || item.status,
+                    sisa_detik: row.sisa_detik ?? item.sisa_detik,
+                    total_pelanggaran: row.total_pelanggaran ?? item.total_pelanggaran,
+                  };
+                }
+                return item;
+              })
+            );
+            if (!matched) scheduleSessionsOnlyRefresh();
+          } else {
+            scheduleSessionsOnlyRefresh();
+          }
         }
       )
       .subscribe();
@@ -407,12 +636,20 @@ export default function UjianAwasi() {
       .on('broadcast', { event: 'student_video_feed' }, ({ payload }: any) => {
         if (payload?.siswaId) {
           const now = Date.now();
-          if (payload.image) {
+          if (payload.cameraEnabled === false) {
+            setLiveVideoFeeds((prev) => {
+              if (!prev[payload.siswaId]) return prev;
+              const next = { ...prev };
+              delete next[payload.siswaId];
+              return next;
+            });
+          } else if (payload.image) {
             setLiveVideoFeeds((prev) => ({
               ...prev,
               [payload.siswaId]: {
                 image: payload.image,
                 timestamp: payload.timestamp || now,
+                receivedAt: now,
                 faceStatus: payload.faceStatus || 'normal',
               },
             }));
@@ -422,7 +659,8 @@ export default function UjianAwasi() {
             [payload.siswaId]: {
               timestamp: payload.timestamp || now,
               isOpen: payload.isOpen !== false,
-              sisaDetik: payload.sisaDetik,
+              sisaDetik: payload.sisaDetik !== undefined ? payload.sisaDetik : prev[payload.siswaId]?.sisaDetik,
+              isTimerPaused: payload.isTimerPaused !== undefined ? Boolean(payload.isTimerPaused) : prev[payload.siswaId]?.isTimerPaused,
               lastUpdatedTs: now,
             },
           }));
@@ -436,7 +674,8 @@ export default function UjianAwasi() {
             [payload.siswaId]: {
               timestamp: payload.timestamp || now,
               isOpen: payload.isOpen !== false,
-              sisaDetik: payload.sisaDetik,
+              sisaDetik: payload.sisaDetik !== undefined ? payload.sisaDetik : prev[payload.siswaId]?.sisaDetik,
+              isTimerPaused: payload.isTimerPaused !== undefined ? Boolean(payload.isTimerPaused) : prev[payload.siswaId]?.isTimerPaused,
               lastUpdatedTs: now,
             },
           }));
@@ -444,31 +683,374 @@ export default function UjianAwasi() {
       })
       .subscribe();
 
+    // Pre-subscribe channel command & kirim sinyal hemat `proctor_watching` (tiap 30 detik, anti-duplikasi antar pengawas)
+    let lastPeerProctorPingAt = 0;
+    let proctorWatchInterval: ReturnType<typeof setInterval> | null = null;
+    const sendProctorWatchingPing = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastPeerProctorPingAt < 20000) return;
+      try {
+        cmdChannel
+          .send({
+            type: 'broadcast',
+            event: 'proctor_watching',
+            payload: { jadwalId: jId, ts: now },
+          })
+          .catch(() => {});
+      } catch (_e) {}
+    };
+
+    const cmdChannel = supabase
+      .channel(`cbt_exam_cmd_${jId}`)
+      .on('broadcast', { event: 'proctor_watching' }, () => {
+        lastPeerProctorPingAt = Date.now();
+      })
+      .subscribe((status: string) => {
+        if (status === 'SUBSCRIBED') {
+          sendProctorWatchingPing(true);
+          if (proctorWatchInterval) clearInterval(proctorWatchInterval);
+          proctorWatchInterval = setInterval(() => sendProctorWatchingPing(false), 30000);
+        }
+      });
+
     return () => {
+      if (debounceRefreshTimer) clearTimeout(debounceRefreshTimer);
+      if (proctorWatchInterval) clearInterval(proctorWatchInterval);
       supabase.removeChannel(channel);
       supabase.removeChannel(examChannel);
+      supabase.removeChannel(cmdChannel);
     };
   };
 
-  // Helper mengecek siswa sedang aktif membuka layar ujian
+  // Helper mengecek siswa sedang aktif membuka layar ujian (toleransi 45 detik, kebal beda jam perangkat)
   const isStudentPageOpen = (siswaId: any) => {
     const presence = studentPresence[String(siswaId)];
     if (!presence) return false;
     if (presence.isOpen === false) return false;
-    return (nowTs - (presence.timestamp || 0)) < 10000;
+    return (nowTs - (presence.lastUpdatedTs || presence.timestamp || 0)) < 45000;
   };
 
-  // Helper sisa waktu berjalan dengan detik realtime
+  // Helper kirim broadcast command instan ke perangkat siswa melalui channel yang sudah aktif
+  const sendExamCommand = (event: string, payload: Record<string, any>) => {
+    if (!selectedJadwalId) return;
+    try {
+      const existingCmd = supabase
+        .getChannels()
+        .find((c) => c.topic === `realtime:cbt_exam_cmd_${selectedJadwalId}`);
+      const cmdChan = existingCmd || supabase.channel(`cbt_exam_cmd_${selectedJadwalId}`);
+      cmdChan
+        .send({
+          type: 'broadcast',
+          event,
+          payload,
+        })
+        .catch(() => {});
+    } catch (_e) {}
+  };
+
+  const resolveStudentTingkat = (kelasStr?: string): string => {
+    const upper = String(kelasStr || '').toUpperCase().trim();
+    if (!upper) return '';
+    if (upper.includes('VII') && !upper.includes('VIII')) return '7';
+    if (upper.includes('VIII')) return '8';
+    if (upper.includes('IX')) return '9';
+    const m = upper.match(/\b([789])\b/);
+    return m ? m[1] : '';
+  };
+
+  // Helper menyelesaikan sesi peserta dari sisi pengawas: hitung skor, simpan waktu_selesai & sisa_detik=0, serta broadcast instan
+  const finishSessionsFromProctor = async (targetStudents: any[]) => {
+    const validTargets = (targetStudents || []).filter((s) => s?.sesi?.id);
+    if (validTargets.length === 0) return;
+
+    const nowIso = new Date().toISOString();
+    const sesiIds = validTargets.map((s) => s.sesi.id);
+
+    let banks: any[] = [];
+    const soalsByBank = new Map<string, any[]>();
+    const answersBySesi = new Map<string, any[]>();
+
+    try {
+      const bankQueries: any[] = [];
+      if (selectedJadwal?.bank_soal_id) {
+        bankQueries.push(
+          supabase
+            .from('cbt_bank_soal')
+            .select('id, tingkat_kelas, skema_konversi')
+            .eq('id', selectedJadwal.bank_soal_id)
+        );
+      }
+      if (selectedJadwal?.mapel_id) {
+        bankQueries.push(
+          supabase
+            .from('cbt_bank_soal')
+            .select('id, tingkat_kelas, skema_konversi')
+            .eq('mapel_id', selectedJadwal.mapel_id)
+            .order('id', { ascending: false })
+        );
+      }
+      const ansChunks: any[] = [];
+      for (let i = 0; i < sesiIds.length; i += 20) {
+        ansChunks.push(
+          supabase.from('cbt_jawaban_siswa').select('*').in('sesi_id', sesiIds.slice(i, i + 20))
+        );
+      }
+      const [ansResults, bankResults] = await Promise.all([
+        Promise.all(ansChunks),
+        Promise.all(bankQueries),
+      ]);
+
+      ansResults.forEach((ansRes: any) => {
+        (ansRes.data || []).forEach((a: any) => {
+          const key = String(a.sesi_id);
+          if (!answersBySesi.has(key)) answersBySesi.set(key, []);
+          answersBySesi.get(key)!.push(a);
+        });
+      });
+
+      const seenBankIds = new Set<any>();
+      bankResults.forEach((r: any) => {
+        (r.data || []).forEach((b: any) => {
+          if (!seenBankIds.has(b.id)) {
+            seenBankIds.add(b.id);
+            banks.push(b);
+          }
+        });
+      });
+
+      if (banks.length > 0) {
+        const { data: allSoals } = await supabase
+          .from('cbt_soal')
+          .select('id, bank_soal_id, jenis_soal, pertanyaan, kunci_jawaban, rubrik_esai, bobot_nilai')
+          .in('bank_soal_id', banks.map((b) => b.id));
+        (allSoals || []).forEach((sl: any) => {
+          const bKey = String(sl.bank_soal_id);
+          if (!soalsByBank.has(bKey)) soalsByBank.set(bKey, []);
+          soalsByBank.get(bKey)!.push(sl);
+        });
+      }
+    } catch (_e) {}
+
+    // Pre-koreksi AI Semantik ter-deduplikasi untuk seluruh Jawaban Singkat & Esai siswa target
+    const proctorAiItems: BatchGradingInputItem[] = [];
+    validTargets.forEach((student) => {
+      const sesiId = student.sesi.id;
+      const tingkat = resolveStudentTingkat(student.kelas);
+      const matchedBank =
+        banks.find((b) => selectedJadwal?.bank_soal_id && b.id === selectedJadwal.bank_soal_id && (!b.tingkat_kelas || b.tingkat_kelas === 'Semua' || String(b.tingkat_kelas) === tingkat)) ||
+        banks.find((b) => tingkat && String(b.tingkat_kelas) === tingkat) ||
+        banks.find((b) => b.tingkat_kelas === 'Semua') ||
+        banks[0];
+      const bankSoals = matchedBank ? soalsByBank.get(String(matchedBank.id)) || [] : [];
+      const studentAnswers = answersBySesi.get(String(sesiId)) || [];
+      const ansMap = new Map<string, any>();
+      studentAnswers.forEach((a: any) => ansMap.set(String(a.soal_id), a));
+
+      bankSoals.forEach((soal: any) => {
+        if (soal.jenis_soal !== 'isian' && soal.jenis_soal !== 'esai') return;
+        const ansRow = ansMap.get(String(soal.id));
+        if (ansRow?.status_koreksi === 'manual_guru') return;
+        const userAns = String(ansRow?.jawaban_siswa || '').trim();
+        if (!userAns) return;
+        proctorAiItems.push({
+          itemId: `${sesiId}_${soal.id}`,
+          soalId: soal.id,
+          jenisSoal: soal.jenis_soal,
+          questionText: soal.pertanyaan || '',
+          keyAnswer: soal.kunci_jawaban || '',
+          rubricText: soal.rubrik_esai || '',
+          studentAnswer: userAns,
+          maxScore: Number(soal.bobot_nilai) || 1,
+        });
+      });
+    });
+
+    const proctorAiRes =
+      proctorAiItems.length > 0
+        ? await evaluateAnswersBatchWithAI(proctorAiItems, {
+            timeoutMs: 9000,
+            subjectName: selectedJadwal?.data_mapel?.nama_mapel || selectedJadwal?.nama_ujian || '',
+          })
+        : null;
+
+    await Promise.all(
+      validTargets.map(async (student) => {
+        const sesiId = student.sesi.id;
+        const tingkat = resolveStudentTingkat(student.kelas);
+        const matchedBank =
+          banks.find((b) => selectedJadwal?.bank_soal_id && b.id === selectedJadwal.bank_soal_id && (!b.tingkat_kelas || b.tingkat_kelas === 'Semua' || String(b.tingkat_kelas) === tingkat)) ||
+          banks.find((b) => tingkat && String(b.tingkat_kelas) === tingkat) ||
+          banks.find((b) => b.tingkat_kelas === 'Semua') ||
+          banks[0];
+
+        const bankSoals = matchedBank ? soalsByBank.get(String(matchedBank.id)) || [] : [];
+        const studentAnswers = answersBySesi.get(String(sesiId)) || [];
+        const ansMap = new Map<string, any>();
+        studentAnswers.forEach((a: any) => ansMap.set(String(a.soal_id), a));
+
+        let updatePayload: Record<string, any> = {
+          status: 'selesai',
+          waktu_selesai: nowIso,
+          sisa_detik: 0,
+        };
+
+        if (bankSoals.length > 0) {
+          let totalSkorPg = 0;
+          let maxBobotPg = 0;
+          let countPg = 0;
+          let totalSkorIsian = 0;
+          let maxBobotIsian = 0;
+          let countIsian = 0;
+          let totalSkorEsai = 0;
+          let maxBobotEsai = 0;
+          let countEsai = 0;
+          const gradedAnswerUpserts: any[] = [];
+
+          for (const soal of bankSoals) {
+            const ansRow = ansMap.get(String(soal.id));
+            const userAns = ansRow?.jawaban_siswa || '';
+            const bobot = Number(soal.bobot_nilai) || 1;
+
+            if (soal.jenis_soal === 'pg') {
+              countPg++;
+              maxBobotPg += bobot;
+              const isBenar =
+                String(userAns).trim() !== '' &&
+                String(userAns).trim().toUpperCase() === String(soal.kunci_jawaban || '').trim().toUpperCase();
+              const skor = isBenar ? bobot : 0;
+              totalSkorPg += skor;
+              if (ansRow) {
+                gradedAnswerUpserts.push({
+                  sesi_id: sesiId,
+                  soal_id: soal.id,
+                  jawaban_siswa: userAns,
+                  is_benar: isBenar,
+                  skor_final_guru: skor,
+                  status_koreksi: 'otomatis_ai',
+                  updated_at: nowIso,
+                });
+              }
+            } else if (soal.jenis_soal === 'isian') {
+              countIsian++;
+              maxBobotIsian += bobot;
+              if (ansRow?.status_koreksi === 'manual_guru') {
+                totalSkorIsian += Number(ansRow?.skor_final_guru ?? ansRow?.skor_ai ?? 0);
+              } else {
+                const evalRes =
+                  proctorAiRes?.resultsMap?.get(`${sesiId}_${soal.id}`) ||
+                  evaluateShortAnswer(userAns, soal.kunci_jawaban || '', bobot);
+                totalSkorIsian += evalRes.score;
+                if (ansRow) {
+                  gradedAnswerUpserts.push({
+                    sesi_id: sesiId,
+                    soal_id: soal.id,
+                    jawaban_siswa: userAns,
+                    is_benar: evalRes.isCorrect,
+                    skor_ai: evalRes.score,
+                    feedback_ai: evalRes.feedback || null,
+                    skor_final_guru: evalRes.score,
+                    status_koreksi: 'otomatis_ai',
+                    updated_at: nowIso,
+                  });
+                }
+              }
+            } else if (soal.jenis_soal === 'esai') {
+              countEsai++;
+              maxBobotEsai += bobot;
+              if (ansRow?.status_koreksi === 'manual_guru') {
+                totalSkorEsai += Number(ansRow?.skor_final_guru ?? ansRow?.skor_ai ?? 0);
+              } else if (String(userAns).trim() !== '') {
+                const evalRes =
+                  proctorAiRes?.resultsMap?.get(`${sesiId}_${soal.id}`) ||
+                  evaluateEssayLocalFallback({
+                    rubricText: soal.rubrik_esai || '',
+                    studentAnswer: userAns,
+                    maxScore: bobot,
+                  });
+                totalSkorEsai += evalRes.score;
+                if (ansRow) {
+                  gradedAnswerUpserts.push({
+                    sesi_id: sesiId,
+                    soal_id: soal.id,
+                    jawaban_siswa: userAns,
+                    is_benar: evalRes.isCorrect,
+                    skor_ai: evalRes.score,
+                    feedback_ai: evalRes.feedback || null,
+                    skor_final_guru: evalRes.score,
+                    status_koreksi: 'otomatis_ai',
+                    updated_at: nowIso,
+                  });
+                }
+              } else {
+                const existingEsaiScore = Number(ansRow?.skor_final_guru ?? ansRow?.skor_ai ?? 0);
+                totalSkorEsai += existingEsaiScore;
+              }
+            }
+          }
+
+          if (gradedAnswerUpserts.length > 0) {
+            try {
+              await supabase
+                .from('cbt_jawaban_siswa')
+                .upsert(gradedAnswerUpserts, { onConflict: 'sesi_id,soal_id' });
+            } catch (_e) {}
+          }
+
+          const skema = selectedJadwal?.skema_konversi || matchedBank?.skema_konversi || 'asli';
+          const scoreRes = calculateCbtFinalScore({
+            skorPg: totalSkorPg,
+            maxBobotPg: maxBobotPg,
+            countPg: countPg,
+            skorIsian: totalSkorIsian,
+            maxBobotIsian: maxBobotIsian,
+            countIsian: countIsian,
+            skorEsai: totalSkorEsai,
+            maxBobotEsai: maxBobotEsai,
+            countEsai: countEsai,
+            skemaKonversi: skema,
+            kkm: 75,
+          });
+
+          updatePayload = {
+            ...updatePayload,
+            skor_pg: totalSkorPg,
+            skor_isian: totalSkorIsian,
+            skor_esai: totalSkorEsai,
+            nilai_akhir: scoreRes.finalScore,
+          };
+        }
+
+        const { error } = await supabase
+          .from('cbt_sesi_siswa')
+          .update(updatePayload)
+          .eq('id', sesiId);
+        if (error) throw error;
+
+        sendExamCommand('student_block_status', {
+          sesiId,
+          siswaId: student.id,
+          status: 'selesai',
+          finishedByProctor: true,
+        });
+      })
+    );
+  };
+
+  // Helper sisa waktu berjalan dengan detik realtime yang sinkron dengan status jeda
   const getLiveSisaDetik = (item: any) => {
+    if (!item?.sesi?.id) return 0;
+    if (item.status === 'selesai') return 0;
     const presence = studentPresence[String(item.id)];
+    const timerPaused = isGlobalTimerPaused || Boolean(presence?.isTimerPaused);
+
     if (presence?.sisaDetik !== undefined && presence.lastUpdatedTs) {
-      if (item.status === 'mengerjakan') {
-        const elapsed = Math.floor((nowTs - presence.lastUpdatedTs) / 1000);
+      if (item.status === 'mengerjakan' && !timerPaused) {
+        const elapsed = Math.max(0, Math.floor((nowTs - presence.lastUpdatedTs) / 1000));
         return Math.max(0, presence.sisaDetik - elapsed);
       }
-      return presence.sisaDetik;
+      return Math.max(0, presence.sisaDetik);
     }
-    return item.sisa_detik || 0;
+    return Math.max(0, item.sisa_detik || 0);
   };
 
   // Helper format detik ke MM:SS atau HH:MM:SS
@@ -526,7 +1108,8 @@ export default function UjianAwasi() {
     }
     try {
       const addedSeconds = menit * 60;
-      const newSisa = (student.sisa_detik || 0) + addedSeconds;
+      const baseSisa = getLiveSisaDetik(student) || student.sisa_detik || 0;
+      const newSisa = baseSisa + addedSeconds;
 
       const { error } = await supabase
         .from('cbt_sesi_siswa')
@@ -534,6 +1117,11 @@ export default function UjianAwasi() {
         .eq('id', student.sesi.id);
 
       if (error) throw error;
+      sendExamCommand('add_extra_time', {
+        sesiId: student.sesi.id,
+        siswaId: student.id,
+        newSisa,
+      });
       Alert.alert('Berhasil', `+${menit} menit telah ditambahkan untuk ${student.nama}.`);
       fetchSesiData(selectedJadwalId, currentRuangId);
     } catch (err: any) {
@@ -554,6 +1142,11 @@ export default function UjianAwasi() {
         .eq('id', student.sesi.id);
 
       if (error) throw error;
+      sendExamCommand('student_block_status', {
+        sesiId: student.sesi.id,
+        siswaId: student.id,
+        status: 'dijeda',
+      });
       Alert.alert('Berhasil', `Ujian ${student.nama} berhasil dijeda.`);
       fetchSesiData(selectedJadwalId, currentRuangId);
     } catch (err: any) {
@@ -574,6 +1167,11 @@ export default function UjianAwasi() {
         .eq('id', student.sesi.id);
 
       if (error) throw error;
+      sendExamCommand('student_block_status', {
+        sesiId: student.sesi.id,
+        siswaId: student.id,
+        status: 'mengerjakan',
+      });
       Alert.alert('Berhasil', `Ujian ${student.nama} berhasil dilanjutkan.`);
       fetchSesiData(selectedJadwalId, currentRuangId);
     } catch (err: any) {
@@ -588,8 +1186,8 @@ export default function UjianAwasi() {
       return;
     }
     Alert.alert(
-      'Hentikan Ujian?',
-      `Apakah Anda yakin ingin memaksa selesai ujian untuk ${student.nama}?`,
+      'Selesaikan Ujian Siswa?',
+      `Apakah ${getSapaanPegawai()} yakin ingin menyelesaikan ujian untuk ${student.nama}? Nilai akan dihitung dan siswa langsung diarahkan ke halaman Jadwal Ujian.`,
       [
         { text: 'Batal', style: 'cancel' },
         {
@@ -597,12 +1195,8 @@ export default function UjianAwasi() {
           style: 'destructive',
           onPress: async () => {
             try {
-              const { error } = await supabase
-                .from('cbt_sesi_siswa')
-                .update({ status: 'selesai' })
-                .eq('id', student.sesi.id);
-              if (error) throw error;
-              Alert.alert('Sukses', `Ujian ${student.nama} telah dihentikan.`);
+              await finishSessionsFromProctor([student]);
+              Alert.alert('Sukses', `Ujian ${student.nama} telah diselesaikan.`);
               fetchSesiData(selectedJadwalId, currentRuangId);
             } catch (err: any) {
               Alert.alert('Gagal', err.message);
@@ -620,29 +1214,34 @@ export default function UjianAwasi() {
       return;
     }
     Alert.alert(
-      'Mulai Lagi Ujian?',
-      `Apakah Anda yakin ingin mengizinkan ${student.nama} untuk melanjutkan ujian kembali?`,
+      'Mulai Lagi Ujian dari Awal?',
+      `Apakah ${getSapaanPegawai()} yakin ingin mengulang ujian ${student.nama} dari awal?\n\nSeluruh jawaban sebelumnya akan dikosongkan dan nilai di-reset ke 0.`,
       [
         { text: 'Batal', style: 'cancel' },
         {
-          text: 'Ya, Mulai Lagi',
+          text: 'Ya, Ulang dari Awal',
           onPress: async () => {
             try {
-              const updateData: any = {
-                status: 'mengerjakan',
-                waktu_selesai: null,
-              };
-              if (!student.sesi.sisa_detik || student.sesi.sisa_detik <= 0) {
-                updateData.sisa_detik = (selectedJadwal?.durasi_menit || 90) * 60;
-              }
+              const durationSecs = (selectedJadwal?.durasi_menit || 90) * 60;
+              await supabase.from('cbt_jawaban_siswa').delete().eq('sesi_id', student.sesi.id);
+              await supabase.from('cbt_log_pelanggaran').delete().eq('sesi_id', student.sesi.id);
 
               const { error } = await supabase
                 .from('cbt_sesi_siswa')
-                .update(updateData)
+                .update({
+                  status: 'mengerjakan',
+                  waktu_selesai: null,
+                  sisa_detik: durationSecs,
+                  skor_pg: 0,
+                  skor_isian: 0,
+                  skor_esai: 0,
+                  nilai_akhir: 0,
+                  total_pelanggaran: 0,
+                })
                 .eq('id', student.sesi.id);
 
               if (error) throw error;
-              Alert.alert('Sukses', `Ujian ${student.nama} berhasil diaktifkan kembali.`);
+              Alert.alert('Sukses', `Ujian ${student.nama} telah di-reset dari awal (jawaban kosong & nilai 0).`);
               fetchSesiData(selectedJadwalId, currentRuangId);
             } catch (err: any) {
               Alert.alert('Gagal', err.message);
@@ -674,11 +1273,17 @@ export default function UjianAwasi() {
           style: isBlocked ? 'default' : 'destructive',
           onPress: async () => {
             try {
+              const nextStatus = isBlocked ? 'mengerjakan' : 'diblokir';
               const { error } = await supabase
                 .from('cbt_sesi_siswa')
-                .update({ status: isBlocked ? 'mengerjakan' : 'diblokir' })
+                .update({ status: nextStatus })
                 .eq('id', student.sesi.id);
               if (error) throw error;
+              sendExamCommand('student_block_status', {
+                sesiId: student.sesi.id,
+                siswaId: student.id,
+                status: nextStatus,
+              });
               Alert.alert(
                 'Sukses',
                 isBlocked
@@ -779,9 +1384,15 @@ export default function UjianAwasi() {
           text: 'Ya, Tambahkan',
           onPress: async () => {
             try {
-              const promises = activeSessions.map(s => {
-                const newSisa = (s.sisa_detik || 0) + menit * 60;
-                return supabase.from('cbt_sesi_siswa').update({ sisa_detik: newSisa }).eq('id', s.sesi.id);
+              const promises = activeSessions.map(async (s) => {
+                const baseSisa = getLiveSisaDetik(s) || s.sisa_detik || 0;
+                const newSisa = baseSisa + menit * 60;
+                await supabase.from('cbt_sesi_siswa').update({ sisa_detik: newSisa }).eq('id', s.sesi.id);
+                sendExamCommand('add_extra_time', {
+                  sesiId: s.sesi.id,
+                  siswaId: s.id,
+                  newSisa,
+                });
               });
               await Promise.all(promises);
               Alert.alert('Sukses', `+${menit} menit berhasil ditambahkan ke ${activeSessions.length} siswa (${getActiveFilterLabel()}).`);
@@ -812,9 +1423,14 @@ export default function UjianAwasi() {
           text: 'Ya, Jeda Semua',
           onPress: async () => {
             try {
-              const promises = activeSessions.map(s =>
-                supabase.from('cbt_sesi_siswa').update({ status: 'dijeda' }).eq('id', s.sesi.id)
-              );
+              const promises = activeSessions.map(async (s) => {
+                await supabase.from('cbt_sesi_siswa').update({ status: 'dijeda' }).eq('id', s.sesi.id);
+                sendExamCommand('student_block_status', {
+                  sesiId: s.sesi.id,
+                  siswaId: s.id,
+                  status: 'dijeda',
+                });
+              });
               await Promise.all(promises);
               Alert.alert('Sukses', `Ujian untuk ${activeSessions.length} siswa (${getActiveFilterLabel()}) berhasil dijeda.`);
               fetchSesiData(selectedJadwalId, currentRuangId);
@@ -844,9 +1460,14 @@ export default function UjianAwasi() {
           text: 'Ya, Lanjutkan',
           onPress: async () => {
             try {
-              const promises = pausedSessions.map(s =>
-                supabase.from('cbt_sesi_siswa').update({ status: 'mengerjakan' }).eq('id', s.sesi.id)
-              );
+              const promises = pausedSessions.map(async (s) => {
+                await supabase.from('cbt_sesi_siswa').update({ status: 'mengerjakan' }).eq('id', s.sesi.id);
+                sendExamCommand('student_block_status', {
+                  sesiId: s.sesi.id,
+                  siswaId: s.id,
+                  status: 'mengerjakan',
+                });
+              });
               await Promise.all(promises);
               Alert.alert('Sukses', `Ujian untuk ${pausedSessions.length} siswa (${getActiveFilterLabel()}) berhasil dilanjutkan kembali.`);
               fetchSesiData(selectedJadwalId, currentRuangId);
@@ -859,29 +1480,35 @@ export default function UjianAwasi() {
     );
   };
 
-  // 5. Hentikan Semua
+  // 5. Selesai Semua / Hentikan Semua (termasuk siswa mengerjakan, dijeda, maupun diblokir)
   const handleStopAllGlobal = async () => {
-    const activeSessions = filteredSesiList.filter(s => s.sesi?.id && (s.sesi?.status === 'mengerjakan' || s.sesi?.status === 'dijeda'));
+    const activeSessions = filteredSesiList.filter(
+      (s) => s.sesi?.id && ['mengerjakan', 'dijeda', 'diblokir'].includes(s.sesi?.status)
+    );
     if (activeSessions.length === 0) {
       Alert.alert('Info', `Tidak ada siswa yang sedang aktif ujian pada filter "${getActiveFilterLabel()}".`);
       return;
     }
 
     Alert.alert(
-      'Hentikan Seluruh Ujian di Filter?',
-      `Sesi ujian untuk ${activeSessions.length} siswa pada filter "${getActiveFilterLabel()}" akan dipaksa selesai dan jawaban dikunci.`,
+      'Selesaikan Seluruh Ujian di Filter?',
+      `Sesi ujian untuk ${activeSessions.length} siswa pada filter "${getActiveFilterLabel()}" akan diselesaikan, nilai dihitung, dan siswa langsung kembali ke halaman Jadwal Ujian.`,
       [
         { text: 'Batal', style: 'cancel' },
         {
-          text: 'Ya, Hentikan Ujian',
+          text: 'Ya, Selesaikan Semua',
           style: 'destructive',
           onPress: async () => {
             try {
-              const promises = activeSessions.map(s =>
-                supabase.from('cbt_sesi_siswa').update({ status: 'selesai' }).eq('id', s.sesi.id)
+              await finishSessionsFromProctor(activeSessions);
+              Alert.alert(
+                'Ujian Selesai',
+                `Ujian telah diselesaikan untuk ${activeSessions.length} peserta (${getActiveFilterLabel()}). Apakah ${getSapaanPegawai()} ingin menandatangani Berita Acara & Daftar Hadir sekarang?`,
+                [
+                  { text: 'Nanti Saja', style: 'cancel' },
+                  { text: 'Ya, Tanda Tangani', onPress: () => handleOpenSignModal() },
+                ]
               );
-              await Promise.all(promises);
-              Alert.alert('Selesai', `Ujian telah dihentikan untuk ${activeSessions.length} peserta (${getActiveFilterLabel()}).`);
               fetchSesiData(selectedJadwalId, currentRuangId);
             } catch (err: any) {
               Alert.alert('Gagal', err.message);
@@ -910,9 +1537,14 @@ export default function UjianAwasi() {
           style: 'destructive',
           onPress: async () => {
             try {
-              const promises = activeSessions.map(s =>
-                supabase.from('cbt_sesi_siswa').update({ status: 'diblokir' }).eq('id', s.sesi.id)
-              );
+              const promises = activeSessions.map(async (s) => {
+                await supabase.from('cbt_sesi_siswa').update({ status: 'diblokir' }).eq('id', s.sesi.id);
+                sendExamCommand('student_block_status', {
+                  sesiId: s.sesi.id,
+                  siswaId: s.id,
+                  status: 'diblokir',
+                });
+              });
               await Promise.all(promises);
               Alert.alert('Sukses', `${activeSessions.length} siswa aktif (${getActiveFilterLabel()}) telah diblokir.`);
               fetchSesiData(selectedJadwalId, currentRuangId);
@@ -942,9 +1574,14 @@ export default function UjianAwasi() {
           text: 'Ya, Buka Blokir Semua',
           onPress: async () => {
             try {
-              const promises = blockedSessions.map(s =>
-                supabase.from('cbt_sesi_siswa').update({ status: 'mengerjakan' }).eq('id', s.sesi.id)
-              );
+              const promises = blockedSessions.map(async (s) => {
+                await supabase.from('cbt_sesi_siswa').update({ status: 'mengerjakan' }).eq('id', s.sesi.id);
+                sendExamCommand('student_block_status', {
+                  sesiId: s.sesi.id,
+                  siswaId: s.id,
+                  status: 'mengerjakan',
+                });
+              });
               await Promise.all(promises);
               Alert.alert('Sukses', `Blokir untuk ${blockedSessions.length} siswa (${getActiveFilterLabel()}) telah dibuka.`);
               fetchSesiData(selectedJadwalId, currentRuangId);
@@ -966,25 +1603,35 @@ export default function UjianAwasi() {
     }
 
     Alert.alert(
-      'Mulai Lagi Ujian Seluruh Siswa Selesai?',
-      `${finishedSessions.length} siswa yang telah selesai pada filter "${getActiveFilterLabel()}" akan diizinkan memulai/melanjutkan ujian kembali.`,
+      'Mulai Lagi Ujian Seluruh Siswa dari Awal?',
+      `${finishedSessions.length} siswa yang telah selesai pada filter "${getActiveFilterLabel()}" akan diulang dari awal (jawaban dikosongkan & nilai di-reset ke 0).`,
       [
         { text: 'Batal', style: 'cancel' },
         {
-          text: 'Ya, Mulai Lagi Semua',
+          text: 'Ya, Ulang Semua',
           onPress: async () => {
             try {
               const durationSecs = (selectedJadwal?.durasi_menit || 90) * 60;
-              const promises = finishedSessions.map(s => {
-                const sisa = (!s.sesi?.sisa_detik || s.sesi?.sisa_detik <= 0) ? durationSecs : s.sesi.sisa_detik;
-                return supabase.from('cbt_sesi_siswa').update({
+              const sesiIds = finishedSessions.map((s) => s.sesi.id);
+              await supabase.from('cbt_jawaban_siswa').delete().in('sesi_id', sesiIds);
+              await supabase.from('cbt_log_pelanggaran').delete().in('sesi_id', sesiIds);
+
+              const { error } = await supabase
+                .from('cbt_sesi_siswa')
+                .update({
                   status: 'mengerjakan',
                   waktu_selesai: null,
-                  sisa_detik: sisa,
-                }).eq('id', s.sesi.id);
-              });
-              await Promise.all(promises);
-              Alert.alert('Sukses', `Ujian untuk ${finishedSessions.length} peserta telah diaktifkan kembali.`);
+                  sisa_detik: durationSecs,
+                  skor_pg: 0,
+                  skor_isian: 0,
+                  skor_esai: 0,
+                  nilai_akhir: 0,
+                  total_pelanggaran: 0,
+                })
+                .in('id', sesiIds);
+              if (error) throw error;
+
+              Alert.alert('Sukses', `Ujian untuk ${finishedSessions.length} peserta telah di-reset dari awal (jawaban kosong & nilai 0).`);
               fetchSesiData(selectedJadwalId, currentRuangId);
             } catch (err: any) {
               Alert.alert('Gagal', err.message);
@@ -1043,10 +1690,12 @@ export default function UjianAwasi() {
     }
   };
 
-  // Composite Tombol Utama #5: Hentikan / Mulai Lagi Semua
+  // Composite Tombol Utama #5: Selesai Semua / Mulai Lagi Semua
   const handleStopOrRestartAllGlobal = () => {
     const finishedSessions = filteredSesiList.filter(s => s.sesi?.id && s.sesi?.status === 'selesai');
-    const runningSessions = filteredSesiList.filter(s => s.sesi?.id && (s.sesi?.status === 'mengerjakan' || s.sesi?.status === 'dijeda'));
+    const runningSessions = filteredSesiList.filter(
+      (s) => s.sesi?.id && ['mengerjakan', 'dijeda', 'diblokir'].includes(s.sesi?.status)
+    );
 
     if (finishedSessions.length > 0 && runningSessions.length === 0) {
       handleRestartAllGlobal();
@@ -1055,10 +1704,10 @@ export default function UjianAwasi() {
     } else if (runningSessions.length > 0 && finishedSessions.length > 0) {
       Alert.alert(
         'Kontrol Selesai / Mulai Lagi',
-        `Terdapat ${runningSessions.length} siswa aktif dan ${finishedSessions.length} siswa selesai.`,
+        `Terdapat ${runningSessions.length} siswa belum selesai dan ${finishedSessions.length} siswa selesai.`,
         [
           { text: 'Batal', style: 'cancel' },
-          { text: 'Hentikan Semua Aktif', style: 'destructive', onPress: handleStopAllGlobal },
+          { text: 'Selesaikan Semua Aktif', style: 'destructive', onPress: handleStopAllGlobal },
           { text: 'Mulai Lagi yang Selesai', onPress: handleRestartAllGlobal },
         ]
       );
@@ -1075,23 +1724,64 @@ export default function UjianAwasi() {
     }
     try {
       setSendingMsg(true);
+      const msgText = pesanTeks.trim();
+      const existingCmd = selectedJadwalId
+        ? supabase.getChannels().find((c) => c.topic === `realtime:cbt_exam_cmd_${selectedJadwalId}`)
+        : null;
+      const cmdChan = existingCmd || (selectedJadwalId ? supabase.channel(`cbt_exam_cmd_${selectedJadwalId}`) : null);
+
+      const targets = msgTarget?.sesi?.id
+        ? [{ sesiId: msgTarget.sesi.id, siswaId: msgTarget.id }]
+        : filteredSesiList
+            .filter((s) => s.sesi?.id)
+            .map((s) => ({ sesiId: s.sesi.id, siswaId: s.id }));
+
+      if (targets.length > 0) {
+        // 1. Simpan pesan ke cbt_log_pelanggaran (tanpa kolom timestamp yang tidak ada di skema Web!)
+        const { error: logErr } = await supabase.from('cbt_log_pelanggaran').insert(
+          targets.map((t) => ({
+            sesi_id: t.sesiId,
+            jenis_pelanggaran: 'pesan_pengawas',
+            durasi_detik: 0,
+            keterangan: msgText,
+          }))
+        );
+        if (logErr) {
+          console.warn('Error insert pesan_pengawas:', logErr);
+        }
+
+        // 2. Broadcast instan ke channel cbt_exam_cmd_${selectedJadwalId}
+        if (cmdChan) {
+          const sendAll = () => {
+            targets.forEach((t) => {
+              cmdChan
+                .send({
+                  type: 'broadcast',
+                  event: 'proctor_message',
+                  payload: {
+                    sesiId: t.sesiId,
+                    siswaId: t.siswaId,
+                    message: msgText,
+                    timestamp: Date.now(),
+                  },
+                })
+                .catch(() => {});
+            });
+          };
+          if (existingCmd) {
+            sendAll();
+          } else {
+            cmdChan.subscribe((st: string) => {
+              if (st === 'SUBSCRIBED') sendAll();
+            });
+          }
+        }
+      }
+
       if (msgTarget?.sesi?.id) {
-        // Kirim ke siswa tunggal
-        await supabase
-          .from('cbt_sesi_siswa')
-          .update({ pesan_pengawas: pesanTeks.trim() })
-          .eq('id', msgTarget.sesi.id);
         Alert.alert('Terkirim', `Pesan berhasil dikirim ke ${msgTarget.nama}.`);
       } else {
-        // Kirim massal khusus ke siswa dalam filter aktif
-        const sessionIds = filteredSesiList.map(s => s.sesi?.id).filter(Boolean);
-        if (sessionIds.length > 0) {
-          const promises = sessionIds.map(id =>
-            supabase.from('cbt_sesi_siswa').update({ pesan_pengawas: pesanTeks.trim() }).eq('id', id)
-          );
-          await Promise.all(promises);
-        }
-        Alert.alert('Terkirim', `Pesan masal telah disiarkan ke ${sessionIds.length} peserta (${getActiveFilterLabel()}).`);
+        Alert.alert('Terkirim', `Pesan masal telah disiarkan ke ${targets.length} peserta (${getActiveFilterLabel()}).`);
       }
       setIsMsgModalOpen(false);
       setPesanTeks('');
@@ -1102,11 +1792,489 @@ export default function UjianAwasi() {
     }
   };
 
+  const formatDateIndo = (dateStr?: string) => {
+    if (!dateStr) return '-';
+    const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    const parts = dateStr.split('T')[0].split('-');
+    if (parts.length !== 3) return dateStr;
+    return `${parseInt(parts[2], 10)} ${months[parseInt(parts[1], 10) - 1] || ''} ${parts[0]}`;
+  };
+
+  const calculateHari = (dateStr?: string) => {
+    if (!dateStr) return '-';
+    const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+    const d = new Date(dateStr);
+    return isNaN(d.getTime()) ? '-' : days[d.getDay()];
+  };
+
+  const handleOpenSignModal = () => {
+    setSignSvgData('');
+    setIsSignModalOpen(true);
+  };
+
+  const handleSavePengawasSign = async () => {
+    if (!selectedJadwal) return;
+    if (!signSvgData) {
+      Alert.alert('Peringatan', 'Silakan bubuhkan tanda tangan pengawas terlebih dahulu.');
+      return;
+    }
+    setSavingSign(true);
+    try {
+      const targetRuangId =
+        currentRuangId && currentRuangId !== 'semua'
+          ? Number(currentRuangId)
+          : selectedJadwal?.ruang_id || null;
+
+      const totalTerdaftar = filteredSesiList.length;
+      const totalHadir = filteredSesiList.filter(
+        (s: any) => s.status === 'selesai' || s.status === 'mengerjakan' || s.status === 'dijeda'
+      ).length;
+      const totalTidakHadir = Math.max(0, totalTerdaftar - totalHadir);
+
+      const { data: lembagaData } = await supabase
+        .from('data_lembaga')
+        .select('kecamatan')
+        .limit(1)
+        .maybeSingle();
+
+      const titimangsa = `${lembagaData?.kecamatan || 'Compreng'}, ${formatDateIndo(
+        new Date().toISOString().split('T')[0]
+      )}`;
+
+      const payload = {
+        jadwal_id: Number(selectedJadwal.id),
+        ruang_id: targetRuangId,
+        pengawas_guru_id: currentGuru?.id ? Number(currentGuru.id) : selectedJadwal?.pengawas_guru_id || null,
+        jumlah_terdaftar: totalTerdaftar,
+        jumlah_hadir: totalHadir,
+        jumlah_tidak_hadir: totalTidakHadir,
+        catatan_pelaksanaan: signCatatan,
+        tanda_tangan_pengawas: signSvgData,
+        titimangsa,
+      };
+
+      let existingQuery = supabase
+        .from('cbt_berita_acara')
+        .select('id')
+        .eq('jadwal_id', Number(selectedJadwal.id));
+      if (targetRuangId) {
+        existingQuery = existingQuery.eq('ruang_id', targetRuangId);
+      } else {
+        existingQuery = existingQuery.is('ruang_id', null);
+      }
+      const { data: existingRow } = await existingQuery.maybeSingle();
+
+      if (existingRow?.id) {
+        const { error } = await supabase
+          .from('cbt_berita_acara')
+          .update(payload)
+          .eq('id', existingRow.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from('cbt_berita_acara').insert([payload]);
+        if (error) throw error;
+      }
+
+      setIsSignModalOpen(false);
+      Alert.alert(
+        'Tanda Tangan Tersimpan',
+        `Pengesahan pengawas (${currentGuru?.nama || 'Pengawas'}) berhasil disimpan dan otomatis muncul di Berita Acara & Daftar Hadir.`
+      );
+    } catch (e: any) {
+      Alert.alert('Gagal Menyimpan', e?.message || 'Gagal menyimpan tanda tangan pengawas.');
+    } finally {
+      setSavingSign(false);
+    }
+  };
+
+  const fetchSignedPengawasForPrint = async () => {
+    const targetRuangId =
+      currentRuangId && currentRuangId !== 'semua'
+        ? Number(currentRuangId)
+        : selectedJadwal?.ruang_id || null;
+    let q = supabase
+      .from('cbt_berita_acara')
+      .select('id, catatan_pelaksanaan, tanda_tangan_pengawas, pengawas:pengawas_guru_id(id, nama, nip)')
+      .eq('jadwal_id', Number(selectedJadwal.id));
+    if (targetRuangId) {
+      q = q.eq('ruang_id', targetRuangId);
+    }
+    const { data: rows } = await q.order('id', { ascending: false }).limit(1);
+    const ba = rows?.[0] || null;
+    const pObj: any = Array.isArray(ba?.pengawas) ? ba?.pengawas[0] : ba?.pengawas;
+    const nama = pObj?.nama || selectedJadwal?.pengawas?.nama || '( ........................................... )';
+    const nip = pObj?.nip || selectedJadwal?.pengawas?.nip || '-';
+    const ttdRaw = ba?.tanda_tangan_pengawas || '';
+    let ttdHtml = '<div style="height:65px;"></div>';
+    if (ttdRaw) {
+      if (String(ttdRaw).trim().startsWith('<svg')) {
+        ttdHtml = `<div class="ttd-svg-box" style="height:65px; display:flex; align-items:center; justify-content:center;">${ttdRaw}</div>`;
+      } else {
+        ttdHtml = `<img src="${ttdRaw}" style="max-height:65px; max-width:160px; object-fit:contain;" />`;
+      }
+    }
+    return {
+      nama,
+      nip,
+      ttdHtml,
+      catatan: ba?.catatan_pelaksanaan || '',
+    };
+  };
+
+  // Helper mengambil SOP bertanda tangan Ketua Panitia + Identitas Ketua (prioritas cbt_sop_persetujuan berttd, fallback cbt_persetujuan_guru & jabatan_guru)
+  const fetchKetuaAndSopForPrint = async () => {
+    const [panitiaRes, sopRowsRes, jabatanRes] = await Promise.all([
+      supabase.from('cbt_struktur_panitia').select('*').order('id', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('cbt_sop_persetujuan').select('*').order('created_at', { ascending: false }).limit(10),
+      supabase
+        .from('jabatan_guru')
+        .select('guru_id, jabatan_utama, jabatan_lain_1, jabatan_lain_2, jabatan_lain_3, guru:guru_id(id, nama, nip)'),
+    ]);
+
+    const panitia = panitiaRes.data || {};
+    const sopList = sopRowsRes.data || [];
+    const signedSopRow = sopList.find((r: any) => r?.tanda_tangan_ketua && String(r.tanda_tangan_ketua).trim() !== '');
+    const latestSopRow = sopList[0] || {};
+    const sop: any = {
+      ...latestSopRow,
+      ...(signedSopRow ? { tanda_tangan_ketua: signedSopRow.tanda_tangan_ketua } : {}),
+    };
+
+    let ketuaGuruId: any = panitia.ketua_panitia_guru_id || null;
+    let ketuaNama = 'Ketua Panitia';
+    let ketuaNip = '-';
+
+    if (ketuaGuruId) {
+      const { data: gData } = await supabase.from('data_guru').select('id, nama, nip').eq('id', ketuaGuruId).maybeSingle();
+      if (gData) {
+        ketuaNama = gData.nama || ketuaNama;
+        ketuaNip = gData.nip || ketuaNip;
+      }
+    } else {
+      const foundKetua: any = (jabatanRes.data || []).find((jg: any) =>
+        [jg.jabatan_utama, jg.jabatan_lain_1, jg.jabatan_lain_2, jg.jabatan_lain_3].some((r) =>
+          (r || '').toLowerCase().includes('ketua panitia')
+        )
+      );
+      const guruObj = Array.isArray(foundKetua?.guru) ? foundKetua.guru[0] : foundKetua?.guru;
+      if (guruObj) {
+        ketuaGuruId = guruObj.id || foundKetua?.guru_id || null;
+        ketuaNama = guruObj.nama || ketuaNama;
+        ketuaNip = guruObj.nip || ketuaNip;
+      }
+    }
+
+    let rawTtdKetua = sop?.tanda_tangan_ketua || '';
+    if (!rawTtdKetua && ketuaGuruId) {
+      const { data: pgRow } = await supabase
+        .from('cbt_persetujuan_guru')
+        .select('tanda_tangan_guru')
+        .eq('guru_id', Number(ketuaGuruId))
+        .not('tanda_tangan_guru', 'is', null)
+        .order('id', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (pgRow?.tanda_tangan_guru) {
+        rawTtdKetua = pgRow.tanda_tangan_guru;
+      }
+    }
+
+    let ttdKetuaHtml = '<div style="height:65px;"></div>';
+    if (rawTtdKetua) {
+      if (String(rawTtdKetua).trim().startsWith('<svg')) {
+        ttdKetuaHtml = `<div class="ttd-svg-box" style="height:65px; display:flex; align-items:center; justify-content:center;">${rawTtdKetua}</div>`;
+      } else {
+        ttdKetuaHtml = `<img src="${rawTtdKetua}" style="max-height:65px; max-width:160px; object-fit:contain;" />`;
+      }
+    }
+
+    return { sop, ketuaNama, ketuaNip, ttdKetuaHtml };
+  };
+
+  const handlePrintHadirPeserta = async () => {
+    if (!selectedJadwal) return;
+    try {
+      setPrintingDoc('hadir');
+      const [lembagaRes, ketuaSop, signedPengawas] = await Promise.all([
+        supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
+        fetchKetuaAndSopForPrint(),
+        fetchSignedPengawasForPrint(),
+      ]);
+
+      const lembaga = lembagaRes.data || {};
+      const { sop, ketuaNama, ketuaNip, ttdKetuaHtml } = ketuaSop;
+
+      // Ambil Tanda Tangan Daftar Hadir Siswa untuk jadwal ini
+      const studentSigMap: Record<string, string> = {};
+      try {
+        const { data: sesiRows } = await supabase
+          .from('cbt_sesi_siswa')
+          .select('id, siswa_id')
+          .eq('jadwal_id', selectedJadwal.id);
+        if (sesiRows && sesiRows.length > 0) {
+          const sesiToSiswa: Record<string, string> = {};
+          const sesiIds: any[] = [];
+          sesiRows.forEach((sr: any) => {
+            sesiToSiswa[String(sr.id)] = String(sr.siswa_id);
+            sesiIds.push(sr.id);
+          });
+          const { data: sigLogs } = await supabase
+            .from('cbt_log_pelanggaran')
+            .select('sesi_id, keterangan')
+            .in('sesi_id', sesiIds)
+            .eq('jenis_pelanggaran', 'tanda_tangan_hadir_siswa')
+            .order('id', { ascending: false });
+          (sigLogs || []).forEach((lg: any) => {
+            const sId = sesiToSiswa[String(lg.sesi_id)];
+            if (sId && lg.keterangan && !studentSigMap[sId]) {
+              studentSigMap[sId] = lg.keterangan;
+            }
+          });
+        }
+      } catch (_sigErr) {}
+
+      const renderStudentSigHtml = (siswaId: any, nomor: number) => {
+        const sig = studentSigMap[String(siswaId)];
+        if (!sig) return `${nomor}. .........`;
+        if (String(sig).trim().startsWith('<svg')) {
+          return `<div style="display:inline-flex; align-items:center; gap:3px; vertical-align:middle;"><span style="font-size:9px; color:#555;">${nomor}.</span><span class="student-sig-svg">${sig}</span></div>`;
+        }
+        return `<div style="display:inline-flex; align-items:center; gap:3px; vertical-align:middle;"><span style="font-size:9px; color:#555;">${nomor}.</span><img src="${sig}" style="max-height:26px; max-width:56px; object-fit:contain;" /></div>`;
+      };
+
+      const rowsHtml = filteredSesiList.map((s: any, idx: number) => `
+        <tr style="height:34px;">
+          <td style="border:1px solid #000; text-align:center; font-weight:bold;">${idx + 1}</td>
+          <td style="border:1px solid #000; text-align:center; font-family:monospace;">${s.nipd || '-'}</td>
+          <td style="border:1px solid #000; text-align:center; font-family:monospace;">${s.nisn || '-'}</td>
+          <td style="border:1px solid #000; padding:0 8px; font-weight:600;">${s.nama || '-'}</td>
+          <td style="border:1px solid #000; text-align:center;">${s.kelas || '-'}</td>
+          <td style="border:1px solid #000; text-align:center;">${s.ruang_nama || currentRuangNama}</td>
+          <td style="border:1px solid #000; padding:2px 4px; width:74px; font-size:10px; color:#555; vertical-align:middle;">${idx % 2 === 0 ? renderStudentSigHtml(s.id, idx + 1) : ''}</td>
+          <td style="border:1px solid #000; padding:2px 4px; width:74px; font-size:10px; color:#555; vertical-align:middle;">${idx % 2 !== 0 ? renderStudentSigHtml(s.id, idx + 1) : ''}</td>
+        </tr>
+      `).join('');
+
+      const htmlContent = `
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta charset="utf-8" />
+          <title>Daftar Hadir Peserta - ${selectedJadwal.nama_ujian}</title>
+          <style>
+            @page { size: A4 portrait; margin: 15mm; }
+            body { font-family: 'Times New Roman', Times, serif; font-size: 11pt; color: #000; line-height: 1.3; }
+            .header-table { width: 100%; border-collapse: collapse; border-bottom: 3px double #000; padding-bottom: 8px; margin-bottom: 12px; }
+            .kop-title { font-size: 15pt; font-weight: bold; text-transform: uppercase; margin: 0; }
+            .kop-sub { font-size: 9pt; margin: 2px 0; }
+            .doc-title { text-align: center; font-weight: bold; text-decoration: underline; font-size: 13pt; text-transform: uppercase; margin: 10px 0 2px 0; }
+            .meta-table { width: 100%; margin: 10px 0 14px 0; font-size: 10.5pt; }
+            .meta-table td { padding: 2px 4px; }
+            .content-table { width: 100%; border-collapse: collapse; border: 1px solid #000; font-size: 9.5pt; font-family: Arial, sans-serif; }
+            .content-table th { border: 1px solid #000; background-color: #f1f5f9; padding: 6px 4px; font-weight: bold; text-align: center; }
+            .student-sig-svg svg { max-height: 26px; max-width: 56px; width: auto; height: auto; display: block; }
+            .ttd-svg-box svg { max-height: 65px; max-width: 160px; width: auto; height: auto; display: block; }
+            .ttd-container { margin-top: 30px; display: flex; justify-content: space-between; page-break-inside: avoid; }
+            .ttd-box { width: 45%; text-align: center; font-size: 10.5pt; }
+          </style>
+        </head>
+        <body>
+          <table class="header-table">
+            <tr>
+              <td style="width: 75px; text-align: center; vertical-align: middle;">
+                ${lembaga.logo_url ? `<img src="${lembaga.logo_url}" style="width: 65px; height: 65px; object-fit: contain;" />` : ''}
+              </td>
+              <td style="text-align: center; vertical-align: middle;">
+                <div style="font-size: 11pt; font-weight: bold; text-transform: uppercase;">${lembaga.nama_yayasan || 'YAYASAN HIDAYATUL MUBTADI-IEN'}</div>
+                <div class="kop-title">${lembaga.nama_lembaga || 'SMP IT HIDAYATUL MUBTADI-IEN'}</div>
+                <div class="kop-sub">NPSN: ${lembaga.npsn || '70004822'} | ${lembaga.alamat || 'Subang, Jawa Barat'}</div>
+                <div class="kop-sub" style="font-size: 8pt; color: #444;">Telp: ${lembaga.telepon || '-'} | Email: ${lembaga.email || '-'}</div>
+              </td>
+            </tr>
+          </table>
+
+          <div class="doc-title">DAFTAR HADIR PESERTA ${selectedJadwal.jenis_ujian || 'CBT'}</div>
+          <div style="text-align: center; font-size: 10pt; font-weight: bold; margin-bottom: 12px;">TAHUN AJARAN ${sop.tahun_ajaran || '2025/2026'}</div>
+
+          <table class="meta-table">
+            <tr>
+              <td style="width: 18%;">Mata Pelajaran</td>
+              <td style="width: 32%;">: <strong>${selectedJadwal.data_mapel?.nama_mapel || selectedJadwal.nama_ujian}</strong></td>
+              <td style="width: 18%;">Hari / Tanggal</td>
+              <td style="width: 32%;">: ${formatDateIndo(selectedJadwal.tanggal_ujian)}</td>
+            </tr>
+            <tr>
+              <td>Ruang Ujian</td>
+              <td>: <strong>${currentRuangNama}</strong></td>
+              <td>Waktu Ujian</td>
+              <td>: ${selectedJadwal.jam_mulai?.substring(0, 5)} - ${selectedJadwal.jam_selesai?.substring(0, 5)} WIB (${selectedJadwal.durasi_menit} Menit)</td>
+            </tr>
+          </table>
+
+          <table class="content-table">
+            <thead>
+              <tr>
+                <th style="width: 30px;">No</th>
+                <th style="width: 75px;">NIPD</th>
+                <th style="width: 85px;">NISN</th>
+                <th style="text-align: left; padding-left: 8px;">Nama Peserta</th>
+                <th style="width: 60px;">Kelas</th>
+                <th style="width: 75px;">Ruang</th>
+                <th colspan="2" style="width: 140px;">Tanda Tangan</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml || '<tr><td colspan="8" style="text-align:center; padding:15px;">Tidak ada data peserta.</td></tr>'}
+            </tbody>
+          </table>
+
+          <div class="ttd-container">
+            <div class="ttd-box">
+              <p style="margin: 0; font-weight: bold;">Pengawas Ruang Ujian,</p>
+              ${signedPengawas.ttdHtml}
+              <p style="margin: 0; font-weight: bold; text-decoration: underline;">${signedPengawas.nama}</p>
+              <p style="margin: 2px 0 0 0; font-size: 9pt; color: #444;">NIP. ${signedPengawas.nip}</p>
+            </div>
+            <div class="ttd-box">
+              <p style="margin: 0;">${sop.titimangsa_tempat || 'Compreng'}, ${formatDateIndo(sop.titimangsa_tanggal || selectedJadwal.tanggal_ujian)}</p>
+              <p style="margin: 2px 0 0 0; font-weight: bold;">Ketua Panitia ${selectedJadwal.jenis_ujian || 'CBT'},</p>
+              ${ttdKetuaHtml}
+              <p style="margin: 0; font-weight: bold; text-decoration: underline;">${ketuaNama}</p>
+              <p style="margin: 2px 0 0 0; font-size: 9pt; color: #444;">NIP. ${ketuaNip}</p>
+            </div>
+          </div>
+        </body>
+        </html>
+      `;
+
+      await Print.printAsync({ html: htmlContent });
+    } catch (e: any) {
+      Alert.alert('Gagal Mencetak', e.message || 'Terjadi kesalahan cetak daftar hadir.');
+    } finally {
+      setPrintingDoc(null);
+    }
+  };
+
+  const handlePrintBeritaAcara = async () => {
+    if (!selectedJadwal) return;
+    try {
+      setPrintingDoc('ba');
+      const [lembagaRes, ketuaSop, signedPengawas] = await Promise.all([
+        supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
+        fetchKetuaAndSopForPrint(),
+        fetchSignedPengawasForPrint(),
+      ]);
+
+      const lembaga = lembagaRes.data || {};
+      const { sop, ketuaNama, ketuaNip, ttdKetuaHtml } = ketuaSop;
+      const totalHadir = filteredSesiList.filter((s: any) => s.status === 'selesai' || s.status === 'mengerjakan' || s.status === 'dijeda').length;
+
+      const htmlContent = `
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta charset="utf-8" />
+          <title>Berita Acara - ${selectedJadwal.nama_ujian}</title>
+          <style>
+            @page { size: A4 portrait; margin: 18mm; }
+            body { font-family: 'Times New Roman', Times, serif; font-size: 11.5pt; color: #000; line-height: 1.5; }
+            .header-table { width: 100%; border-collapse: collapse; border-bottom: 3px double #000; padding-bottom: 8px; margin-bottom: 16px; }
+            .kop-title { font-size: 15pt; font-weight: bold; text-transform: uppercase; margin: 0; }
+            .kop-sub { font-size: 9pt; margin: 2px 0; }
+            .doc-title { text-align: center; font-weight: bold; text-decoration: underline; font-size: 13.5pt; text-transform: uppercase; margin: 12px 0 2px 0; }
+            .meta-list { margin: 14px 0; }
+            .meta-row { display: flex; margin-bottom: 4px; }
+            .meta-label { width: 220px; font-weight: 500; }
+            .meta-val { flex: 1; font-weight: bold; }
+            .catatan-box { border: 1px solid #333; background-color: #fafafa; padding: 12px; border-radius: 4px; min-height: 80px; margin: 14px 0; font-size: 10.5pt; }
+            .ttd-svg-box svg { max-height: 65px; max-width: 160px; width: auto; height: auto; display: block; }
+            .ttd-container { margin-top: 36px; display: flex; justify-content: space-between; page-break-inside: avoid; }
+            .ttd-box { width: 45%; text-align: center; font-size: 11pt; }
+          </style>
+        </head>
+        <body>
+          <table class="header-table">
+            <tr>
+              <td style="width: 75px; text-align: center; vertical-align: middle;">
+                ${lembaga.logo_url ? `<img src="${lembaga.logo_url}" style="width: 65px; height: 65px; object-fit: contain;" />` : ''}
+              </td>
+              <td style="text-align: center; vertical-align: middle;">
+                <div style="font-size: 11pt; font-weight: bold; text-transform: uppercase;">${lembaga.nama_yayasan || 'YAYASAN HIDAYATUL MUBTADI-IEN'}</div>
+                <div class="kop-title">${lembaga.nama_lembaga || 'SMP IT HIDAYATUL MUBTADI-IEN'}</div>
+                <div class="kop-sub">NPSN: ${lembaga.npsn || '70004822'} | ${lembaga.alamat || 'Subang, Jawa Barat'}</div>
+                <div class="kop-sub" style="font-size: 8pt; color: #444;">Telp: ${lembaga.telepon || '-'} | Email: ${lembaga.email || '-'}</div>
+              </td>
+            </tr>
+          </table>
+
+          <div class="doc-title">BERITA ACARA PELAKSANAAN UJIAN ${selectedJadwal.jenis_ujian || 'CBT'}</div>
+          <div style="text-align: center; font-size: 10.5pt; font-weight: bold; margin-bottom: 16px;">TAHUN AJARAN ${sop.tahun_ajaran || '2025/2026'}</div>
+
+          <p style="text-align: justify; text-indent: 28px;">
+            Pada hari ini <strong>${calculateHari(selectedJadwal.tanggal_ujian)}</strong> tanggal <strong>${formatDateIndo(selectedJadwal.tanggal_ujian)}</strong>,
+            telah diselenggarakan Ujian Berbasis Komputer (CBT) untuk mata pelajaran <strong>${selectedJadwal.data_mapel?.nama_mapel || selectedJadwal.nama_ujian}</strong>
+            pada satuan pendidikan <strong>${lembaga.nama_lembaga || 'SMP IT Hidayatul Mubtadi-ien'}</strong> dengan rincian sebagai berikut:
+          </p>
+
+          <div class="meta-list">
+            <div class="meta-row"><div class="meta-label">1. Sesi Ujian / Jenis</div><div class="meta-val">: ${selectedJadwal.nama_ujian} (${selectedJadwal.jenis_ujian || 'CBT'})</div></div>
+            <div class="meta-row"><div class="meta-label">2. Ruang / Filter</div><div class="meta-val">: ${getActiveFilterLabel()}</div></div>
+            <div class="meta-row"><div class="meta-label">3. Waktu Pelaksanaan</div><div class="meta-val">: Pukul ${selectedJadwal.jam_mulai?.substring(0, 5)} s.d. ${selectedJadwal.jam_selesai?.substring(0, 5)} WIB (${selectedJadwal.durasi_menit} Menit)</div></div>
+            <div class="meta-row"><div class="meta-label">4. Jumlah Peserta</div><div class="meta-val">: Terdaftar ${filteredSesiList.length} Siswa | Hadir ${totalHadir} Siswa | Tidak Hadir ${Math.max(0, filteredSesiList.length - totalHadir)} Siswa</div></div>
+          </div>
+
+          <p style="font-weight: bold; margin-bottom: 4px;">Catatan Selama Ujian Berlangsung:</p>
+          <div class="catatan-box">
+            ${signedPengawas.catatan || 'Pelaksanaan ujian CBT berlangsung tertib, aman, dan terkendali. Tidak ditemukan kendala teknis ataupun kecurangan pada sistem proctoring ruang ujian.'}
+          </div>
+
+          <p style="text-align: justify;">
+            Demikian berita acara pelaksanaan ujian ini dibuat dengan sesungguhnya dan penuh tanggung jawab untuk dipergunakan sebagaimana mestinya.
+          </p>
+
+          <div class="ttd-container">
+            <div class="ttd-box">
+              <p style="margin: 0; font-weight: bold;">Pengawas Ruang Ujian,</p>
+              ${signedPengawas.ttdHtml}
+              <p style="margin: 0; font-weight: bold; text-decoration: underline;">${signedPengawas.nama}</p>
+              <p style="margin: 2px 0 0 0; font-size: 9.5pt; color: #444;">NIP. ${signedPengawas.nip}</p>
+            </div>
+            <div class="ttd-box">
+              <p style="margin: 0;">${sop.titimangsa_tempat || 'Compreng'}, ${formatDateIndo(sop.titimangsa_tanggal || selectedJadwal.tanggal_ujian)}</p>
+              <p style="margin: 2px 0 0 0; font-weight: bold;">Ketua Panitia ${selectedJadwal.jenis_ujian || 'CBT'},</p>
+              ${ttdKetuaHtml}
+              <p style="margin: 0; font-weight: bold; text-decoration: underline;">${ketuaNama}</p>
+              <p style="margin: 2px 0 0 0; font-size: 9.5pt; color: #444;">NIP. ${ketuaNip}</p>
+            </div>
+          </div>
+        </body>
+        </html>
+      `;
+
+      await Print.printAsync({ html: htmlContent });
+    } catch (e: any) {
+      Alert.alert('Gagal Mencetak', e.message || 'Terjadi kesalahan cetak berita acara.');
+    } finally {
+      setPrintingDoc(null);
+    }
+  };
+
   // Statistik Ringkasan (KPIs) berdasarkan filter aktif
   const totalSiswa = filteredSesiList.length;
   const mengerjakanCount = filteredSesiList.filter(s => s.status === 'mengerjakan' && isStudentPageOpen(s.id)).length;
   const selesaiCount = filteredSesiList.filter(s => s.status === 'selesai').length;
   const diblokirCount = filteredSesiList.filter(s => s.status === 'diblokir').length;
+
+  // White Screen Loader saat pertama kali membuka halaman pengawasan sebelum card siap muncul
+  if (initialLoading) {
+    return (
+      <View style={styles.whiteScreenLoader}>
+        <ActivityIndicator size="large" color="#1E257F" />
+        <Text style={styles.whiteLoaderTitle}>Memuat Ruang Pengawasan...</Text>
+        <Text style={styles.whiteLoaderSub}>Menyiapkan data peserta dan koneksi realtime</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -1236,7 +2404,104 @@ export default function UjianAwasi() {
             </TouchableOpacity>
           )}
         </View>
+
+        {/* Dokumen Cetak: Daftar Hadir Peserta & Berita Acara */}
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+          <TouchableOpacity
+            onPress={handlePrintHadirPeserta}
+            disabled={printingDoc !== null}
+            style={{
+              flex: 1,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              backgroundColor: '#ffffff',
+              borderWidth: 1,
+              borderColor: '#e2e8f0',
+              borderRadius: 10,
+              paddingVertical: 8,
+              paddingHorizontal: 10,
+            }}
+            activeOpacity={0.7}
+          >
+            {printingDoc === 'hadir' ? (
+              <ActivityIndicator size="small" color="#334155" />
+            ) : (
+              <Printer size={14} color="#64748b" />
+            )}
+            <Text style={{ fontSize: 12, fontWeight: '700', color: '#334155' }}>Hadir Peserta</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={handleOpenSignModal}
+            style={{
+              flex: 1,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 5,
+              backgroundColor: '#1E257F',
+              borderRadius: 10,
+              paddingVertical: 8,
+              paddingHorizontal: 8,
+            }}
+            activeOpacity={0.7}
+          >
+            <PenTool size={13} color="#fff" />
+            <Text style={{ fontSize: 11, fontWeight: '700', color: '#fff' }}>TTD Selesai</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={handlePrintBeritaAcara}
+            disabled={printingDoc !== null}
+            style={{
+              flex: 1,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              backgroundColor: '#ffffff',
+              borderWidth: 1,
+              borderColor: '#e2e8f0',
+              borderRadius: 10,
+              paddingVertical: 8,
+              paddingHorizontal: 10,
+            }}
+            activeOpacity={0.7}
+          >
+            {printingDoc === 'ba' ? (
+              <ActivityIndicator size="small" color="#334155" />
+            ) : (
+              <FileText size={14} color="#64748b" />
+            )}
+            <Text style={{ fontSize: 12, fontWeight: '700', color: '#334155' }}>Berita Acara</Text>
+          </TouchableOpacity>
+        </View>
       </View>
+
+      {isGlobalTimerPaused && (
+        <View
+          style={{
+            marginHorizontal: 10,
+            marginBottom: 8,
+            paddingHorizontal: 12,
+            paddingVertical: 8,
+            borderRadius: 12,
+            backgroundColor: '#fef3c7',
+            borderWidth: 1,
+            borderColor: '#fcd34d',
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+          }}
+        >
+          <PauseCircle size={15} color="#b45309" />
+          <Text style={{ flex: 1, fontSize: 11, fontWeight: '700', color: '#92400e' }}>
+            Timer Ujian sedang DIJEDA (Pengaturan "Hentikan Timer Ujian" aktif). Matikan di Pengaturan Ujian agar countdown berjalan.
+          </Text>
+        </View>
+      )}
 
       {/* =========================================================================
           3. GRID MULTI-CARD PENGAWASAN 2 KOLOM (PERSIS GAMBAR REFERENSI)
@@ -1310,7 +2575,7 @@ export default function UjianAwasi() {
               const waktuLabel = item.sesi?.id ? formatTimeWithSeconds(liveSisa) : 'Waktu';
 
               const liveFeed = liveVideoFeeds[item.id];
-              const isFeedRecent = liveFeed?.timestamp && (nowTs - liveFeed.timestamp < 15000);
+              const isFeedRecent = (liveFeed?.receivedAt || liveFeed?.timestamp) && (nowTs - (liveFeed.receivedAt || liveFeed.timestamp) < 45000);
               const hasLiveVideo = Boolean(liveFeed?.image && isFeedRecent);
 
               return (
@@ -1508,7 +2773,9 @@ export default function UjianAwasi() {
         const isAnyPaused = filteredSesiList.some(s => s.sesi?.status === 'dijeda');
         const isAnyRunning = filteredSesiList.some(s => s.sesi?.status === 'mengerjakan');
         const isAnyBlocked = filteredSesiList.some(s => s.sesi?.status === 'diblokir' || s.status === 'diblokir');
-        const isAllFinished = filteredSesiList.length > 0 && filteredSesiList.every(s => s.sesi?.status === 'selesai');
+        const startedSessions = filteredSesiList.filter(s => s.sesi?.id && s.sesi?.status !== 'belum_mulai');
+        const hasUnfinishedActive = filteredSesiList.some(s => s.sesi?.id && ['mengerjakan', 'dijeda', 'diblokir'].includes(s.sesi?.status));
+        const isAllFinished = startedSessions.length > 0 && !hasUnfinishedActive && startedSessions.every(s => s.sesi?.status === 'selesai');
 
         return (
           <View
@@ -1858,11 +3125,121 @@ export default function UjianAwasi() {
           </View>
         </View>
       </Modal>
+
+      {/* Modal Tanda Tangan Pengawas Selesai Ujian (3b & 4b) */}
+      <Modal visible={isSignModalOpen} transparent animationType="slide" onRequestClose={() => setIsSignModalOpen(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 15, fontWeight: '800', color: '#1E257F' }}>
+                  Tanda Tangan Pengawas Selesai Ujian
+                </Text>
+                <Text style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                  Nama & TTD {getSapaanPegawai()} otomatis tercantum di Berita Acara & Daftar Hadir
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setIsSignModalOpen(false)} style={{ padding: 4 }}>
+                <X size={20} color="#64748b" />
+              </TouchableOpacity>
+            </View>
+
+            <View
+              style={{
+                backgroundColor: '#EEF2FF',
+                borderRadius: 10,
+                padding: 10,
+                marginBottom: 12,
+                gap: 4,
+              }}
+            >
+              <Text style={{ fontSize: 11, color: '#334155' }}>
+                Pengawas: <Text style={{ fontWeight: '800', color: '#1E257F' }}>{currentGuru?.nama || 'Pengawas Login'}</Text>
+              </Text>
+              <Text style={{ fontSize: 11, color: '#334155' }}>
+                Filter Aktif: <Text style={{ fontWeight: '700' }}>{getActiveFilterLabel()}</Text>
+              </Text>
+              <Text style={{ fontSize: 11, color: '#059669', fontWeight: '700' }}>
+                Hadir: {filteredSesiList.filter((s: any) => ['selesai', 'mengerjakan', 'dijeda'].includes(s.status)).length} / {filteredSesiList.length} Siswa Terdaftar
+              </Text>
+            </View>
+
+            <Text style={{ fontSize: 12, fontWeight: '700', color: '#334155', marginBottom: 4 }}>
+              Catatan Pelaksanaan
+            </Text>
+            <TextInput
+              value={signCatatan}
+              onChangeText={setSignCatatan}
+              multiline
+              numberOfLines={2}
+              style={{
+                borderWidth: 1,
+                borderColor: '#cbd5e1',
+                borderRadius: 10,
+                padding: 10,
+                fontSize: 12,
+                color: '#1e293b',
+                marginBottom: 12,
+                minHeight: 54,
+                textAlignVertical: 'top',
+              }}
+            />
+
+            <Text style={{ fontSize: 12, fontWeight: '700', color: '#334155', marginBottom: 6 }}>
+              Goresan Tanda Tangan
+            </Text>
+            <PengawasSignatureCanvas onChange={setSignSvgData} height={150} />
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+              <TouchableOpacity
+                onPress={() => setIsSignModalOpen(false)}
+                style={styles.modalCancelBtn}
+                disabled={savingSign}
+              >
+                <Text style={styles.modalCancelBtnText}>Batal</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleSavePengawasSign}
+                style={[styles.modalSendBtn, { backgroundColor: '#1E257F', flex: 1 }, savingSign && { opacity: 0.7 }]}
+                disabled={savingSign}
+              >
+                {savingSign ? (
+                  <ActivityIndicator size="small" color="#ffffff" />
+                ) : (
+                  <Check size={16} color="#ffffff" />
+                )}
+                <Text style={styles.modalSendBtnText}>
+                  {savingSign ? 'Menyimpan...' : 'Simpan Pengesahan'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  whiteScreenLoader: {
+    flex: 1,
+    backgroundColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  whiteLoaderTitle: {
+    marginTop: 14,
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#1E257F',
+  },
+  whiteLoaderSub: {
+    marginTop: 4,
+    fontSize: 12,
+    color: '#94a3b8',
+    textAlign: 'center',
+  },
   container: {
     flex: 1,
     backgroundColor: '#ffffff',

@@ -1,14 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Image, Dimensions } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../services/supabaseClient';
-import { QrCode, Printer, ChevronLeft, RefreshCw, DoorOpen, LogIn, LogOut, BookOpen, School, Filter, ShieldAlert, DollarSign } from 'lucide-react-native';
+import { QrCode, Printer, ChevronLeft, BookOpen, School, Filter, ShieldAlert, DollarSign, CheckSquare, Square, Building } from 'lucide-react-native';
 import { router } from 'expo-router';
 
 const { width } = Dimensions.get('window');
 
 export default function QrPresensiGuruScreen() {
   const [kelasList, setKelasList] = useState<any[]>([]);
+  const [ruangList, setRuangList] = useState<any[]>([]);
+  const [selectedRuangIds, setSelectedRuangIds] = useState<number[]>([]);
+  const [selectedKelasIds, setSelectedKelasIds] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
   const [isAuthorized, setIsAuthorized] = useState<boolean | null>(null);
   const [activeTab, setActiveTab] = useState<'semua' | 'kehadiran' | 'kbm'>('semua');
@@ -58,19 +61,25 @@ export default function QrPresensiGuruScreen() {
         return;
       }
 
-      const { data: lembaga } = await supabase.from('data_lembaga').select('*').limit(1).maybeSingle();
-      if (lembaga) setDataLembaga(lembaga);
+      const [lembagaRes, kelasRes, ruangRes] = await Promise.all([
+        supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
+        supabase.from('data_kelas').select('*, data_ruang(id, kode_ruang, nama_ruang)').order('nama_kelas', { ascending: true }),
+        supabase.from('data_ruang').select('*').order('nama_ruang', { ascending: true }),
+      ]);
 
-      const { data: kelas, error } = await supabase
-        .from('data_kelas')
-        .select('*')
-        .order('nama_kelas', { ascending: true });
+      if (lembagaRes.data) setDataLembaga(lembagaRes.data);
+      if (kelasRes.error) throw kelasRes.error;
 
-      if (error) throw error;
-      setKelasList(kelas || []);
+      const fetchedKelas = kelasRes.data || [];
+      const fetchedRuang = ruangRes.data || [];
+
+      setKelasList(fetchedKelas);
+      setRuangList(fetchedRuang);
+      setSelectedRuangIds(fetchedRuang.map((r: any) => Number(r.id)));
+      setSelectedKelasIds(fetchedKelas.map((k: any) => Number(k.id)));
     } catch (err: any) {
       console.error('Error fetching data:', err);
-      Alert.alert('Error', 'Gagal memuat data kelas.');
+      Alert.alert('Error', 'Gagal memuat data ruangan dan kelas.');
     } finally {
       setLoading(false);
     }
@@ -80,11 +89,86 @@ export default function QrPresensiGuruScreen() {
     return `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(payloadStr)}`;
   };
 
+  const { officeRuangIds, ruangToKelasIdsMap } = useMemo(() => {
+    const map: Record<number, number[]> = {};
+    kelasList.forEach((k: any) => {
+      if (k.ruang_id) {
+        const rId = Number(k.ruang_id);
+        if (!map[rId]) map[rId] = [];
+        map[rId].push(Number(k.id));
+      }
+    });
+
+    const offIds = ruangList
+      .filter((r: any) => {
+        const rId = Number(r.id);
+        const hasLinkedClass = Array.isArray(map[rId]) && map[rId].length > 0;
+        const nameLower = String(r.nama_ruang || '').toLowerCase();
+        return !hasLinkedClass && (nameLower.includes('kantor') || nameLower.includes('teras') || nameLower.includes('guru') || nameLower.includes('gerbang'));
+      })
+      .map((r: any) => Number(r.id));
+
+    return { officeRuangIds: offIds, ruangToKelasIdsMap: map };
+  }, [ruangList, kelasList]);
+
+  const handleToggleRuang = (ruangId: number) => {
+    const isSelected = selectedRuangIds.includes(ruangId);
+    const linkedKelasIds = ruangToKelasIdsMap[ruangId] || [];
+    if (isSelected) {
+      setSelectedRuangIds((prev) => prev.filter((id) => id !== ruangId));
+      if (linkedKelasIds.length > 0) {
+        setSelectedKelasIds((prev) => prev.filter((kId) => !linkedKelasIds.includes(kId)));
+      }
+    } else {
+      setSelectedRuangIds((prev) => [...prev, ruangId]);
+      if (linkedKelasIds.length > 0) {
+        setSelectedKelasIds((prev) => Array.from(new Set([...prev, ...linkedKelasIds])));
+      }
+    }
+  };
+
+  const handleToggleKelas = (kelasObj: any) => {
+    const kelasId = Number(kelasObj.id);
+    const ruangId = kelasObj.ruang_id ? Number(kelasObj.ruang_id) : null;
+    const isSelected = selectedKelasIds.includes(kelasId);
+
+    if (isSelected) {
+      const nextK = selectedKelasIds.filter((id) => id !== kelasId);
+      setSelectedKelasIds(nextK);
+      if (ruangId) {
+        const siblings = ruangToKelasIdsMap[ruangId] || [];
+        const anyRemaining = siblings.some((id) => nextK.includes(id));
+        if (!anyRemaining) {
+          setSelectedRuangIds((prev) => prev.filter((rId) => rId !== ruangId));
+        }
+      }
+    } else {
+      setSelectedKelasIds((prev) => [...prev, kelasId]);
+      if (ruangId && !selectedRuangIds.includes(ruangId)) {
+        setSelectedRuangIds((prev) => [...prev, ruangId]);
+      }
+    }
+  };
+
+  const terasKantorRuang = useMemo(
+    () => ruangList.find((r: any) => String(r.nama_ruang || '').toLowerCase().includes('teras')),
+    [ruangList]
+  );
+  const dalamKantorRuang = useMemo(
+    () =>
+      ruangList.find((r: any) => {
+        const lower = String(r.nama_ruang || '').toLowerCase();
+        return lower === 'kantor' || (lower.includes('kantor') && !lower.includes('teras') && !lower.includes('mdta'));
+      }),
+    [ruangList]
+  );
+
   // Pre-generate list
   const qrKehadiranMasuk = {
     id: 'kehadiran-masuk',
     title: 'ABSEN KEHADIRAN: MASUK',
-    posisi: 'Luar Pintu Gerbang / Kantor',
+    posisi: terasKantorRuang ? `Luar Pintu Gerbang / ${terasKantorRuang.nama_ruang}` : 'Luar Pintu Gerbang / Kantor',
+    ruang_id: terasKantorRuang ? Number(terasKantorRuang.id) : null,
     deskripsi: 'Wajib scan saat tiba di sekolah (s/d 08:00) untuk honor hadir Rp 5.000',
     type: 'GURU_KEHADIRAN',
     action: 'MASUK',
@@ -100,7 +184,8 @@ export default function QrPresensiGuruScreen() {
   const qrKehadiranPulang = {
     id: 'kehadiran-pulang',
     title: 'ABSEN KEHADIRAN: PULANG',
-    posisi: 'Dalam Ruang Guru / Kantor',
+    posisi: dalamKantorRuang ? `Dalam Ruang Guru / ${dalamKantorRuang.nama_ruang}` : 'Dalam Ruang Guru / Kantor',
+    ruang_id: dalamKantorRuang ? Number(dalamKantorRuang.id) : null,
     deskripsi: 'Wajib scan saat jam kerja selesai (mulai 13:00) sebelum pulang',
     type: 'GURU_KEHADIRAN',
     action: 'PULANG',
@@ -113,54 +198,73 @@ export default function QrPresensiGuruScreen() {
     })
   };
 
-  const qrKbmList = kelasList.flatMap((k) => [
-    {
-      id: `kbm-masuk-${k.id}`,
-      title: `KBM MASUK: KELAS ${k.nama_kelas}`,
-      posisi: `Luar Pintu Kelas ${k.nama_kelas}`,
-      deskripsi: `Guru Mapel / Pengganti scan saat MASUK kelas memulai KBM (${k.nama_kelas})`,
-      type: 'GURU_KBM',
-      action: 'MASUK',
-      kelas_id: k.id,
-      nama_kelas: k.nama_kelas,
-      color: '#d97706',
-      payload: JSON.stringify({
-        app: 'SMPITHM',
+  const allKehadiranQrs = [qrKehadiranMasuk, qrKehadiranPulang];
+  const filteredKehadiranQrs = allKehadiranQrs.filter((item) => {
+    if (officeRuangIds.length === 0) return true;
+    if (item.ruang_id) return selectedRuangIds.includes(item.ruang_id);
+    return officeRuangIds.some((id) => selectedRuangIds.includes(id));
+  });
+
+  const allQrKbmList = kelasList.flatMap((k) => {
+    const namaRuang = k.data_ruang?.nama_ruang || ruangList.find((r: any) => Number(r.id) === Number(k.ruang_id))?.nama_ruang || '';
+    const infoRuang = namaRuang ? ` (${namaRuang})` : '';
+    return [
+      {
+        id: `kbm-masuk-${k.id}`,
+        title: `KBM MASUK: KELAS ${k.nama_kelas}`,
+        posisi: `Luar Pintu Kelas ${k.nama_kelas}${infoRuang}`,
+        deskripsi: `Guru Mapel / Pengganti scan saat MASUK kelas memulai KBM (${k.nama_kelas})`,
         type: 'GURU_KBM',
         action: 'MASUK',
-        kelas_id: k.id,
+        kelas_id: Number(k.id),
+        ruang_id: k.ruang_id ? Number(k.ruang_id) : null,
         nama_kelas: k.nama_kelas,
-        posisi: `Luar Pintu Kelas ${k.nama_kelas}`
-      })
-    },
-    {
-      id: `kbm-keluar-${k.id}`,
-      title: `KBM KELUAR: KELAS ${k.nama_kelas}`,
-      posisi: `Dalam Ruang Kelas ${k.nama_kelas}`,
-      deskripsi: `Guru Mapel / Pengganti scan saat SELESAI mengajar di kelas (${k.nama_kelas})`,
-      type: 'GURU_KBM',
-      action: 'KELUAR',
-      kelas_id: k.id,
-      nama_kelas: k.nama_kelas,
-      color: '#7c3aed',
-      payload: JSON.stringify({
-        app: 'SMPITHM',
+        color: '#d97706',
+        payload: JSON.stringify({
+          app: 'SMPITHM',
+          type: 'GURU_KBM',
+          action: 'MASUK',
+          kelas_id: k.id,
+          nama_kelas: k.nama_kelas,
+          posisi: `Luar Pintu Kelas ${k.nama_kelas}`
+        })
+      },
+      {
+        id: `kbm-keluar-${k.id}`,
+        title: `KBM KELUAR: KELAS ${k.nama_kelas}`,
+        posisi: `Dalam Ruang Kelas ${k.nama_kelas}${infoRuang}`,
+        deskripsi: `Guru Mapel / Pengganti scan saat SELESAI mengajar di kelas (${k.nama_kelas})`,
         type: 'GURU_KBM',
         action: 'KELUAR',
-        kelas_id: k.id,
+        kelas_id: Number(k.id),
+        ruang_id: k.ruang_id ? Number(k.ruang_id) : null,
         nama_kelas: k.nama_kelas,
-        posisi: `Dalam Ruang Kelas ${k.nama_kelas}`
-      })
-    }
-  ]);
+        color: '#7c3aed',
+        payload: JSON.stringify({
+          app: 'SMPITHM',
+          type: 'GURU_KBM',
+          action: 'KELUAR',
+          kelas_id: k.id,
+          nama_kelas: k.nama_kelas,
+          posisi: `Dalam Ruang Kelas ${k.nama_kelas}`
+        })
+      }
+    ];
+  });
+
+  const filteredQrKbmList = allQrKbmList.filter((item) => {
+    const isKelasChecked = selectedKelasIds.includes(item.kelas_id);
+    const isRuangChecked = item.ruang_id ? selectedRuangIds.includes(item.ruang_id) : true;
+    return isKelasChecked && isRuangChecked;
+  });
 
   let displayedQrs: any[] = [];
   if (activeTab === 'semua') {
-    displayedQrs = [qrKehadiranMasuk, qrKehadiranPulang, ...qrKbmList];
+    displayedQrs = [...filteredKehadiranQrs, ...filteredQrKbmList];
   } else if (activeTab === 'kehadiran') {
-    displayedQrs = [qrKehadiranMasuk, qrKehadiranPulang];
+    displayedQrs = filteredKehadiranQrs;
   } else if (activeTab === 'kbm') {
-    displayedQrs = qrKbmList;
+    displayedQrs = filteredQrKbmList;
   }
 
   const handlePrintAll = async () => {
@@ -261,7 +365,11 @@ export default function QrPresensiGuruScreen() {
           <ChevronLeft color="#fff" size={24} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>QR Code Absensi Guru</Text>
-        <TouchableOpacity onPress={handlePrintAll} style={styles.printHeaderBtn}>
+        <TouchableOpacity
+          onPress={handlePrintAll}
+          disabled={displayedQrs.length === 0}
+          style={[styles.printHeaderBtn, displayedQrs.length === 0 && { opacity: 0.5 }]}
+        >
           <Printer color="#fff" size={20} />
         </TouchableOpacity>
       </View>
@@ -273,7 +381,7 @@ export default function QrPresensiGuruScreen() {
           onPress={() => setActiveTab('semua')}
         >
           <Text style={[styles.tabText, activeTab === 'semua' && styles.tabTextActive]}>
-            Semua ({2 + qrKbmList.length})
+            Semua ({filteredKehadiranQrs.length + filteredQrKbmList.length})
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
@@ -281,7 +389,7 @@ export default function QrPresensiGuruScreen() {
           onPress={() => setActiveTab('kehadiran')}
         >
           <Text style={[styles.tabText, activeTab === 'kehadiran' && styles.tabTextActive]}>
-            Kehadiran (2)
+            Kehadiran ({filteredKehadiranQrs.length})
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
@@ -289,12 +397,149 @@ export default function QrPresensiGuruScreen() {
           onPress={() => setActiveTab('kbm')}
         >
           <Text style={[styles.tabText, activeTab === 'kbm' && styles.tabTextActive]}>
-            KBM Kelas ({qrKbmList.length})
+            KBM Kelas ({filteredQrKbmList.length})
           </Text>
         </TouchableOpacity>
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
+        {/* Panel Filter Ceklis Ruangan & Kelas */}
+        <View style={styles.filterCard}>
+          <View style={styles.filterHeaderRow}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Filter size={15} color="#1E257F" />
+              <Text style={styles.filterCardTitle}>Filter Ceklis Ruangan & Kelas</Text>
+            </View>
+            <Text style={styles.filterCountBadge}>{displayedQrs.length} QR</Text>
+          </View>
+
+          {/* 1. Ceklis Ruangan */}
+          <View style={styles.filterSubSection}>
+            <View style={styles.filterSectionHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <Building size={13} color="#4338ca" />
+                <Text style={styles.filterSectionLabel}>
+                  Ruangan ({selectedRuangIds.length}/{ruangList.length})
+                </Text>
+              </View>
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <TouchableOpacity
+                  onPress={() => {
+                    const allR = ruangList.map((r: any) => Number(r.id));
+                    setSelectedRuangIds(allR);
+                    const linkedK = kelasList
+                      .filter((k: any) => k.ruang_id && allR.includes(Number(k.ruang_id)))
+                      .map((k: any) => Number(k.id));
+                    setSelectedKelasIds((prev) => Array.from(new Set([...prev, ...linkedK])));
+                  }}
+                  style={styles.miniActionBtn}
+                >
+                  <Text style={styles.miniActionBtnText}>Pilih Semua</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    setSelectedRuangIds([]);
+                    const linkedK = kelasList.filter((k: any) => k.ruang_id).map((k: any) => Number(k.id));
+                    setSelectedKelasIds((prev) => prev.filter((id) => !linkedK.includes(id)));
+                  }}
+                  style={[styles.miniActionBtn, { backgroundColor: '#f1f5f9', borderColor: '#cbd5e1' }]}
+                >
+                  <Text style={[styles.miniActionBtnText, { color: '#475569' }]}>Kosongkan</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <View style={styles.chipsWrap}>
+              {ruangList.map((r: any) => {
+                const rId = Number(r.id);
+                const isChecked = selectedRuangIds.includes(rId);
+                const linkedKelasNames = kelasList
+                  .filter((k: any) => Number(k.ruang_id) === rId)
+                  .map((k: any) => k.nama_kelas)
+                  .join(', ');
+                return (
+                  <TouchableOpacity
+                    key={r.id}
+                    onPress={() => handleToggleRuang(rId)}
+                    style={[styles.checkChip, isChecked && styles.checkChipActiveRuang]}
+                  >
+                    {isChecked ? (
+                      <CheckSquare size={13} color="#fff" />
+                    ) : (
+                      <Square size={13} color="#94a3b8" />
+                    )}
+                    <Text style={[styles.checkChipText, isChecked && styles.checkChipTextActive]}>
+                      {r.nama_ruang}
+                      {linkedKelasNames ? ` (${linkedKelasNames})` : ''}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* 2. Ceklis Kelas */}
+          <View style={[styles.filterSubSection, { marginTop: 10 }]}>
+            <View style={styles.filterSectionHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <BookOpen size={13} color="#b45309" />
+                <Text style={styles.filterSectionLabel}>
+                  Kelas ({selectedKelasIds.length}/{kelasList.length})
+                </Text>
+              </View>
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <TouchableOpacity
+                  onPress={() => {
+                    setSelectedKelasIds(kelasList.map((k: any) => Number(k.id)));
+                    const rIds = kelasList.map((k: any) => Number(k.ruang_id)).filter(Boolean);
+                    setSelectedRuangIds((prev) => Array.from(new Set([...prev, ...rIds])));
+                  }}
+                  style={[styles.miniActionBtn, { backgroundColor: '#fef3c7', borderColor: '#fcd34d' }]}
+                >
+                  <Text style={[styles.miniActionBtnText, { color: '#92400e' }]}>Pilih Semua</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    const rIds = kelasList.map((k: any) => Number(k.ruang_id)).filter(Boolean);
+                    setSelectedKelasIds([]);
+                    setSelectedRuangIds((prev) => prev.filter((id) => !rIds.includes(id)));
+                  }}
+                  style={[styles.miniActionBtn, { backgroundColor: '#f1f5f9', borderColor: '#cbd5e1' }]}
+                >
+                  <Text style={[styles.miniActionBtnText, { color: '#475569' }]}>Kosongkan</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <View style={styles.chipsWrap}>
+              {kelasList.map((k: any) => {
+                const isChecked = selectedKelasIds.includes(Number(k.id));
+                const namaRuang =
+                  k.data_ruang?.nama_ruang ||
+                  ruangList.find((r: any) => Number(r.id) === Number(k.ruang_id))?.nama_ruang ||
+                  '';
+                return (
+                  <TouchableOpacity
+                    key={k.id}
+                    onPress={() => handleToggleKelas(k)}
+                    style={[styles.checkChip, isChecked && styles.checkChipActiveKelas]}
+                  >
+                    {isChecked ? (
+                      <CheckSquare size={13} color="#fff" />
+                    ) : (
+                      <Square size={13} color="#94a3b8" />
+                    )}
+                    <Text style={[styles.checkChipText, isChecked && styles.checkChipTextActive]}>
+                      Kls {k.nama_kelas}
+                      {namaRuang ? ` • ${namaRuang}` : ''}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+
         {/* Banner Panduan */}
         <View style={styles.guideBanner}>
           <School size={20} color="#1e3a8a" />
@@ -307,6 +552,14 @@ export default function QrPresensiGuruScreen() {
 
         {loading ? (
           <ActivityIndicator size="large" color="#1E257F" style={{ marginTop: 40 }} />
+        ) : displayedQrs.length === 0 ? (
+          <View style={styles.emptyQrBox}>
+            <QrCode size={36} color="#cbd5e1" />
+            <Text style={styles.emptyQrTitle}>Tidak Ada QR Code yang Terpilih</Text>
+            <Text style={styles.emptyQrSubtitle}>
+              Silakan ceklis minimal satu Ruangan atau Kelas pada filter di atas.
+            </Text>
+          </View>
         ) : (
           <View style={styles.qrGrid}>
             {displayedQrs.map((item) => {
@@ -335,9 +588,13 @@ export default function QrPresensiGuruScreen() {
       </ScrollView>
 
       {/* Floating Action Button for Print */}
-      <TouchableOpacity style={styles.fabPrint} onPress={handlePrintAll}>
+      <TouchableOpacity
+        style={[styles.fabPrint, displayedQrs.length === 0 && { opacity: 0.5 }]}
+        disabled={displayedQrs.length === 0}
+        onPress={handlePrintAll}
+      >
         <Printer color="#fff" size={20} />
-        <Text style={styles.fabPrintText}>Cetak Lembar QR</Text>
+        <Text style={styles.fabPrintText}>Cetak QR Terpilih ({displayedQrs.length})</Text>
       </TouchableOpacity>
     </View>
   );
@@ -376,6 +633,123 @@ const styles = StyleSheet.create({
   tabText: { fontSize: 12, fontWeight: 'bold', color: '#4B5563' },
   tabTextActive: { color: '#fff' },
   content: { padding: 16, paddingBottom: 100 },
+  filterCard: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    padding: 14,
+    marginBottom: 14,
+  },
+  filterHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3F4F6',
+    paddingBottom: 8,
+    marginBottom: 10,
+  },
+  filterCardTitle: {
+    fontSize: 13,
+    fontWeight: 'bold',
+    color: '#1F2937',
+  },
+  filterCountBadge: {
+    fontSize: 11,
+    fontWeight: 'bold',
+    color: '#1E257F',
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
+  },
+  filterSubSection: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 10,
+  },
+  filterSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  filterSectionLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#334155',
+    textTransform: 'uppercase',
+  },
+  miniActionBtn: {
+    backgroundColor: '#EEF2FF',
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  miniActionBtnText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#4338CA',
+  },
+  chipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  checkChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+  checkChipActiveRuang: {
+    backgroundColor: '#4F46E5',
+    borderColor: '#4F46E5',
+  },
+  checkChipActiveKelas: {
+    backgroundColor: '#D97706',
+    borderColor: '#D97706',
+  },
+  checkChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  checkChipTextActive: {
+    color: '#fff',
+    fontWeight: '700',
+  },
+  emptyQrBox: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyQrTitle: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    color: '#334155',
+    marginTop: 8,
+  },
+  emptyQrSubtitle: {
+    fontSize: 12,
+    color: '#64748B',
+    textAlign: 'center',
+    marginTop: 4,
+  },
   guideBanner: {
     flexDirection: 'row',
     gap: 10,

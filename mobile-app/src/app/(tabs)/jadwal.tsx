@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import {   View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator , DeviceEventEmitter , ToastAndroid, Platform } from 'react-native';
+import {   View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator , DeviceEventEmitter , ToastAndroid, Platform, RefreshControl } from 'react-native';
 import { supabase } from '../../../services/supabaseClient';
 import { Clock, User, BookOpen } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -7,10 +7,12 @@ import * as Animatable from 'react-native-animatable';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLocalSearchParams } from 'expo-router';
 import { getOperationalDayIndex, getOperationalDayName } from '../../utils/dateUtils';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 const DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
 export default function JadwalScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [selectedHari, setSelectedHari] = useState('');
   const [jadwalData, setJadwalData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -119,7 +121,7 @@ export default function JadwalScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Jadwal Pelajaran</Text>
-        <Text style={styles.headerSubtitle}>Lihat jadwal kelas Anda dalam seminggu</Text>
+        <Text style={styles.headerSubtitle}>Lihat jadwal kelas kamu dalam seminggu</Text>
       </View>
 
       {/* Selektor Hari */}
@@ -158,7 +160,7 @@ export default function JadwalScreen() {
       </View>
 
       {/* Konten Jadwal */}
-      <ScrollView contentContainerStyle={styles.contentContainer}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.contentContainer}>
         {loading ? (
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color="#2a2c87" />

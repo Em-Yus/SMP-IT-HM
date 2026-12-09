@@ -6,8 +6,16 @@ import {
   Video, ShieldAlert, ShieldCheck, Clock, Users, ArrowLeft,
   AlertTriangle, MessageSquare, PlusCircle, PauseCircle, PlayCircle,
   Ban, RotateCcw, Lock, Unlock, CheckCircle2, RefreshCw, Eye, StopCircle, Radio, MicOff, Camera,
-  Building, Printer, FileText, X, Search
+  Building, Printer, FileText, X, Search, PenTool
 } from 'lucide-react';
+import SignatureCanvas from '../../components/cbt/SignatureCanvas';
+import { calculateCbtFinalScore } from '../../services/cbt/scoringService';
+import {
+  evaluateShortAnswer,
+  evaluateAnswersBatchWithAI,
+  evaluateEssayLocalFallback,
+} from '../../services/cbt/aiGradingService';
+import { getSapaanPegawai } from '../../utils/sapaanHelper';
 
 export default function CbtRuangPengawas() {
   const { jadwalId } = useParams();
@@ -25,12 +33,14 @@ export default function CbtRuangPengawas() {
   const [jadwal, setJadwal] = useState(null);
   const [sesiList, setSesiList] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   // Live Video Feed & Kehadiran Siswa Realtime
   const [liveVideoFeeds, setLiveVideoFeeds] = useState({}); // { [siswaId]: { image, timestamp, faceStatus } }
-  const [studentPresence, setStudentPresence] = useState({}); // { [siswaId]: { timestamp, isOpen, sisaDetik, lastUpdatedTs } }
+  const [studentPresence, setStudentPresence] = useState({}); // { [siswaId]: { timestamp, isOpen, sisaDetik, isTimerPaused, lastUpdatedTs } }
   const [previewStudent, setPreviewStudent] = useState(null);
   const [nowTs, setNowTs] = useState(Date.now());
+  const [isGlobalTimerPaused, setIsGlobalTimerPaused] = useState(false);
 
   // Timer deteksi liveness & tick detik waktu ujian (update setiap 1 detik)
   useEffect(() => {
@@ -38,29 +48,122 @@ export default function CbtRuangPengawas() {
     return () => clearInterval(t);
   }, []);
 
+  // Sinkron status hentikan_timer global agar countdown pengawas akurat & tidak melompat-lompat
+  useEffect(() => {
+    const loadTimerSetting = async () => {
+      try {
+        const { data } = await supabase
+          .from('cbt_pengaturan_ujian')
+          .select('hentikan_timer')
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (data) setIsGlobalTimerPaused(Boolean(data.hentikan_timer));
+      } catch (_e) {}
+    };
+    loadTimerSetting();
+
+    const settingChan = supabase
+      .channel(`cbt_pengawas_setting_${jadwalId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'cbt_pengaturan_ujian' },
+        (payload) => {
+          if (payload?.new && payload.new.hentikan_timer !== undefined) {
+            setIsGlobalTimerPaused(Boolean(payload.new.hentikan_timer));
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(settingChan);
+    };
+  }, [jadwalId]);
+
   // Modal Kirim Pesan
   const [isMsgModalOpen, setIsMsgModalOpen] = useState(false);
   const [targetSesi, setTargetSesi] = useState(null); // null = Pesan Global
   const [pesanTeks, setPesanTeks] = useState('');
 
+  // Modal Tanda Tangan Pengawas Selesai Ujian (3b & 4b)
+  const [currentGuru, setCurrentGuru] = useState(() => {
+    try {
+      const s = localStorage.getItem('user_guru') || localStorage.getItem('user');
+      return s ? JSON.parse(s) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [isSignModalOpen, setIsSignModalOpen] = useState(false);
+  const [signCatatan, setSignCatatan] = useState(
+    'Ujian CBT berlangsung tertib, lancar, dan terkendali.'
+  );
+  const [signDataUrl, setSignDataUrl] = useState('');
+  const [savingSign, setSavingSign] = useState(false);
+
   useEffect(() => {
+    setInitialLoading(true);
     fetchJadwalAndSessions();
 
-    // 1. Setup Supabase Realtime Postgres Changes
+    let debounceRefreshTimer = null;
+    const scheduleSessionsOnlyRefresh = () => {
+      if (debounceRefreshTimer) clearTimeout(debounceRefreshTimer);
+      debounceRefreshTimer = setTimeout(async () => {
+        try {
+          const { data: sesiData } = await supabase
+            .from('cbt_sesi_siswa')
+            .select('*')
+            .eq('jadwal_id', jadwalId);
+          if (!sesiData) return;
+          const sesiMap = new Map();
+          sesiData.forEach((s) => sesiMap.set(String(s.siswa_id), s));
+          setSesiList((prev) =>
+            prev.map((st) => {
+              const found = sesiMap.get(String(st.id));
+              if (!found) {
+                return {
+                  ...st,
+                  sesi: {
+                    id: null,
+                    siswa_id: st.id,
+                    status: 'belum_mulai',
+                    sisa_detik: st.sesi?.sisa_detik || 5400,
+                    total_pelanggaran: 0,
+                    nilai_akhir: 0,
+                  },
+                };
+              }
+              return { ...st, sesi: found };
+            })
+          );
+        } catch (_err) {}
+      }, 2500);
+    };
+
+    // 1. Setup Supabase Realtime Postgres Changes (Patch langsung di memori = 0 query DB pada setiap update timer/status!)
     const dbChannel = supabase
       .channel(`cbt_pengawas_db_${jadwalId}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'cbt_sesi_siswa', filter: `jadwal_id=eq.${jadwalId}` },
-        () => {
-          fetchJadwalAndSessions(false);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'cbt_log_pelanggaran' },
-        () => {
-          fetchJadwalAndSessions(false);
+        (payload) => {
+          const row = payload?.new;
+          if ((payload?.eventType === 'UPDATE' || payload?.eventType === 'INSERT') && row?.siswa_id) {
+            let matched = false;
+            setSesiList((prev) =>
+              prev.map((st) => {
+                if (String(st.id) === String(row.siswa_id)) {
+                  matched = true;
+                  return { ...st, sesi: { ...(st.sesi || {}), ...row } };
+                }
+                return st;
+              })
+            );
+            if (!matched) scheduleSessionsOnlyRefresh();
+          } else {
+            scheduleSessionsOnlyRefresh();
+          }
         }
       )
       .subscribe();
@@ -71,12 +174,20 @@ export default function CbtRuangPengawas() {
       .on('broadcast', { event: 'student_video_feed' }, ({ payload }) => {
         if (payload?.siswaId) {
           const now = Date.now();
-          if (payload.image) {
+          if (payload.cameraEnabled === false) {
+            setLiveVideoFeeds((prev) => {
+              if (!prev[payload.siswaId]) return prev;
+              const next = { ...prev };
+              delete next[payload.siswaId];
+              return next;
+            });
+          } else if (payload.image) {
             setLiveVideoFeeds((prev) => ({
               ...prev,
               [payload.siswaId]: {
                 image: payload.image,
                 timestamp: payload.timestamp || now,
+                receivedAt: now,
                 faceStatus: payload.faceStatus || 'normal',
               },
             }));
@@ -86,7 +197,8 @@ export default function CbtRuangPengawas() {
             [payload.siswaId]: {
               timestamp: payload.timestamp || now,
               isOpen: payload.isOpen !== false,
-              sisaDetik: payload.sisaDetik,
+              sisaDetik: payload.sisaDetik !== undefined ? payload.sisaDetik : prev[payload.siswaId]?.sisaDetik,
+              isTimerPaused: payload.isTimerPaused !== undefined ? Boolean(payload.isTimerPaused) : prev[payload.siswaId]?.isTimerPaused,
               lastUpdatedTs: now,
             },
           }));
@@ -100,7 +212,8 @@ export default function CbtRuangPengawas() {
             [payload.siswaId]: {
               timestamp: payload.timestamp || now,
               isOpen: payload.isOpen !== false,
-              sisaDetik: payload.sisaDetik,
+              sisaDetik: payload.sisaDetik !== undefined ? payload.sisaDetik : prev[payload.siswaId]?.sisaDetik,
+              isTimerPaused: payload.isTimerPaused !== undefined ? Boolean(payload.isTimerPaused) : prev[payload.siswaId]?.isTimerPaused,
               lastUpdatedTs: now,
             },
           }));
@@ -108,73 +221,97 @@ export default function CbtRuangPengawas() {
       })
       .subscribe();
 
+    // 3. Subscribe channel command pengawas -> siswa & kirim sinyal hemat `proctor_watching` (tiap 30 detik, anti-duplikasi antar pengawas)
+    let lastPeerProctorPingAt = 0;
+    let proctorWatchInterval = null;
+    const sendProctorWatchingPing = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastPeerProctorPingAt < 20000) return;
+      try {
+        cmdChannel
+          .send({
+            type: 'broadcast',
+            event: 'proctor_watching',
+            payload: { jadwalId, ts: now },
+          })
+          .catch(() => {});
+      } catch (_e) {}
+    };
+
+    const cmdChannel = supabase
+      .channel(`cbt_exam_cmd_${jadwalId}`)
+      .on('broadcast', { event: 'proctor_watching' }, () => {
+        lastPeerProctorPingAt = Date.now();
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          sendProctorWatchingPing(true);
+          if (proctorWatchInterval) clearInterval(proctorWatchInterval);
+          proctorWatchInterval = setInterval(() => sendProctorWatchingPing(false), 30000);
+        }
+      });
+
     return () => {
+      if (debounceRefreshTimer) clearTimeout(debounceRefreshTimer);
+      if (proctorWatchInterval) clearInterval(proctorWatchInterval);
       supabase.removeChannel(dbChannel);
       supabase.removeChannel(examChannel);
+      supabase.removeChannel(cmdChannel);
     };
   }, [jadwalId]);
 
   const fetchJadwalAndSessions = async (showLoading = true) => {
     if (showLoading) setLoading(true);
     try {
-      // 1. Ambil data jadwal
-      const { data: jData, error: jErr } = await supabase
-        .from('cbt_jadwal_ujian')
-        .select(`
-          *,
-          data_kelas(id, nama_kelas),
-          data_mapel(nama_mapel),
-          data_ruang(id, nama_ruang),
-          pengawas:data_guru!cbt_jadwal_ujian_pengawas_guru_id_fkey(nama),
-          cbt_bank_soal(total_soal)
-        `)
-        .eq('id', jadwalId)
-        .single();
+      // Ambil data jadwal, master ruang, master kelas, peserta ruang, dan sesi siswa secara PARALEL
+      const [jRes, rRes, kRes, prRes, sesiRes] = await Promise.all([
+        supabase
+          .from('cbt_jadwal_ujian')
+          .select(`
+            *,
+            data_kelas(id, nama_kelas),
+            data_mapel(nama_mapel),
+            data_ruang(id, nama_ruang),
+            pengawas:data_guru!cbt_jadwal_ujian_pengawas_guru_id_fkey(nama),
+            cbt_bank_soal(total_soal)
+          `)
+          .eq('id', jadwalId)
+          .single(),
+        supabase.from('data_ruang').select('id, nama_ruang').order('id'),
+        supabase.from('data_kelas').select('id, nama_kelas, ruang_id, data_ruang(id, nama_ruang)').order('id'),
+        supabase
+          .from('cbt_peserta_ruang')
+          .select(`
+            id,
+            jadwal_id,
+            siswa_id,
+            ruang_id,
+            nomor_meja,
+            data_ruang(id, nama_ruang)
+          `)
+          .eq('jadwal_id', jadwalId),
+        supabase.from('cbt_sesi_siswa').select('*').eq('jadwal_id', jadwalId),
+      ]);
 
+      const { data: jData, error: jErr } = jRes;
       if (jErr) throw jErr;
       setJadwal(jData);
 
-      // 2. Ambil master data seluruh ruangan
-      const { data: rList } = await supabase
-        .from('data_ruang')
-        .select('id, nama_ruang')
-        .order('id');
-      setRuangList(rList || []);
+      const rList = rRes.data || [];
+      setRuangList(rList);
 
-      // 3. Penentuan Ruangan Siswa:
-      // a. Pengecekan terlebih dahulu ke pengaturan ruang ujian pada jadwal ujian (cbt_peserta_ruang)
-      // b. Untuk pengaturan default, mengecek kelas siswa (data_siswa.kelas),
-      //    sesuaikan ruangannya dengan melihat data_kelas pada database (data_kelas.ruang_id)
-      // c. Tampilkan siswanya pada ruangan pada halaman pengawasan tersebut
-
-      // Ambil master data data_kelas untuk mapping kelas -> ruang
-      const { data: kelasList } = await supabase
-        .from('data_kelas')
-        .select('id, nama_kelas, ruang_id, data_ruang(id, nama_ruang)')
-        .order('id');
-
+      const kelasList = kRes.data || [];
       const kelasMap = {};
-      (kelasList || []).forEach((k) => {
+      kelasList.forEach((k) => {
         if (k.nama_kelas) {
           kelasMap[k.nama_kelas.trim().toLowerCase()] = {
             ruang_id: k.ruang_id,
-            ruang_nama: k.data_ruang?.nama_ruang || (rList || []).find((r) => r.id === k.ruang_id)?.nama_ruang || `Ruang ${k.ruang_id}`
+            ruang_nama: k.data_ruang?.nama_ruang || rList.find((r) => r.id === k.ruang_id)?.nama_ruang || `Ruang ${k.ruang_id}`
           };
         }
       });
 
-      // Ambil data pengaturan ruang ujian (cbt_peserta_ruang)
-      let { data: pRuangData } = await supabase
-        .from('cbt_peserta_ruang')
-        .select(`
-          id,
-          jadwal_id,
-          siswa_id,
-          ruang_id,
-          nomor_meja,
-          data_ruang(id, nama_ruang)
-        `)
-        .eq('jadwal_id', jadwalId);
+      let pRuangData = prRes.data || [];
 
       // Fallback: Jika jadwal ini belum memiliki entri cbt_peserta_ruang tersendiri,
       // gunakan alokasi ruang peserta terakhir yang sudah pernah disimpan di jadwal lain
@@ -358,11 +495,8 @@ export default function CbtRuangPengawas() {
         }, { replace: true });
       }
 
-      // 4. Ambil sesi pengerjaan siswa
-      const { data: sesiData } = await supabase
-        .from('cbt_sesi_siswa')
-        .select('*')
-        .eq('jadwal_id', jadwalId);
+      // 4. Gunakan sesi pengerjaan siswa yang sudah diambil secara paralel di atas
+      const sesiData = sesiRes?.data || [];
 
       const sesiMap = new Map();
       (sesiData || []).forEach((s) => sesiMap.set(s.siswa_id, s));
@@ -395,7 +529,10 @@ export default function CbtRuangPengawas() {
     } catch (err) {
       console.error('Error fetching pengawas data:', err);
     } finally {
-      if (showLoading) setLoading(false);
+      if (showLoading) {
+        setLoading(false);
+        setInitialLoading(false);
+      }
     }
   };
 
@@ -451,27 +588,340 @@ export default function CbtRuangPengawas() {
     setIsMsgModalOpen(true);
   };
 
-  // Helper untuk mengecek apakah siswa sedang membuka halaman lembar ujian secara aktif
+  // Helper untuk mengecek apakah siswa sedang membuka halaman lembar ujian secara aktif (toleransi 45 detik, kebal beda jam perangkat)
   const isStudentPageOpen = (siswaId) => {
     const presence = studentPresence[siswaId];
     if (!presence) return false;
     if (presence.isOpen === false) return false;
-    return (nowTs - (presence.timestamp || 0)) < 10000; // Toleransi 10 detik
+    return (nowTs - (presence.lastUpdatedTs || presence.timestamp || 0)) < 45000;
   };
 
-  // Helper untuk menghitung sisa waktu berjalan (dengan detik realtime)
+  // Helper kirim broadcast command 0ms ke perangkat siswa melalui channel yang sudah tersubscribe
+  const sendExamCommand = (event, payload) => {
+    try {
+      const existingCmd = supabase
+        .getChannels()
+        .find((c) => c.topic === `realtime:cbt_exam_cmd_${jadwalId}`);
+      const cmdChan = existingCmd || supabase.channel(`cbt_exam_cmd_${jadwalId}`);
+      cmdChan
+        .send({
+          type: 'broadcast',
+          event,
+          payload,
+        })
+        .catch(() => {});
+    } catch (_e) {}
+  };
+
+  // Helper penentuan tingkat kelas siswa (7/8/9) untuk pencocokan bank soal saat hitung nilai paksa selesai
+  const resolveStudentTingkat = (kelasStr) => {
+    const upper = String(kelasStr || '').toUpperCase().trim();
+    if (!upper) return '';
+    if (upper.includes('VII') && !upper.includes('VIII')) return '7';
+    if (upper.includes('VIII')) return '8';
+    if (upper.includes('IX')) return '9';
+    const m = upper.match(/\b([789])\b/);
+    return m ? m[1] : '';
+  };
+
+  // Helper menyelesaikan sesi peserta dari sisi pengawas: hitung skor jawaban tersimpan, set status='selesai', waktu_selesai, sisa_detik=0, & broadcast instan
+  const finishSessionsFromProctor = async (targetStudents) => {
+    const validTargets = (targetStudents || []).filter((s) => s?.sesi?.id);
+    if (validTargets.length === 0) return;
+
+    const nowIso = new Date().toISOString();
+    const sesiIds = validTargets.map((s) => s.sesi.id);
+
+    // 1. Ambil seluruh jawaban yang sudah tersimpan & bank soal yang relevan untuk mapel jadwal ini
+    let banks = [];
+    let soalsByBank = new Map();
+    let answersBySesi = new Map();
+
+    try {
+      const bankQueries = [];
+      if (jadwal?.bank_soal_id) {
+        bankQueries.push(
+          supabase
+            .from('cbt_bank_soal')
+            .select('id, tingkat_kelas, skema_konversi')
+            .eq('id', jadwal.bank_soal_id)
+        );
+      }
+      if (jadwal?.mapel_id) {
+        bankQueries.push(
+          supabase
+            .from('cbt_bank_soal')
+            .select('id, tingkat_kelas, skema_konversi')
+            .eq('mapel_id', jadwal.mapel_id)
+            .order('id', { ascending: false })
+        );
+      }
+      // Chunk cbt_jawaban_siswa per 20 sesi agar tidak terpotong batas 1.000 baris Supabase
+      const ansChunks = [];
+      for (let i = 0; i < sesiIds.length; i += 20) {
+        ansChunks.push(
+          supabase.from('cbt_jawaban_siswa').select('*').in('sesi_id', sesiIds.slice(i, i + 20))
+        );
+      }
+      const [ansResults, bankResults] = await Promise.all([
+        Promise.all(ansChunks),
+        Promise.all(bankQueries),
+      ]);
+
+      ansResults.forEach((ansRes) => {
+        (ansRes.data || []).forEach((a) => {
+          const key = String(a.sesi_id);
+          if (!answersBySesi.has(key)) answersBySesi.set(key, []);
+          answersBySesi.get(key).push(a);
+        });
+      });
+
+      const seenBankIds = new Set();
+      bankResults.forEach((r) => {
+        (r.data || []).forEach((b) => {
+          if (!seenBankIds.has(b.id)) {
+            seenBankIds.add(b.id);
+            banks.push(b);
+          }
+        });
+      });
+
+      if (banks.length > 0) {
+        const { data: allSoals } = await supabase
+          .from('cbt_soal')
+          .select('id, bank_soal_id, jenis_soal, pertanyaan, kunci_jawaban, rubrik_esai, bobot_nilai')
+          .in('bank_soal_id', banks.map((b) => b.id));
+        (allSoals || []).forEach((sl) => {
+          const bKey = String(sl.bank_soal_id);
+          if (!soalsByBank.has(bKey)) soalsByBank.set(bKey, []);
+          soalsByBank.get(bKey).push(sl);
+        });
+      }
+    } catch (_e) {}
+
+    // 1b. Pre-koreksi AI Semantik ter-deduplikasi untuk seluruh Jawaban Singkat & Esai siswa target
+    const proctorAiItems = [];
+    validTargets.forEach((student) => {
+      const sesiId = student.sesi.id;
+      const tingkat = resolveStudentTingkat(student.kelas);
+      const matchedBank =
+        banks.find((b) => jadwal?.bank_soal_id && b.id === jadwal.bank_soal_id && (!b.tingkat_kelas || b.tingkat_kelas === 'Semua' || String(b.tingkat_kelas) === tingkat)) ||
+        banks.find((b) => tingkat && String(b.tingkat_kelas) === tingkat) ||
+        banks.find((b) => b.tingkat_kelas === 'Semua') ||
+        banks[0];
+      const bankSoals = matchedBank ? soalsByBank.get(String(matchedBank.id)) || [] : [];
+      const studentAnswers = answersBySesi.get(String(sesiId)) || [];
+      const ansMap = new Map();
+      studentAnswers.forEach((a) => ansMap.set(String(a.soal_id), a));
+
+      bankSoals.forEach((soal) => {
+        if (soal.jenis_soal !== 'isian' && soal.jenis_soal !== 'esai') return;
+        const ansRow = ansMap.get(String(soal.id));
+        if (ansRow?.status_koreksi === 'manual_guru') return;
+        const userAns = String(ansRow?.jawaban_siswa || '').trim();
+        if (!userAns) return;
+        proctorAiItems.push({
+          itemId: `${sesiId}_${soal.id}`,
+          soalId: soal.id,
+          jenisSoal: soal.jenis_soal,
+          questionText: soal.pertanyaan || '',
+          keyAnswer: soal.kunci_jawaban || '',
+          rubricText: soal.rubrik_esai || '',
+          studentAnswer: userAns,
+          maxScore: parseFloat(soal.bobot_nilai || 1),
+        });
+      });
+    });
+
+    const proctorAiRes =
+      proctorAiItems.length > 0
+        ? await evaluateAnswersBatchWithAI(proctorAiItems, {
+            timeoutMs: 9000,
+            subjectName: jadwal?.data_mapel?.nama_mapel || jadwal?.nama_ujian || '',
+          })
+        : null;
+
+    // 2. Proses pembaruan status + nilai setiap sesi secara paralel
+    await Promise.all(
+      validTargets.map(async (student) => {
+        const sesiId = student.sesi.id;
+        const tingkat = resolveStudentTingkat(student.kelas);
+        const matchedBank =
+          banks.find((b) => jadwal?.bank_soal_id && b.id === jadwal.bank_soal_id && (!b.tingkat_kelas || b.tingkat_kelas === 'Semua' || String(b.tingkat_kelas) === tingkat)) ||
+          banks.find((b) => tingkat && String(b.tingkat_kelas) === tingkat) ||
+          banks.find((b) => b.tingkat_kelas === 'Semua') ||
+          banks[0];
+
+        const bankSoals = matchedBank ? soalsByBank.get(String(matchedBank.id)) || [] : [];
+        const studentAnswers = answersBySesi.get(String(sesiId)) || [];
+        const ansMap = new Map();
+        studentAnswers.forEach((a) => ansMap.set(String(a.soal_id), a));
+
+        let updatePayload = {
+          status: 'selesai',
+          waktu_selesai: nowIso,
+          sisa_detik: 0,
+        };
+
+        if (bankSoals.length > 0) {
+          let totalSkorPg = 0;
+          let maxBobotPg = 0;
+          let countPg = 0;
+          let totalSkorIsian = 0;
+          let maxBobotIsian = 0;
+          let countIsian = 0;
+          let totalSkorEsai = 0;
+          let maxBobotEsai = 0;
+          let countEsai = 0;
+          const gradedAnswerUpserts = [];
+
+          for (const soal of bankSoals) {
+            const ansRow = ansMap.get(String(soal.id));
+            const userAns = ansRow?.jawaban_siswa || '';
+            const bobot = parseFloat(soal.bobot_nilai || 1);
+
+            if (soal.jenis_soal === 'pg') {
+              countPg++;
+              maxBobotPg += bobot;
+              const isBenar =
+                String(userAns).trim() !== '' &&
+                String(userAns).trim().toUpperCase() === String(soal.kunci_jawaban || '').trim().toUpperCase();
+              const skor = isBenar ? bobot : 0;
+              totalSkorPg += skor;
+              if (ansRow) {
+                gradedAnswerUpserts.push({
+                  sesi_id: sesiId,
+                  soal_id: soal.id,
+                  jawaban_siswa: userAns,
+                  is_benar: isBenar,
+                  skor_final_guru: skor,
+                  status_koreksi: 'otomatis_ai',
+                  updated_at: nowIso,
+                });
+              }
+            } else if (soal.jenis_soal === 'isian') {
+              countIsian++;
+              maxBobotIsian += bobot;
+              if (ansRow?.status_koreksi === 'manual_guru') {
+                totalSkorIsian += Number(ansRow?.skor_final_guru ?? ansRow?.skor_ai ?? 0);
+              } else {
+                const evalRes =
+                  proctorAiRes?.resultsMap?.get(`${sesiId}_${soal.id}`) ||
+                  evaluateShortAnswer(userAns, soal.kunci_jawaban, bobot);
+                totalSkorIsian += evalRes.score;
+                if (ansRow) {
+                  gradedAnswerUpserts.push({
+                    sesi_id: sesiId,
+                    soal_id: soal.id,
+                    jawaban_siswa: userAns,
+                    is_benar: evalRes.isCorrect,
+                    skor_ai: evalRes.score,
+                    feedback_ai: evalRes.feedback || null,
+                    skor_final_guru: evalRes.score,
+                    status_koreksi: 'otomatis_ai',
+                    updated_at: nowIso,
+                  });
+                }
+              }
+            } else if (soal.jenis_soal === 'esai') {
+              countEsai++;
+              maxBobotEsai += bobot;
+              if (ansRow?.status_koreksi === 'manual_guru') {
+                totalSkorEsai += Number(ansRow?.skor_final_guru ?? ansRow?.skor_ai ?? 0);
+              } else if (String(userAns).trim() !== '') {
+                const evalRes =
+                  proctorAiRes?.resultsMap?.get(`${sesiId}_${soal.id}`) ||
+                  evaluateEssayLocalFallback({
+                    rubricText: soal.rubrik_esai || '',
+                    studentAnswer: userAns,
+                    maxScore: bobot,
+                  });
+                totalSkorEsai += evalRes.score;
+                if (ansRow) {
+                  gradedAnswerUpserts.push({
+                    sesi_id: sesiId,
+                    soal_id: soal.id,
+                    jawaban_siswa: userAns,
+                    is_benar: evalRes.isCorrect,
+                    skor_ai: evalRes.score,
+                    feedback_ai: evalRes.feedback || null,
+                    skor_final_guru: evalRes.score,
+                    status_koreksi: 'otomatis_ai',
+                    updated_at: nowIso,
+                  });
+                }
+              } else {
+                const existingEsaiScore = Number(ansRow?.skor_final_guru ?? ansRow?.skor_ai ?? 0);
+                totalSkorEsai += existingEsaiScore;
+              }
+            }
+          }
+
+          if (gradedAnswerUpserts.length > 0) {
+            try {
+              await supabase
+                .from('cbt_jawaban_siswa')
+                .upsert(gradedAnswerUpserts, { onConflict: 'sesi_id, soal_id' });
+            } catch (_e) {}
+          }
+
+          const skema = jadwal?.skema_konversi || matchedBank?.skema_konversi || 'asli';
+          const scoreRes = calculateCbtFinalScore({
+            skorPg: totalSkorPg,
+            maxBobotPg: maxBobotPg,
+            countPg: countPg,
+            skorIsian: totalSkorIsian,
+            maxBobotIsian: maxBobotIsian,
+            countIsian: countIsian,
+            skorEsai: totalSkorEsai,
+            maxBobotEsai: maxBobotEsai,
+            countEsai: countEsai,
+            skemaKonversi: skema,
+            kkm: 75,
+          });
+
+          updatePayload = {
+            ...updatePayload,
+            skor_pg: totalSkorPg,
+            skor_isian: totalSkorIsian,
+            skor_esai: totalSkorEsai,
+            nilai_akhir: scoreRes.finalScore,
+          };
+        }
+
+        const { error } = await supabase
+          .from('cbt_sesi_siswa')
+          .update(updatePayload)
+          .eq('id', sesiId);
+        if (error) throw error;
+
+        // Broadcast instan agar perangkat siswa langsung berpindah ke halaman Jadwal Ujian
+        sendExamCommand('student_block_status', {
+          sesiId,
+          siswaId: student.id,
+          status: 'selesai',
+          finishedByProctor: true,
+        });
+      })
+    );
+  };
+
+  // Helper untuk menghitung sisa waktu berjalan (dengan detik realtime yang sinkron dengan status jeda)
   const getLiveSisaDetik = (siswa) => {
     const sesi = siswa.sesi;
     if (!sesi?.id) return 0;
+    if (sesi.status === 'selesai') return 0;
     const presence = studentPresence[siswa.id];
+    const timerPaused = isGlobalTimerPaused || Boolean(presence?.isTimerPaused);
+
     if (presence?.sisaDetik !== undefined && presence.lastUpdatedTs) {
-      if (sesi.status === 'mengerjakan') {
-        const elapsed = Math.floor((nowTs - presence.lastUpdatedTs) / 1000);
+      if (sesi.status === 'mengerjakan' && !timerPaused) {
+        const elapsed = Math.max(0, Math.floor((nowTs - presence.lastUpdatedTs) / 1000));
         return Math.max(0, presence.sisaDetik - elapsed);
       }
-      return presence.sisaDetik;
+      return Math.max(0, presence.sisaDetik);
     }
-    return sesi.sisa_detik || 0;
+    return Math.max(0, sesi.sisa_detik || 0);
   };
 
   // Helper format detik ke MM:SS atau HH:MM:SS
@@ -558,12 +1008,18 @@ export default function CbtRuangPengawas() {
     if (!minutes) return;
 
     try {
-      const promises = activeSessions.map(s => {
-        const newSisa = (s.sesi.sisa_detik || 0) + (minutes * 60);
-        return supabase
+      const promises = activeSessions.map(async (s) => {
+        const baseSisa = getLiveSisaDetik(s) || s.sesi.sisa_detik || 0;
+        const newSisa = baseSisa + (minutes * 60);
+        await supabase
           .from('cbt_sesi_siswa')
           .update({ sisa_detik: newSisa })
           .eq('id', s.sesi.id);
+        sendExamCommand('add_extra_time', {
+          sesiId: s.sesi.id,
+          siswaId: s.id,
+          newSisa,
+        });
       });
 
       await Promise.all(promises);
@@ -603,9 +1059,14 @@ export default function CbtRuangPengawas() {
 
     if (confirm.isConfirmed) {
       try {
-        const promises = targetSessions.map(s =>
-          supabase.from('cbt_sesi_siswa').update({ status: targetStatus }).eq('id', s.sesi.id)
-        );
+        const promises = targetSessions.map(async (s) => {
+          await supabase.from('cbt_sesi_siswa').update({ status: targetStatus }).eq('id', s.sesi.id);
+          sendExamCommand('student_block_status', {
+            sesiId: s.sesi.id,
+            siswaId: s.id,
+            status: targetStatus,
+          });
+        });
         await Promise.all(promises);
         fetchJadwalAndSessions(false);
       } catch (err) {
@@ -614,31 +1075,159 @@ export default function CbtRuangPengawas() {
     }
   };
 
-  // 4. Hentikan Ujian Serentak
+  // Helper query string untuk Cetak Dokumen (meneruskan filter Ruang & Kelas aktif)
+  const buildPrintQueryString = () => {
+    const params = new URLSearchParams();
+    if (selectedRuangId && selectedRuangId !== 'semua') params.set('ruangId', selectedRuangId);
+    if (selectedKelas && selectedKelas !== 'semua') params.set('kelas', selectedKelas);
+    const qs = params.toString();
+    return qs ? `?${qs}` : '';
+  };
+
+  // Buka Modal Tanda Tangan Pengawas Selesai Ujian
+  const handleOpenSignModal = async () => {
+    setIsSignModalOpen(true);
+    try {
+      const targetRuangId =
+        selectedRuangId && selectedRuangId !== 'semua'
+          ? Number(selectedRuangId)
+          : jadwal?.ruang_id || null;
+      let q = supabase
+        .from('cbt_berita_acara')
+        .select('id, catatan_pelaksanaan, tanda_tangan_pengawas')
+        .eq('jadwal_id', jadwalId);
+      if (targetRuangId) {
+        q = q.eq('ruang_id', targetRuangId);
+      } else {
+        q = q.is('ruang_id', null);
+      }
+      const { data: existingBa } = await q.maybeSingle();
+      if (existingBa) {
+        if (existingBa.catatan_pelaksanaan) setSignCatatan(existingBa.catatan_pelaksanaan);
+        if (existingBa.tanda_tangan_pengawas) setSignDataUrl(existingBa.tanda_tangan_pengawas);
+      } else {
+        setSignDataUrl('');
+      }
+    } catch (e) {
+      console.error('Error load existing BA for sign:', e);
+    }
+  };
+
+  // Simpan Tanda Tangan Pengawas Selesai Ujian ke cbt_berita_acara
+  const handleSavePengawasSign = async (sigImage) => {
+    const finalSig = sigImage || signDataUrl;
+    if (!finalSig) {
+      Swal.fire('Peringatan', 'Silakan bubuhkan tanda tangan terlebih dahulu.', 'warning');
+      return;
+    }
+    setSavingSign(true);
+    try {
+      const targetRuangId =
+        selectedRuangId && selectedRuangId !== 'semua'
+          ? Number(selectedRuangId)
+          : jadwal?.ruang_id || null;
+
+      const totalTerdaftar = displayedSesiList.length;
+      const totalHadir = displayedSesiList.filter(
+        (s) => s.sesi?.status === 'mengerjakan' || s.sesi?.status === 'selesai' || s.sesi?.status === 'dijeda'
+      ).length;
+      const totalTidakHadir = Math.max(0, totalTerdaftar - totalHadir);
+
+      const { data: lembagaData } = await supabase
+        .from('data_lembaga')
+        .select('kecamatan')
+        .limit(1)
+        .maybeSingle();
+
+      const titimangsa = `${lembagaData?.kecamatan || 'Compreng'}, ${new Intl.DateTimeFormat('id-ID', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      }).format(new Date())}`;
+
+      const payload = {
+        jadwal_id: Number(jadwalId),
+        ruang_id: targetRuangId,
+        pengawas_guru_id: currentGuru?.id ? Number(currentGuru.id) : jadwal?.pengawas_guru_id || null,
+        jumlah_terdaftar: totalTerdaftar,
+        jumlah_hadir: totalHadir,
+        jumlah_tidak_hadir: totalTidakHadir,
+        catatan_pelaksanaan: signCatatan,
+        tanda_tangan_pengawas: finalSig,
+        titimangsa,
+      };
+
+      let existingQuery = supabase
+        .from('cbt_berita_acara')
+        .select('id')
+        .eq('jadwal_id', Number(jadwalId));
+      if (targetRuangId) {
+        existingQuery = existingQuery.eq('ruang_id', targetRuangId);
+      } else {
+        existingQuery = existingQuery.is('ruang_id', null);
+      }
+      const { data: existingRow } = await existingQuery.maybeSingle();
+
+      if (existingRow?.id) {
+        const { error } = await supabase
+          .from('cbt_berita_acara')
+          .update(payload)
+          .eq('id', existingRow.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from('cbt_berita_acara').insert([payload]);
+        if (error) throw error;
+      }
+
+      setSignDataUrl(finalSig);
+      setIsSignModalOpen(false);
+      Swal.fire({
+        icon: 'success',
+        title: 'Tanda Tangan Tersimpan',
+        text: `Pengesahan pengawas (${currentGuru?.nama || 'Pengawas'}) telah disimpan dan otomatis muncul di Berita Acara & Daftar Hadir.`,
+      });
+    } catch (err) {
+      Swal.fire('Gagal Menyimpan', err.message || 'Gagal menyimpan tanda tangan pengawas.', 'error');
+    } finally {
+      setSavingSign(false);
+    }
+  };
+
+  // 4. Selesai Semua / Hentikan Ujian Serentak (termasuk siswa mengerjakan, dijeda, maupun diblokir)
   const handleStopAllGlobal = async () => {
-    const activeSessions = displayedSesiList.filter(s => s.sesi?.id && (s.sesi?.status === 'mengerjakan' || s.sesi?.status === 'dijeda'));
+    const activeSessions = displayedSesiList.filter(
+      (s) => s.sesi?.id && ['mengerjakan', 'dijeda', 'diblokir'].includes(s.sesi?.status)
+    );
     if (activeSessions.length === 0) {
       Swal.fire('Info', 'Tidak ada siswa yang sedang aktif ujian.', 'info');
       return;
     }
 
     const confirm = await Swal.fire({
-      title: 'Hentikan Ujian Serentak?',
-      text: `Seluruh sesi pengerjaan (${activeSessions.length} siswa) akan dipaksa selesai dan jawaban dikunci.`,
+      title: 'Selesaikan Ujian Seluruh Siswa?',
+      text: `Seluruh sesi pengerjaan (${activeSessions.length} siswa) akan diselesaikan, nilai dihitung, dan siswa langsung diarahkan kembali ke halaman Jadwal Ujian.`,
       icon: 'warning',
       showCancelButton: true,
-      confirmButtonText: 'Ya, Hentikan Ujian!',
+      confirmButtonText: 'Ya, Selesaikan Semua!',
       confirmButtonColor: '#d33',
     });
 
     if (confirm.isConfirmed) {
       try {
-        const promises = activeSessions.map(s =>
-          supabase.from('cbt_sesi_siswa').update({ status: 'selesai' }).eq('id', s.sesi.id)
-        );
-        await Promise.all(promises);
-        Swal.fire('Selesai', 'Ujian telah dihentikan untuk seluruh peserta.', 'success');
+        await finishSessionsFromProctor(activeSessions);
         fetchJadwalAndSessions(false);
+        const signConfirm = await Swal.fire({
+          title: 'Ujian Selesai!',
+          text: `${activeSessions.length} peserta telah diselesaikan. Apakah ${getSapaanPegawai()} ingin menandatangani Berita Acara & Daftar Hadir sekarang?`,
+          icon: 'success',
+          showCancelButton: true,
+          confirmButtonText: 'Ya, Tanda Tangani',
+          cancelButtonText: 'Nanti Saja',
+          confirmButtonColor: '#1E257F',
+        });
+        if (signConfirm.isConfirmed) {
+          handleOpenSignModal();
+        }
       } catch (err) {
         Swal.fire('Error', err.message, 'error');
       }
@@ -661,9 +1250,14 @@ export default function CbtRuangPengawas() {
       });
       if (confirm.isConfirmed) {
         try {
-          const promises = blockedSessions.map(s =>
-            supabase.from('cbt_sesi_siswa').update({ status: 'mengerjakan' }).eq('id', s.sesi.id)
-          );
+          const promises = blockedSessions.map(async (s) => {
+            await supabase.from('cbt_sesi_siswa').update({ status: 'mengerjakan' }).eq('id', s.sesi.id);
+            sendExamCommand('student_block_status', {
+              sesiId: s.sesi.id,
+              siswaId: s.id,
+              status: 'mengerjakan',
+            });
+          });
           await Promise.all(promises);
           Swal.fire('Berhasil', 'Seluruh blokir siswa telah dibuka.', 'success');
           fetchJadwalAndSessions(false);
@@ -682,9 +1276,14 @@ export default function CbtRuangPengawas() {
       });
       if (confirm.isConfirmed) {
         try {
-          const promises = activeSessions.map(s =>
-            supabase.from('cbt_sesi_siswa').update({ status: 'diblokir' }).eq('id', s.sesi.id)
-          );
+          const promises = activeSessions.map(async (s) => {
+            await supabase.from('cbt_sesi_siswa').update({ status: 'diblokir' }).eq('id', s.sesi.id);
+            sendExamCommand('student_block_status', {
+              sesiId: s.sesi.id,
+              siswaId: s.id,
+              status: 'diblokir',
+            });
+          });
           await Promise.all(promises);
           Swal.fire('Berhasil', 'Seluruh peserta aktif telah diblokir.', 'success');
           fetchJadwalAndSessions(false);
@@ -698,30 +1297,44 @@ export default function CbtRuangPengawas() {
   // 6. Force Selesai / Mulai Lagi Serentak (Sesuai Tombol Card Siswa)
   const handleStopOrRestartGlobal = async () => {
     const finishedSessions = displayedSesiList.filter(s => s.sesi?.id && s.sesi?.status === 'selesai');
-    const activeSessions = displayedSesiList.filter(s => s.sesi?.id && (s.sesi?.status === 'mengerjakan' || s.sesi?.status === 'dijeda'));
+    const activeSessions = displayedSesiList.filter(
+      (s) => s.sesi?.id && ['mengerjakan', 'dijeda', 'diblokir'].includes(s.sesi?.status)
+    );
 
     if (finishedSessions.length > 0 && activeSessions.length === 0) {
       const confirm = await Swal.fire({
         title: 'Mulai Lagi Ujian Seluruh Siswa?',
-        text: `${finishedSessions.length} siswa yang telah selesai akan diizinkan melanjutkan ujian kembali.`,
-        icon: 'question',
+        text: `${finishedSessions.length} siswa yang telah selesai akan diulang dari awal (seluruh jawaban & nilai di-reset ke 0).`,
+        icon: 'warning',
         showCancelButton: true,
-        confirmButtonText: 'Ya, Mulai Lagi Semua!',
+        confirmButtonText: 'Ya, Ulang dari Awal!',
         confirmButtonColor: '#2563eb',
       });
       if (confirm.isConfirmed) {
         try {
           const durationSecs = (jadwal?.durasi_menit || 90) * 60;
-          const promises = finishedSessions.map(s => {
-            const sisa = (!s.sesi.sisa_detik || s.sesi.sisa_detik <= 0) ? durationSecs : s.sesi.sisa_detik;
-            return supabase.from('cbt_sesi_siswa').update({
+          const sesiIds = finishedSessions.map((s) => s.sesi.id);
+          // 1. Hapus seluruh jawaban siswa & log pelanggaran/tanda tangan lama
+          await supabase.from('cbt_jawaban_siswa').delete().in('sesi_id', sesiIds);
+          await supabase.from('cbt_log_pelanggaran').delete().in('sesi_id', sesiIds);
+
+          // 2. Reset skor, nilai akhir, pelanggaran ke 0 dan kembalikan waktu penuh
+          const { error: resetErr } = await supabase
+            .from('cbt_sesi_siswa')
+            .update({
               status: 'mengerjakan',
               waktu_selesai: null,
-              sisa_detik: sisa,
-            }).eq('id', s.sesi.id);
-          });
-          await Promise.all(promises);
-          Swal.fire('Berhasil', 'Seluruh peserta selesai dapat melanjutkan ujian kembali.', 'success');
+              sisa_detik: durationSecs,
+              skor_pg: 0,
+              skor_isian: 0,
+              skor_esai: 0,
+              nilai_akhir: 0,
+              total_pelanggaran: 0,
+            })
+            .in('id', sesiIds);
+          if (resetErr) throw resetErr;
+
+          Swal.fire('Berhasil', 'Seluruh peserta telah di-reset (jawaban kosong & nilai 0) untuk mulai dari awal.', 'success');
           fetchJadwalAndSessions(false);
         } catch (err) {
           Swal.fire('Error', err.message, 'error');
@@ -747,7 +1360,9 @@ export default function CbtRuangPengawas() {
 
     try {
       const addedSeconds = minutes * 60;
-      const newSisa = (sesi.sisa_detik || 0) + addedSeconds;
+      const matchedStudent = displayedSesiList.find((s) => s.sesi?.id === sesi.id);
+      const baseSisa = matchedStudent ? getLiveSisaDetik(matchedStudent) : (sesi.sisa_detik || 0);
+      const newSisa = baseSisa + addedSeconds;
 
       const { error } = await supabase
         .from('cbt_sesi_siswa')
@@ -755,6 +1370,12 @@ export default function CbtRuangPengawas() {
         .eq('id', sesi.id);
 
       if (error) throw error;
+
+      sendExamCommand('add_extra_time', {
+        sesiId: sesi.id,
+        siswaId: sesi.siswa_id,
+        newSisa,
+      });
 
       Swal.fire({
         icon: 'success',
@@ -778,28 +1399,43 @@ export default function CbtRuangPengawas() {
         .eq('id', sesi.id);
 
       if (error) throw error;
+      sendExamCommand('student_block_status', {
+        sesiId: sesi.id,
+        siswaId: sesi.siswa_id,
+        status: newStatus,
+      });
       fetchJadwalAndSessions(false);
     } catch (err) {
       Swal.fire('Gagal', err.message, 'error');
     }
   };
 
-  const handleStopSingle = async (sesi) => {
-    if (!sesi?.id) return;
+  const handleStopSingle = async (siswaObj) => {
+    const sesi = siswaObj?.sesi || siswaObj;
+    if (!sesi?.id) {
+      Swal.fire('Info', 'Siswa belum memulai ujian.', 'info');
+      return;
+    }
+    const studentName = siswaObj?.nama || siswaObj?.nama_lengkap || 'siswa ini';
     const confirm = await Swal.fire({
-      title: 'Hentikan Ujian Siswa Ini?',
-      text: 'Sesi siswa akan diakhiri dan jawaban langsung dikirim.',
+      title: 'Selesaikan Ujian Siswa Ini?',
+      text: `Sesi ujian ${studentName} akan diakhiri, nilai dihitung, dan siswa langsung kembali ke halaman Jadwal Ujian.`,
       icon: 'warning',
       showCancelButton: true,
-      confirmButtonText: 'Ya, Hentikan',
+      confirmButtonText: 'Ya, Selesaikan',
       confirmButtonColor: '#d33',
     });
     if (confirm.isConfirmed) {
       try {
-        await supabase
-          .from('cbt_sesi_siswa')
-          .update({ status: 'selesai' })
-          .eq('id', sesi.id);
+        const targetItem = siswaObj?.sesi ? siswaObj : { id: sesi.siswa_id, kelas: '', sesi };
+        await finishSessionsFromProctor([targetItem]);
+        Swal.fire({
+          icon: 'success',
+          title: 'Ujian Diselesaikan',
+          text: `Status ujian ${studentName} telah diubah menjadi Selesai.`,
+          timer: 1400,
+          showConfirmButton: false,
+        });
         fetchJadwalAndSessions(false);
       } catch (err) {
         Swal.fire('Gagal', err.message, 'error');
@@ -810,36 +1446,43 @@ export default function CbtRuangPengawas() {
   const handleRestartSingle = async (sesi, studentName = 'Siswa') => {
     if (!sesi?.id) return;
     const confirm = await Swal.fire({
-      title: 'Mulai Lagi Ujian?',
-      html: `Apakah Anda yakin ingin mengizinkan <b>${studentName}</b> melanjutkan ujian kembali?<br/><span class="text-xs text-gray-500">Status sesi siswa akan diaktifkan kembali ke 'mengerjakan'.</span>`,
-      icon: 'question',
+      title: 'Mulai Lagi Ujian dari Awal?',
+      html: `Apakah ${getSapaanPegawai()} yakin ingin mengulang ujian <b>${studentName}</b> dari awal?<br/><span class="text-xs text-rose-600 font-semibold">Seluruh jawaban sebelumnya akan dikosongkan dan nilai di-reset ke 0.</span>`,
+      icon: 'warning',
       showCancelButton: true,
-      confirmButtonText: 'Ya, Mulai Lagi',
+      confirmButtonText: 'Ya, Ulang dari Awal',
       cancelButtonText: 'Batal',
       confirmButtonColor: '#2563eb',
     });
 
     if (confirm.isConfirmed) {
       try {
-        const updateData = {
-          status: 'mengerjakan',
-          waktu_selesai: null,
-        };
-        if (!sesi.sisa_detik || sesi.sisa_detik <= 0) {
-          updateData.sisa_detik = (jadwal?.durasi_menit || 90) * 60;
-        }
+        const durationSecs = (jadwal?.durasi_menit || 90) * 60;
+        // 1. Hapus seluruh jawaban & log pelanggaran/tanda tangan sesi ini
+        await supabase.from('cbt_jawaban_siswa').delete().eq('sesi_id', sesi.id);
+        await supabase.from('cbt_log_pelanggaran').delete().eq('sesi_id', sesi.id);
 
+        // 2. Reset sesi ke awal (nilai 0, waktu penuh, pelanggaran 0)
         const { error } = await supabase
           .from('cbt_sesi_siswa')
-          .update(updateData)
+          .update({
+            status: 'mengerjakan',
+            waktu_selesai: null,
+            sisa_detik: durationSecs,
+            skor_pg: 0,
+            skor_isian: 0,
+            skor_esai: 0,
+            nilai_akhir: 0,
+            total_pelanggaran: 0,
+          })
           .eq('id', sesi.id);
 
         if (error) throw error;
         Swal.fire({
           icon: 'success',
-          title: 'Ujian Diaktifkan Kembali',
-          text: `${studentName} dapat melanjutkan ujian sekarang.`,
-          timer: 1500,
+          title: 'Ujian Diulang dari Awal',
+          text: `Jawaban & nilai ${studentName} telah di-reset ke 0 dan dapat memulai ulang sekarang.`,
+          timer: 1800,
           showConfirmButton: false,
         });
         fetchJadwalAndSessions(false);
@@ -874,18 +1517,11 @@ export default function CbtRuangPengawas() {
         if (error) throw error;
 
         // Broadcast instan ke channel ujian siswa (0ms latency)
-        try {
-          const cmdChan = supabase.channel(`cbt_exam_cmd_${jadwalId}`);
-          cmdChan.send({
-            type: 'broadcast',
-            event: 'student_block_status',
-            payload: {
-              sesiId: sesi.id,
-              siswaId: sesi.siswa_id,
-              status: isBlocking ? 'diblokir' : 'mengerjakan',
-            },
-          });
-        } catch (_bErr) {}
+        sendExamCommand('student_block_status', {
+          sesiId: sesi.id,
+          siswaId: sesi.siswa_id,
+          status: isBlocking ? 'diblokir' : 'mengerjakan',
+        });
 
         Swal.fire('Berhasil', isBlocking ? 'Siswa telah diblokir.' : 'Siswa diizinkan kembali.', 'success');
         fetchJadwalAndSessions(false);
@@ -900,23 +1536,46 @@ export default function CbtRuangPengawas() {
     if (!pesanTeks.trim()) return;
 
     try {
-      if (targetSesi?.id) {
-        // Kirim ke 1 siswa spesifik
-        await supabase
-          .from('cbt_sesi_siswa')
-          .update({ catatan_pengawas: pesanTeks.trim() })
-          .eq('id', targetSesi.id);
-      } else {
-        // Kirim ke seluruh siswa aktif di ruangan terpilih
-        const activeSessions = displayedSesiList.filter(s => s.sesi?.id);
-        const promises = activeSessions.map(s =>
-          supabase
-            .from('cbt_sesi_siswa')
-            .update({ catatan_pengawas: pesanTeks.trim() })
-            .eq('id', s.sesi.id)
-        );
-        await Promise.all(promises);
+      const msgText = pesanTeks.trim();
+      const existingCmd = supabase.getChannels().find((c) => c.topic === `realtime:cbt_exam_cmd_${jadwalId}`);
+      const cmdChan = existingCmd || supabase.channel(`cbt_exam_cmd_${jadwalId}`);
+
+      const targets = targetSesi?.id
+        ? [{ sesiId: targetSesi.id, siswaId: targetSesi.siswa_id }]
+        : displayedSesiList
+            .filter((s) => s.sesi?.id)
+            .map((s) => ({ sesiId: s.sesi.id, siswaId: s.id }));
+
+      if (targets.length === 0) {
+        Swal.fire('Info', 'Belum ada sesi ujian siswa yang aktif untuk dikirimi pesan.', 'info');
+        return;
       }
+
+      // 1. Simpan pesan ke cbt_log_pelanggaran (jenis_pelanggaran = 'pesan_pengawas') sebagai jalur DB 100% aman
+      await supabase.from('cbt_log_pelanggaran').insert(
+        targets.map((t) => ({
+          sesi_id: t.sesiId,
+          jenis_pelanggaran: 'pesan_pengawas',
+          durasi_detik: 0,
+          keterangan: msgText,
+        }))
+      );
+
+      // 2. Broadcast instan ke channel yang sudah subscribed (0ms latency ke Web & Mobile)
+      targets.forEach((t) => {
+        cmdChan
+          .send({
+            type: 'broadcast',
+            event: 'proctor_message',
+            payload: {
+              sesiId: t.sesiId,
+              siswaId: t.siswaId,
+              message: msgText,
+              timestamp: Date.now(),
+            },
+          })
+          .catch(() => {});
+      });
 
       Swal.fire({
         icon: 'success',
@@ -941,67 +1600,85 @@ export default function CbtRuangPengawas() {
   const diblokir = displayedSesiList.filter((s) => s.sesi?.status === 'diblokir').length;
   const totalPelanggaran = displayedSesiList.reduce((acc, s) => acc + (s.sesi?.total_pelanggaran || 0), 0);
 
+  // White Screen Loader saat pertama kali membuka halaman pengawasan sebelum card siap ditampilkan
+  if (initialLoading) {
+    return (
+      <div
+        className="fixed inset-0 z-50 bg-white min-h-[100dvh] w-full flex flex-col items-center justify-center p-6"
+        role="status"
+        aria-live="polite"
+      >
+        <progress aria-label="Memuat ruang pengawasan" className="cbt-loading-spinner" />
+        <p className="mt-4 text-sm font-extrabold text-[#1E257F]">Memuat Ruang Pengawasan...</p>
+        <p className="mt-1 text-xs text-slate-400 text-center">
+          Menyiapkan data peserta dan koneksi realtime
+        </p>
+      </div>
+    );
+  }
+
   return (
-    <div className="bg-[#edfbf1] min-h-screen p-4 md:p-6 space-y-4 rounded-3xl">
+    <div className="bg-[#edfbf1] min-h-[100dvh] p-2.5 sm:p-4 md:p-6 space-y-3.5 sm:space-y-4 rounded-2xl sm:rounded-3xl">
       {/* Header Utama Pengawasan (Persis Gambar 1) */}
-      <div className="bg-white p-5 rounded-2xl shadow-sm border border-emerald-100/70 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+      <div className="bg-white p-3.5 sm:p-5 rounded-2xl shadow-sm border border-emerald-100/70 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 sm:gap-4">
         {/* Sisi Kiri: Tombol Back, Badge Live, Judul & Meta */}
-        <div className="flex items-start md:items-center gap-3">
+        <div className="flex items-start md:items-center gap-3 min-w-0 w-full lg:w-auto">
           <button
             onClick={() => navigate('/cbt/jadwal')}
-            className="p-2 hover:bg-gray-100 text-slate-600 rounded-xl transition mt-0.5 md:mt-0"
+            className="p-2 hover:bg-gray-100 text-slate-600 rounded-xl transition mt-0.5 md:mt-0 shrink-0"
             title="Kembali ke Jadwal Ujian"
           >
             <ArrowLeft size={20} />
           </button>
-          <div>
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1.5 px-3 py-0.5 bg-rose-50 border border-rose-300 text-rose-600 rounded-full text-[11px] font-bold tracking-wide animate-pulse">
-                <Radio size={13} />
+              <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-0.5 bg-rose-50 border border-rose-300 text-rose-600 rounded-full text-[10px] sm:text-[11px] font-bold tracking-wide animate-pulse">
+                <Radio size={12} />
                 <span>LIVE MONITOR PENGAWAS</span>
               </div>
-              <h1 className="text-2xl font-black text-slate-900 tracking-tight">
-                {jadwal?.nama_ujian || 'PSTS IPA Ganjil'}
+              <h1 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight truncate">
+                {jadwal?.nama_ujian || 'Ujian CBT'}
               </h1>
             </div>
-            <p className="text-xs text-slate-500 font-medium mt-1">
+            <p className="text-[11px] sm:text-xs text-slate-500 font-medium mt-1">
               Kelas: <strong>{jadwal?.data_kelas?.nama_kelas || '-'}</strong> • Mata Pelajaran:{' '}
               <strong>{jadwal?.data_mapel?.nama_mapel || '-'}</strong> • Pengawas:{' '}
-              <strong>{jadwal?.pengawas?.nama || 'Muhammad Nadiri'}</strong>
+              <strong>{jadwal?.pengawas?.nama || '-'}</strong>
             </p>
           </div>
         </div>
 
         {/* Sisi Kanan: 4 Counter KPI (TOTAL, AKTIF, SELESAI, TERBLOKIR) */}
-        <div className="flex items-center gap-2.5 w-full lg:w-auto justify-between lg:justify-end overflow-x-auto pb-1 lg:pb-0">
-          <div className="border border-blue-200 bg-blue-50/70 rounded-2xl py-2 px-4 text-center min-w-[85px] shadow-2xs">
-            <span className="text-[10px] font-black text-blue-600 uppercase tracking-wider block">TOTAL</span>
-            <span className="text-2xl font-black text-blue-600 block">{totalSiswa}</span>
+        <div className="grid grid-cols-4 gap-1.5 w-full lg:w-auto lg:flex lg:items-center lg:gap-2.5">
+          <div className="border border-blue-200 bg-blue-50/70 rounded-xl sm:rounded-2xl py-1.5 px-1.5 sm:py-2 sm:px-4 text-center lg:min-w-[85px] shadow-2xs">
+            <span className="text-[9px] sm:text-[10px] font-black text-blue-600 uppercase tracking-wider block truncate">TOTAL</span>
+            <span className="text-lg sm:text-2xl font-black text-blue-600 block">{totalSiswa}</span>
           </div>
-          <div className="border border-emerald-200 bg-emerald-50/70 rounded-2xl py-2 px-4 text-center min-w-[85px] shadow-2xs">
-            <span className="text-[10px] font-black text-emerald-600 uppercase tracking-wider block">AKTIF</span>
-            <span className="text-2xl font-black text-emerald-600 block">{sedangMengerjakanAktif}</span>
+          <div className="border border-emerald-200 bg-emerald-50/70 rounded-xl sm:rounded-2xl py-1.5 px-1.5 sm:py-2 sm:px-4 text-center lg:min-w-[85px] shadow-2xs">
+            <span className="text-[9px] sm:text-[10px] font-black text-emerald-600 uppercase tracking-wider block truncate">AKTIF</span>
+            <span className="text-lg sm:text-2xl font-black text-emerald-600 block">{sedangMengerjakanAktif}</span>
           </div>
-          <div className="border border-purple-200 bg-purple-50/70 rounded-2xl py-2 px-4 text-center min-w-[85px] shadow-2xs">
-            <span className="text-[10px] font-black text-purple-600 uppercase tracking-wider block">SELESAI</span>
-            <span className="text-2xl font-black text-purple-600 block">{sudahSelesai}</span>
+          <div className="border border-purple-200 bg-purple-50/70 rounded-xl sm:rounded-2xl py-1.5 px-1.5 sm:py-2 sm:px-4 text-center lg:min-w-[85px] shadow-2xs">
+            <span className="text-[9px] sm:text-[10px] font-black text-purple-600 uppercase tracking-wider block truncate">SELESAI</span>
+            <span className="text-lg sm:text-2xl font-black text-purple-600 block">{sudahSelesai}</span>
           </div>
-          <div className="border border-rose-200 bg-rose-50/70 rounded-2xl py-2 px-4 text-center min-w-[85px] shadow-2xs">
-            <span className="text-[10px] font-black text-rose-600 uppercase tracking-wider block">TERBLOKIR</span>
-            <span className="text-2xl font-black text-rose-600 block">{diblokir}</span>
+          <div className="border border-rose-200 bg-rose-50/70 rounded-xl sm:rounded-2xl py-1.5 px-1.5 sm:py-2 sm:px-4 text-center lg:min-w-[85px] shadow-2xs">
+            <span className="text-[9px] sm:text-[10px] font-black text-rose-600 uppercase tracking-wider block truncate">TERBLOKIR</span>
+            <span className="text-lg sm:text-2xl font-black text-rose-600 block">{diblokir}</span>
           </div>
         </div>
       </div>
 
-      {/* Sub-Bar Filter Ruang, Filter Kelas, Pencarian Nama, & Dokumen Cetak */}
-      <div className="bg-white/95 backdrop-blur-sm p-3 rounded-2xl shadow-xs border border-emerald-100 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
-          {/* Dropdown Ruang */}
-          {activeRuangTabs.length > 1 && (
-            <div className="flex items-center gap-1.5">
-              <Building size={14} className="text-emerald-700 shrink-0" />
-              <span className="text-xs font-bold text-slate-600 hidden sm:inline shrink-0">Ruang:</span>
+      {/* Sub-Bar Filter Ruang, Filter Kelas, Pencarian Nama, & Dokumen Cetak (Adaptif: Mobile-App layout saat layar sempit) */}
+      <div className="cbt-filter-container bg-white/95 backdrop-blur-sm p-2.5 sm:p-3 rounded-2xl shadow-xs border border-emerald-100">
+        <div className="cbt-filter-layout">
+          {/* Baris 1 (Mobile) / Kiri (Desktop): Dropdown Ruang & Kelas sejajar 2 kolom */}
+          <div className="cbt-filter-selects">
+            {/* Dropdown Ruang */}
+            <div className="relative flex items-center min-w-0 bg-slate-50 border border-slate-200/90 hover:border-emerald-300 rounded-xl px-2.5 py-1.5 transition focus-within:ring-2 focus-within:ring-emerald-500 focus-within:bg-white">
+              <Building size={14} className="text-emerald-600 shrink-0 mr-1.5 pointer-events-none" />
               <select
+                aria-label="Filter Ruangan"
                 value={selectedRuangId}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -1011,7 +1688,7 @@ export default function CbtRuangPengawas() {
                   if (selectedKelas !== 'semua') p.kelas = selectedKelas;
                   setSearchParams(p);
                 }}
-                className="text-xs font-semibold px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-white hover:border-emerald-300 text-slate-700 shadow-2xs focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer transition"
+                className="w-full min-w-0 bg-transparent text-xs font-bold text-slate-700 focus:outline-none cursor-pointer truncate pr-1"
               >
                 <option value="semua">Semua Ruangan ({sesiList.length})</option>
                 {activeRuangTabs.map((tab) => {
@@ -1024,14 +1701,12 @@ export default function CbtRuangPengawas() {
                 })}
               </select>
             </div>
-          )}
 
-          {/* Dropdown Kelas */}
-          {distinctKelasList.length > 1 && (
-            <div className="flex items-center gap-1.5">
-              <Users size={14} className="text-emerald-700 shrink-0" />
-              <span className="text-xs font-bold text-slate-600 hidden sm:inline shrink-0">Kelas:</span>
+            {/* Dropdown Kelas */}
+            <div className="relative flex items-center min-w-0 bg-slate-50 border border-slate-200/90 hover:border-emerald-300 rounded-xl px-2.5 py-1.5 transition focus-within:ring-2 focus-within:ring-emerald-500 focus-within:bg-white">
+              <Users size={14} className="text-emerald-600 shrink-0 mr-1.5 pointer-events-none" />
               <select
+                aria-label="Filter Kelas"
                 value={selectedKelas}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -1041,7 +1716,7 @@ export default function CbtRuangPengawas() {
                   if (val !== 'semua') p.kelas = val;
                   setSearchParams(p);
                 }}
-                className="text-xs font-semibold px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-white hover:border-emerald-300 text-slate-700 shadow-2xs focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer transition"
+                className="w-full min-w-0 bg-transparent text-xs font-bold text-slate-700 focus:outline-none cursor-pointer truncate pr-1"
               >
                 <option value="semua">
                   Semua Kelas ({selectedRuangId !== 'semua' ? sesiList.filter(s => String(s.ruang_id) === String(selectedRuangId)).length : sesiList.length})
@@ -1059,18 +1734,18 @@ export default function CbtRuangPengawas() {
                 })}
               </select>
             </div>
-          )}
+          </div>
 
-          {/* Pencarian Nama Siswa / NISN */}
-          <div className="flex items-center gap-1.5 flex-1 min-w-[200px] max-w-sm">
-            <div className="relative flex-1">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          {/* Baris 2 (Mobile) / Tengah (Desktop): Pencarian Nama Siswa / NISN */}
+          <div className="cbt-filter-search">
+            <div className="relative flex-1 min-w-0">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari nama siswa / NISN..."
-                className="w-full pl-8 pr-7 py-1.5 text-xs rounded-xl border border-emerald-200 bg-white text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-2xs"
+                className="w-full pl-8 pr-7 py-2 text-xs rounded-xl border border-slate-200/90 bg-slate-50 focus:bg-white text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition"
               />
               {searchQuery && (
                 <button
@@ -1079,7 +1754,7 @@ export default function CbtRuangPengawas() {
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 rounded-full"
                   title="Hapus pencarian"
                 >
-                  <X size={12} />
+                  <X size={13} />
                 </button>
               )}
             </div>
@@ -1087,34 +1762,54 @@ export default function CbtRuangPengawas() {
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="px-2.5 py-1.5 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 transition shrink-0"
+                className="px-2.5 py-2 text-xs font-bold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 transition shrink-0"
               >
                 Reset
               </button>
             )}
           </div>
-        </div>
 
-        {/* Dokumen Cetak */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            onClick={() => navigate(`/cbt/cetak/hadir-peserta/${jadwalId}`)}
-            className="flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-gray-100 text-slate-700 font-bold text-xs rounded-xl border border-gray-200 shadow-2xs transition"
-            title="Cetak Daftar Hadir Peserta"
-          >
-            <Printer size={13} className="text-slate-500" />
-            <span>Hadir Peserta</span>
-          </button>
-          <button
-            onClick={() => navigate(`/cbt/cetak/berita-acara/${jadwalId}`)}
-            className="flex items-center gap-1 px-2.5 py-1.5 bg-white hover:bg-gray-100 text-slate-700 font-bold text-xs rounded-xl border border-gray-200 shadow-2xs transition"
-            title="Berita Acara Ujian"
-          >
-            <FileText size={13} className="text-slate-500" />
-            <span>Berita Acara</span>
-          </button>
+          {/* Baris 3 (Mobile) / Kanan (Desktop): Hadir Peserta | TTD Selesai | Berita Acara (sama seperti Mobile-App) */}
+          <div className="cbt-filter-docs">
+            <button
+              onClick={() => navigate(`/cbt/cetak/hadir-peserta/${jadwalId}${buildPrintQueryString()}`)}
+              className="flex items-center justify-center gap-1.5 px-2.5 py-2 bg-white hover:bg-gray-100 text-slate-700 font-bold text-[11px] sm:text-xs rounded-xl border border-gray-200 shadow-2xs transition cursor-pointer min-w-0"
+              title="Cetak Daftar Hadir Peserta sesuai filter aktif"
+            >
+              <Printer size={13} className="text-slate-500 shrink-0" />
+              <span className="truncate">Hadir Peserta</span>
+            </button>
+            <button
+              onClick={handleOpenSignModal}
+              className="flex items-center justify-center gap-1.5 px-2.5 py-2 bg-[#1E257F] hover:bg-blue-900 text-white font-bold text-[11px] sm:text-xs rounded-xl shadow-2xs transition cursor-pointer min-w-0"
+              title="Tanda Tangan Pengawas Selesai Ujian"
+            >
+              <PenTool size={13} className="shrink-0" />
+              <span className="truncate">TTD Selesai</span>
+            </button>
+            <button
+              onClick={() => navigate(`/cbt/cetak/berita-acara/${jadwalId}${buildPrintQueryString()}`)}
+              className="flex items-center justify-center gap-1.5 px-2.5 py-2 bg-white hover:bg-gray-100 text-slate-700 font-bold text-[11px] sm:text-xs rounded-xl border border-gray-200 shadow-2xs transition cursor-pointer min-w-0"
+              title="Cetak Berita Acara Ujian sesuai filter aktif"
+            >
+              <FileText size={13} className="text-slate-500 shrink-0" />
+              <span className="truncate">Berita Acara</span>
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Banner Pemberitahuan jika Hentikan Timer Global Aktif */}
+      {isGlobalTimerPaused && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-900 px-4 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-xs font-bold shadow-2xs">
+          <div className="flex items-center gap-2">
+            <PauseCircle size={16} className="text-amber-600 shrink-0" />
+            <span>
+              Timer Ujian sedang DIJEDA (pengaturan "Hentikan Timer Ujian" aktif). Matikan di Pengaturan Ujian agar waktu countdown berjalan.
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Kontrol Pengawasan Serentak (Persis Gambar 1) */}
       <div className="bg-[#0b1329] text-white px-6 py-3.5 rounded-2xl shadow-md flex flex-wrap items-center justify-between gap-3">
@@ -1134,7 +1829,9 @@ export default function CbtRuangPengawas() {
           const isAnyPaused = displayedSesiList.some(s => s.sesi?.status === 'dijeda');
           const isAnyRunning = displayedSesiList.some(s => s.sesi?.status === 'mengerjakan');
           const isAnyBlocked = displayedSesiList.some(s => s.sesi?.status === 'diblokir');
-          const isAllFinished = displayedSesiList.length > 0 && displayedSesiList.every(s => s.sesi?.status === 'selesai');
+          const startedSessions = displayedSesiList.filter(s => s.sesi?.id && s.sesi?.status !== 'belum_mulai');
+          const hasUnfinishedActive = displayedSesiList.some(s => s.sesi?.id && ['mengerjakan', 'dijeda', 'diblokir'].includes(s.sesi?.status));
+          const isAllFinished = startedSessions.length > 0 && !hasUnfinishedActive && startedSessions.every(s => s.sesi?.status === 'selesai');
 
           return (
             <div className="flex flex-wrap items-center gap-2">
@@ -1192,24 +1889,25 @@ export default function CbtRuangPengawas() {
                 }`}
               >
                 {isAllFinished ? <RotateCcw size={13} /> : <Ban size={13} />}
-                <span>{isAllFinished ? 'Mulai Lagi Semua' : 'Hentikan Ujian'}</span>
+                <span>{isAllFinished ? 'Mulai Lagi Semua' : 'Selesai Semua'}</span>
               </button>
             </div>
           );
         })()}
       </div>
 
-      {/* Grid Multi-Card Pengawasan 7 Kolom (Persis Gambar 1) */}
+      {/* Grid Multi-Card Pengawasan: lebar card konstan 152px, otomatis turun baris jika tidak muat */}
       {loading ? (
-        <div className="flex items-center justify-center min-h-[40vh]">
-          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-emerald-600"></div>
+        <div className="bg-white rounded-2xl flex flex-col items-center justify-center min-h-[40vh] p-6" role="status" aria-live="polite">
+          <progress aria-label="Memuat daftar peserta" className="cbt-loading-spinner" />
+          <p className="mt-3 text-xs font-bold text-[#1E257F]">Memuat daftar peserta...</p>
         </div>
       ) : displayedSesiList.length === 0 ? (
         <div className="bg-white rounded-2xl p-12 text-center text-slate-400 font-medium">
           {searchQuery ? `Tidak ada siswa yang cocok dengan pencarian "${searchQuery}".` : 'Tidak ada peserta ujian pada filter ini.'}
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
+        <div className="cbt-proctor-grid">
           {displayedSesiList.map((siswa) => {
             const sesi = siswa.sesi;
             const isMengerjakan = sesi?.status === 'mengerjakan';
@@ -1221,7 +1919,7 @@ export default function CbtRuangPengawas() {
             const sisaMenit = Math.max(0, Math.floor((sesi?.sisa_detik || 0) / 60));
 
             const liveFeed = liveVideoFeeds[siswa.id];
-            const isFeedRecent = liveFeed?.timestamp && (nowTs - liveFeed.timestamp < 15000);
+            const isFeedRecent = (liveFeed?.receivedAt || liveFeed?.timestamp) && (nowTs - (liveFeed.receivedAt || liveFeed.timestamp) < 45000);
             const hasLiveVideo = Boolean(liveFeed?.image && isFeedRecent);
 
             const isPageOpen = isStudentPageOpen(siswa.id);
@@ -1245,14 +1943,13 @@ export default function CbtRuangPengawas() {
             return (
               <div
                 key={siswa.id}
-                className={`relative rounded-2xl overflow-hidden shadow-md hover:shadow-xl transition-shadow duration-200 cursor-pointer
+                className={`cbt-proctor-card relative rounded-2xl shadow-md hover:shadow-xl transition-shadow duration-200 cursor-pointer
                   ${hasLiveVideo && liveFeed.faceStatus !== 'normal'
                     ? 'ring-2 ring-rose-500 ring-offset-1'
                     : hasLiveVideo
                       ? 'ring-1 ring-emerald-400/60'
                       : 'ring-1 ring-gray-200'
                   }`}
-                style={{ aspectRatio: '3/4', minHeight: '190px' }}
                 onClick={() => setPreviewStudent({ ...siswa, liveFeed })}
               >
                 {/* ── LAYER 0: Video / Foto / Inisial — full card ── */}
@@ -1261,13 +1958,13 @@ export default function CbtRuangPengawas() {
                     <img
                       src={liveFeed.image}
                       alt={studentDisplayName}
-                      className="absolute inset-0 w-full h-full object-cover -scale-x-100"
+                      className="block absolute inset-0 w-full h-full object-cover -scale-x-100"
                     />
                   ) : siswa.foto_url ? (
                     <img
                       src={siswa.foto_url}
                       alt={studentDisplayName}
-                      className="absolute inset-0 w-full h-full object-cover"
+                      className="block absolute inset-0 w-full h-full object-cover"
                     />
                   ) : (
                     <div className={`absolute inset-0 flex items-center justify-center text-xl font-black text-white/60
@@ -1282,23 +1979,23 @@ export default function CbtRuangPengawas() {
                 </div>
 
                 {/* ── LAYER 1: Pills Kiri Atas (Kelas & No. Meja - Tidak Tertutup) ── */}
-                <div className="absolute top-1.5 left-1.5 flex flex-col items-start gap-1 z-10 pointer-events-none">
-                  <span className="bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs">
+                <div className="absolute top-1.5 left-1.5 flex flex-col items-start gap-1 z-10 pointer-events-none max-w-[68px]">
+                  <span className="max-w-full truncate bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs">
                     {siswa.kelas || 'Kelas'}
                   </span>
-                  <span className="bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs">
+                  <span className="max-w-full truncate bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs">
                     {siswa.nomor_meja ? `Meja ${siswa.nomor_meja}` : 'Meja -'}
                   </span>
                 </div>
 
                 {/* ── LAYER 1: Pills Kanan Atas (Status & Sisa Waktu Berdetik - Tidak Tertutup) ── */}
-                <div className="absolute top-1.5 right-1.5 flex flex-col items-end gap-1 z-10 pointer-events-none">
-                  <span className={`text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs
+                <div className="absolute top-1.5 right-1.5 flex flex-col items-end gap-1 z-10 pointer-events-none max-w-[70px]">
+                  <span className={`max-w-full truncate text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs
                     ${isAktif ? 'bg-emerald-600/90' : isSelesai ? 'bg-purple-700/90' : isDijeda ? 'bg-amber-600/90' : isDiblokir ? 'bg-rose-600/90' : isMengerjakan ? 'bg-slate-600/90' : 'bg-slate-500/80'}`}
                   >
                     {statusText}
                   </span>
-                  <span className="bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs font-mono">
+                  <span className="max-w-full truncate bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs font-mono">
                     {waktuText}
                   </span>
                 </div>
@@ -1391,8 +2088,8 @@ export default function CbtRuangPengawas() {
                       </button>
                     ) : (
                       <button
-                        onClick={(e) => { e.stopPropagation(); handleStopSingle(sesi); }}
-                        title="Hentikan Ujian"
+                        onClick={(e) => { e.stopPropagation(); handleStopSingle(siswa); }}
+                        title="Selesai Ujian"
                         className="flex-1 flex items-center justify-center py-1.5 rounded-md bg-[#be123c] hover:bg-rose-800 text-white transition"
                       >
                         <Ban size={13} />
@@ -1552,6 +2249,96 @@ export default function CbtRuangPengawas() {
                 >
                   {previewStudent.sesi?.status === 'diblokir' ? <Lock size={13} /> : <Unlock size={13} />}
                   <span>{previewStudent.sesi?.status === 'diblokir' ? 'Buka Blokir' : 'Blokir'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Tanda Tangan Pengawas Selesai Ujian (3b & 4b) */}
+      {isSignModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl border border-gray-200 overflow-hidden">
+            <div className="bg-[#1E257F] text-white px-5 py-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black">Pengesahan & Tanda Tangan Pengawas</h3>
+                <p className="text-[11px] text-indigo-200 mt-0.5">
+                  Nama & TTD {getSapaanPegawai()} akan otomatis tercantum di Berita Acara & Daftar Hadir
+                </p>
+              </div>
+              <button
+                onClick={() => setIsSignModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-white/15 transition"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="bg-indigo-50 border border-indigo-100 rounded-xl p-3 text-xs space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Pengawas Penandatangan:</span>
+                  <span className="font-bold text-[#1E257F]">{currentGuru?.nama || 'Pengawas Login'}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Filter Aktif:</span>
+                  <span className="font-bold text-gray-800">
+                    {selectedRuangId !== 'semua'
+                      ? activeRuangTabs.find((t) => String(t.id) === String(selectedRuangId))?.nama || 'Ruang Terpilih'
+                      : 'Semua Ruangan'}
+                    {selectedKelas !== 'semua' ? ` • Kelas ${selectedKelas}` : ''}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Rekap Peserta (Filter Aktif):</span>
+                  <span className="font-bold text-emerald-700">
+                    {displayedSesiList.filter((s) => ['mengerjakan', 'selesai', 'dijeda'].includes(s.sesi?.status)).length} Hadir / {displayedSesiList.length} Terdaftar
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Catatan Pelaksanaan Ujian
+                </label>
+                <textarea
+                  rows={2}
+                  value={signCatatan}
+                  onChange={(e) => setSignCatatan(e.target.value)}
+                  className="w-full text-xs border border-gray-200 rounded-xl p-2.5 bg-gray-50 focus:bg-white outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Tanda Tangan Pengawas
+                </label>
+                <SignatureCanvas
+                  initialValue={signDataUrl}
+                  height={160}
+                  onChange={(dataUrl) => setSignDataUrl(dataUrl || '')}
+                  onClear={() => setSignDataUrl('')}
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setIsSignModalOpen(false)}
+                  disabled={savingSign}
+                  className="px-4 py-2.5 text-xs font-bold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-xl transition cursor-pointer disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSavePengawasSign(signDataUrl)}
+                  disabled={!signDataUrl || savingSign}
+                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#1E257F] hover:bg-blue-900 disabled:bg-gray-300 disabled:cursor-not-allowed text-white text-xs font-extrabold rounded-xl shadow transition cursor-pointer"
+                >
+                  <CheckCircle2 size={15} />
+                  <span>{savingSign ? 'Menyimpan...' : 'Simpan Pengesahan'}</span>
                 </button>
               </div>
             </div>

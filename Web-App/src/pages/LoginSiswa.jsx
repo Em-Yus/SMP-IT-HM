@@ -175,7 +175,7 @@ export default function LoginSiswa() {
               <div id="reader" className="w-full"></div>
             </div>
             <p className="text-center text-sm text-gray-500">
-              Arahkan kamera ke QR Code pada Kartu Pelajar Anda.
+              Arahkan kamera ke QR Code pada Kartu Pelajar kamu.
             </p>
             <button 
               onClick={() => setIsScanning(false)}

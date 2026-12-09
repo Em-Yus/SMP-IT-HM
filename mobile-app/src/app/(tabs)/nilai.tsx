@@ -1,103 +1,170 @@
-import React, { useState, useEffect } from 'react';
-import {   View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity , DeviceEventEmitter , ToastAndroid, Platform } from 'react-native';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  ActivityIndicator,
+  TouchableOpacity,
+  DeviceEventEmitter,
+  ToastAndroid,
+  Platform,
+  RefreshControl,
+} from 'react-native';
 import { supabase } from '../../../services/supabaseClient';
-import { BookOpen, Award, FileText, ChevronLeft } from 'lucide-react-native';
+import { BookOpen, FileText, ChevronLeft } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Animatable from 'react-native-animatable';
 import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  getDisplayJenisNilai,
+  fetchStudentMergedNilai,
+  groupStudentNilaiByMapel,
+  StudentMergedNilaiRow,
+} from '../../utils/nilaiHelper';
+import { resolveFreshSiswaSession } from '../../utils/resolveFreshSiswaSession';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
+
+const JENIS_ORDER_MAP: Record<string, number> = {
+  'Tugas 1': 1,
+  'Tugas 2': 2,
+  'Tugas 3': 3,
+  'Tugas 4': 4,
+  Tugas: 5,
+  PTS: 6,
+  PSTS: 6,
+  UTS: 6,
+  PAS: 7,
+  PAT: 7,
+  UAS: 7,
+  PSAS: 7,
+  PSAT: 7,
+  PSAJ: 7,
+};
 
 export default function NilaiScreen() {
+  const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
-  const [nilaiData, setNilaiData] = useState<any[]>([]);
+  const [nilaiData, setNilaiData] = useState<StudentMergedNilaiRow[]>([]);
+  const [mapelDict, setMapelDict] = useState<Record<string, { nama: string; urutan: number }>>({});
+  const [studentInfo, setStudentInfo] = useState<{ kelas?: string; tingkat?: any }>({});
   const [sortOrder, setSortOrder] = useState('pelajaran');
+  const [filterSemester, setFilterSemester] = useState<'Semua' | 'Ganjil' | 'Genap'>('Semua');
 
-  useEffect(() => {
-    fetchNilai();
-  
-    const listener = DeviceEventEmitter.addListener('globalRefresh', () => {
-      console.log('Global refresh triggered in ' + 'src\app\(tabs)\nilai.tsx');
-      if (Platform.OS === 'android') { ToastAndroid.show('Memperbarui data...', ToastAndroid.SHORT); }
-    fetchNilai();
-  
-    });
-
-    return () => listener.remove();
-  }, []);
-
-  const fetchNilai = async () => {
+  const fetchNilai = useCallback(async () => {
     try {
       const AsyncStorage = require('@react-native-async-storage/async-storage').default;
       const localUserStr = await AsyncStorage.getItem('user_siswa');
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      let user = null;
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      let user: any = null;
       if (localUserStr) {
         user = JSON.parse(localUserStr);
       } else if (session?.user?.email) {
-        const { data } = await supabase.from('data_siswa').select('*').eq('email', session.user.email).maybeSingle();
+        const { data } = await supabase
+          .from('data_siswa')
+          .select('*')
+          .eq('email', session.user.email)
+          .maybeSingle();
         user = data;
       }
 
       if (!user) {
+        setNilaiData([]);
         setLoading(false);
         return;
       }
 
-      // Gunakan nipd atau nisn atau nis untuk relasi nilai
-      const nipd = user.nipd || user.nisn || user.nis;
+      const resolved = await resolveFreshSiswaSession(user, { persist: true });
+      const activeUser = resolved?.siswa || user;
+      setStudentInfo({ kelas: activeUser.kelas, tingkat: activeUser.tingkat });
 
-      if (nipd) {
-        // Fetch nilai
-        const { data: nilaiRes } = await supabase
-          .from('nilai_siswa')
-          .select('*')
-          .eq('nipd', nipd)
-          .order('created_at', { ascending: false });
-          
-        // Fetch data_mapel to map names manually because there is no foreign key constraint
-        const { data: mapelRes } = await supabase
-          .from('data_mapel')
-          .select('id, nama_mapel, urutan');
-          
-        if (nilaiRes) {
-          const mapelDict: Record<string, {nama: string, urutan: number}> = {};
-          if (mapelRes) {
-            mapelRes.forEach((m: any) => {
-              mapelDict[m.id.toString()] = { nama: m.nama_mapel, urutan: m.urutan || 999 };
-            });
-          }
-          
-          const formattedNilai = nilaiRes.map((n: any) => ({
-            ...n,
-            nama_mapel: mapelDict[n.id_mapel]?.nama || `Mapel ID: ${n.id_mapel}`,
-            urutan_mapel: mapelDict[n.id_mapel]?.urutan || 999
-          }));
-          
-          setNilaiData(formattedNilai);
-        }
-      }
-      
-      setLoading(false);
+      const [mergedRes, mapelRes] = await Promise.all([
+        fetchStudentMergedNilai(supabase, {
+          siswa: activeUser,
+          filterTahun: 'Semua',
+          filterSemester: 'Semua',
+        }),
+        supabase.from('data_mapel').select('id, nama_mapel, urutan').order('urutan', { ascending: true }),
+      ]);
+
+      const nextMapelDict: Record<string, { nama: string; urutan: number }> = {};
+      (mapelRes.data || []).forEach((m: any) => {
+        nextMapelDict[String(m.id)] = {
+          nama: m.nama_mapel,
+          urutan: m.urutan ?? 999,
+        };
+      });
+      setMapelDict(nextMapelDict);
+
+      const formattedNilai = (mergedRes.rows || []).map((n) => ({
+        ...n,
+        nama_mapel: nextMapelDict[String(n.id_mapel)]?.nama || `Mapel ID: ${n.id_mapel}`,
+        urutan_mapel: nextMapelDict[String(n.id_mapel)]?.urutan ?? 999,
+      }));
+
+      setNilaiData(formattedNilai);
     } catch (err) {
-      console.error(err);
+      console.error('Error fetching nilai mobile:', err);
+    } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const sortedNilai = [...nilaiData].sort((a, b) => {
-    if (sortOrder === 'pelajaran') {
-      return (a.urutan_mapel || 999) - (b.urutan_mapel || 999);
-    }
-    if (sortOrder === 'jenis') {
-      const orderMap: Record<string, number> = { 'Tugas': 1, 'PTS': 2, 'PAS': 3 };
-      const valA = orderMap[a.jenis_nilai] || 99;
-      const valB = orderMap[b.jenis_nilai] || 99;
-      return valA - valB;
-    }
-    if (sortOrder === 'tertinggi') return (Number(b.nilai_siswa) || 0) - (Number(a.nilai_siswa) || 0);
-    if (sortOrder === 'terendah') return (Number(a.nilai_siswa) || 0) - (Number(b.nilai_siswa) || 0);
-    return 0;
-  });
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh(fetchNilai);
+
+  useEffect(() => {
+    fetchNilai();
+
+    const listener = DeviceEventEmitter.addListener('globalRefresh', () => {
+      if (Platform.OS === 'android') {
+        ToastAndroid.show('Memperbarui data...', ToastAndroid.SHORT);
+      }
+      fetchNilai();
+    });
+
+    return () => listener.remove();
+  }, [fetchNilai]);
+
+  const filteredBySemester = useMemo(() => {
+    if (filterSemester === 'Semua') return nilaiData;
+    const target = filterSemester.toLowerCase();
+    return nilaiData.filter((item) => String(item.semester || '').trim().toLowerCase() === target);
+  }, [nilaiData, filterSemester]);
+
+  const summary = useMemo(() => {
+    return groupStudentNilaiByMapel(filteredBySemester, mapelDict);
+  }, [filteredBySemester, mapelDict]);
+
+  const sortedNilai = useMemo(() => {
+    return [...filteredBySemester].sort((a, b) => {
+      const urutanA = a.urutan_mapel ?? 999;
+      const urutanB = b.urutan_mapel ?? 999;
+      const jenisA = JENIS_ORDER_MAP[a.jenis_nilai] || 99;
+      const jenisB = JENIS_ORDER_MAP[b.jenis_nilai] || 99;
+
+      if (sortOrder === 'pelajaran') {
+        if (urutanA !== urutanB) return urutanA - urutanB;
+        return jenisA - jenisB;
+      }
+      if (sortOrder === 'jenis') {
+        if (jenisA !== jenisB) return jenisA - jenisB;
+        return urutanA - urutanB;
+      }
+      if (sortOrder === 'tertinggi') {
+        const diff = (Number(b.nilai_siswa) || 0) - (Number(a.nilai_siswa) || 0);
+        return diff !== 0 ? diff : urutanA - urutanB;
+      }
+      if (sortOrder === 'terendah') {
+        const diff = (Number(a.nilai_siswa) || 0) - (Number(b.nilai_siswa) || 0);
+        return diff !== 0 ? diff : urutanA - urutanB;
+      }
+      return 0;
+    });
+  }, [filteredBySemester, sortOrder]);
 
   const filterOptions = [
     { id: 'pelajaran', label: 'Pelajaran' },
@@ -106,30 +173,58 @@ export default function NilaiScreen() {
     { id: 'terendah', label: 'Terendah' },
   ];
 
+  const semesterOptions: Array<'Semua' | 'Ganjil' | 'Genap'> = ['Semua', 'Ganjil', 'Genap'];
+
   return (
     <View style={styles.container}>
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 12, 48) }]}>
         <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
           <ChevronLeft size={24} color="#1f2937" />
         </TouchableOpacity>
         <View style={styles.headerTextContainer}>
           <Text style={styles.headerTitle}>Nilai Akademik</Text>
-          <Text style={styles.headerSubtitle}>Pantau pencapaian belajar Anda</Text>
+          <Text style={styles.headerSubtitle}>Pantau pencapaian belajar kamu</Text>
         </View>
       </View>
 
       {/* Filter Row */}
       {!loading && nilaiData.length > 0 && (
         <View style={styles.filterContainer}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterScroll}
+          >
+            {semesterOptions.map((sem) => (
+              <TouchableOpacity
+                key={`sem-${sem}`}
+                style={[styles.semesterChip, filterSemester === sem && styles.semesterChipActive]}
+                onPress={() => setFilterSemester(sem)}
+              >
+                <Text
+                  style={[
+                    styles.semesterChipText,
+                    filterSemester === sem && styles.semesterChipTextActive,
+                  ]}
+                >
+                  {sem === 'Semua' ? 'Semua Sem.' : `Sem. ${sem}`}
+                </Text>
+              </TouchableOpacity>
+            ))}
+            <View style={styles.filterDivider} />
             {filterOptions.map((opt) => (
               <TouchableOpacity
                 key={opt.id}
                 style={[styles.filterChip, sortOrder === opt.id && styles.filterChipActive]}
                 onPress={() => setSortOrder(opt.id)}
               >
-                <Text style={[styles.filterChipText, sortOrder === opt.id && styles.filterChipTextActive]}>
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    sortOrder === opt.id && styles.filterChipTextActive,
+                  ]}
+                >
                   {opt.label}
                 </Text>
               </TouchableOpacity>
@@ -138,49 +233,108 @@ export default function NilaiScreen() {
         </View>
       )}
 
-      <ScrollView contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        refreshControl={
+          <RefreshControl
+            refreshing={pullRefreshing}
+            onRefresh={onPullRefresh}
+            colors={['#1E257F']}
+            tintColor="#1E257F"
+          />
+        }
+        contentContainerStyle={[
+          styles.contentContainer,
+          { paddingBottom: Math.max(insets.bottom + 90, 100) },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         {loading ? (
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color="#2a2c87" />
           </View>
-        ) : nilaiData.length === 0 ? (
+        ) : sortedNilai.length === 0 ? (
           <Animatable.View animation="fadeIn" style={styles.emptyBox}>
-            <LinearGradient
-              colors={['#daffcc', '#e5e7eb']}
-              style={styles.emptyIconBg}
-            >
+            <LinearGradient colors={['#daffcc', '#e5e7eb']} style={styles.emptyIconBg}>
               <FileText size={48} color="#9ca3af" />
             </LinearGradient>
             <Text style={styles.emptyTitle}>Belum Ada Nilai</Text>
-            <Text style={styles.emptyText}>Data nilai rapor atau ujian Anda belum dimasukkan oleh guru ke dalam sistem.</Text>
-            <TouchableOpacity style={styles.refreshBtn} onPress={() => { setLoading(true); fetchNilai(); }}>
+            <Text style={styles.emptyText}>
+              Data nilai harian maupun hasil ujian CBT kamu belum tersedia untuk filter ini.
+            </Text>
+            <TouchableOpacity
+              style={styles.refreshBtn}
+              onPress={() => {
+                setLoading(true);
+                fetchNilai();
+              }}
+            >
               <Text style={styles.refreshBtnText}>Segarkan Data</Text>
             </TouchableOpacity>
           </Animatable.View>
         ) : (
-          sortedNilai.map((item, idx) => (
-            <Animatable.View 
-              key={`nilai-${item.id || idx}`} 
-              animation="fadeInUp" 
-              delay={idx * 50}
-              duration={400}
-            >
-              <View style={styles.card}>
-                <View style={styles.cardIcon}>
-                  <BookOpen size={20} color="#2a2c87" />
-                </View>
-                <View style={styles.cardContent}>
-                  <Text style={styles.mapelText}>{item.nama_mapel}</Text>
-                  <Text style={styles.jenisText}>{item.jenis_nilai || 'Ulangan Harian'}</Text>
-                </View>
-                <View style={styles.nilaiBadge}>
-                  <Text style={styles.nilaiText}>{item.nilai_siswa || '0'}</Text>
-                </View>
+          <>
+            {/* Ringkasan Rata-rata */}
+            <LinearGradient colors={['#1E257F', '#2a349c']} style={styles.summaryCard}>
+              <View>
+                <Text style={styles.summaryLabel}>
+                  {filterSemester === 'Semua'
+                    ? 'RATA-RATA NILAI AKADEMIK'
+                    : `RATA-RATA SEMESTER ${filterSemester.toUpperCase()}`}
+                </Text>
+                <Text style={styles.summarySubtext}>
+                  Dari {summary.countMapelWithScores} mata pelajaran yang dinilai
+                </Text>
               </View>
-            </Animatable.View>
-          ))
+              <Text style={styles.summaryValue}>{summary.rataRataKeseluruhan}</Text>
+            </LinearGradient>
+
+            {sortedNilai.map((item, idx) => (
+              <Animatable.View
+                key={`nilai-${item.id || idx}`}
+                animation="fadeInUp"
+                delay={Math.min(idx * 30, 300)}
+                duration={350}
+              >
+                <View style={styles.card}>
+                  <View style={styles.cardIcon}>
+                    <BookOpen size={20} color="#2a2c87" />
+                  </View>
+                  <View style={styles.cardContent}>
+                    <View style={styles.mapelRow}>
+                      <Text style={styles.mapelText} numberOfLines={2}>
+                        {item.nama_mapel}
+                      </Text>
+                    </View>
+                    <View style={styles.metaRow}>
+                      <Text style={styles.jenisText}>
+                        {getDisplayJenisNilai(
+                          item.jenis_nilai,
+                          item.semester,
+                          studentInfo.tingkat,
+                          studentInfo.kelas
+                        )}
+                        {item.semester ? ` • ${item.semester}` : ''}
+                        {item.tahun_ajaran ? ` ${item.tahun_ajaran}` : ''}
+                      </Text>
+                      {item.source === 'cbt' && (
+                        <View style={styles.cbtBadge}>
+                          <Text style={styles.cbtBadgeText}>CBT</Text>
+                        </View>
+                      )}
+                    </View>
+                  </View>
+                  <View style={styles.nilaiBadge}>
+                    <Text style={styles.nilaiText}>
+                      {item.nilai_siswa !== null && item.nilai_siswa !== undefined
+                        ? String(item.nilai_siswa)
+                        : '-'}
+                    </Text>
+                  </View>
+                </View>
+              </Animatable.View>
+            ))}
+          </>
         )}
-        <View style={{ height: 40 }} />
       </ScrollView>
     </View>
   );
@@ -223,7 +377,7 @@ const styles = StyleSheet.create({
   },
   contentContainer: {
     padding: 20,
-    paddingTop: 8,
+    paddingTop: 12,
   },
   filterContainer: {
     backgroundColor: '#fff',
@@ -233,7 +387,34 @@ const styles = StyleSheet.create({
   filterScroll: {
     paddingHorizontal: 20,
     paddingVertical: 12,
-    gap: 8,
+    alignItems: 'center',
+  },
+  filterDivider: {
+    width: 1,
+    height: 22,
+    backgroundColor: '#e5e7eb',
+    marginHorizontal: 8,
+  },
+  semesterChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: '#f3f4f6',
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    marginRight: 8,
+  },
+  semesterChipActive: {
+    backgroundColor: '#1E257F',
+    borderColor: '#1E257F',
+  },
+  semesterChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#4b5563',
+  },
+  semesterChipTextActive: {
+    color: '#fff',
   },
   filterChip: {
     paddingHorizontal: 16,
@@ -255,6 +436,35 @@ const styles = StyleSheet.create({
   },
   filterChipTextActive: {
     color: '#fff',
+  },
+  summaryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 18,
+    borderRadius: 18,
+    marginBottom: 14,
+    elevation: 3,
+    shadowColor: '#1E257F',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+  },
+  summaryLabel: {
+    color: 'rgba(255,255,255,0.85)',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+  },
+  summarySubtext: {
+    color: 'rgba(255,255,255,0.8)',
+    fontSize: 12,
+    marginTop: 4,
+  },
+  summaryValue: {
+    color: '#fff',
+    fontSize: 34,
+    fontWeight: '900',
   },
   centerBox: {
     marginTop: 100,
@@ -326,10 +536,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#eef2ff',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 16,
+    marginRight: 14,
   },
   cardContent: {
     flex: 1,
+    paddingRight: 10,
+  },
+  mapelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   mapelText: {
     fontSize: 16,
@@ -337,13 +552,34 @@ const styles = StyleSheet.create({
     color: '#1f2937',
     marginBottom: 4,
   },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
   jenisText: {
     fontSize: 13,
     color: '#6b7280',
   },
+  cbtBadge: {
+    backgroundColor: '#eef2ff',
+    borderWidth: 1,
+    borderColor: '#c7d2fe',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 6,
+  },
+  cbtBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#3730a3',
+  },
   nilaiBadge: {
     backgroundColor: '#2a2c87',
-    paddingHorizontal: 16,
+    minWidth: 52,
+    alignItems: 'center',
+    paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 12,
   },
@@ -351,5 +587,5 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontWeight: 'bold',
     fontSize: 16,
-  }
+  },
 });

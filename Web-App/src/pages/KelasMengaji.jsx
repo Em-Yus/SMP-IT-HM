@@ -4,6 +4,7 @@ import { BookOpen, Plus, RefreshCw, Trash2, Edit, Users, Printer } from 'lucide-
 import Swal from 'sweetalert2';
 import KelasMengajiFormModal from '../components/KelasMengajiFormModal';
 import AnggotaKelasMengajiModal from '../components/AnggotaKelasMengajiModal';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function KelasMengaji() {
   const [dataKelas, setDataKelas] = useState([]);
@@ -61,7 +62,7 @@ export default function KelasMengaji() {
 
     const result = await Swal.fire({
       title: 'Hapus Kelas?',
-      text: `Anda yakin ingin menghapus kelas ${item.nama_kelas}? Data siswa di kelas ini mungkin perlu diperbarui.`,
+      text: `${getSapaanPegawai()} yakin ingin menghapus kelas ${item.nama_kelas}? Data siswa di kelas ini mungkin perlu diperbarui.`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonColor: '#d33',

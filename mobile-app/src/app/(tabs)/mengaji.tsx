@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import {   View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity , DeviceEventEmitter , ToastAndroid, Platform } from 'react-native';
+import {   View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity , DeviceEventEmitter , ToastAndroid, Platform, RefreshControl } from 'react-native';
 import { supabase } from '../../../services/supabaseClient';
 import { Book, ChevronLeft, MapPin, User, Star } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Animatable from 'react-native-animatable';
 import { router } from 'expo-router';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 export default function MengajiScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [loading, setLoading] = useState(true);
   const [kelasData, setKelasData] = useState<any>(null);
   const [namaKelas, setNamaKelas] = useState<string>('');
@@ -89,7 +91,7 @@ export default function MengajiScreen() {
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
         {loading ? (
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color="#10b981" />
@@ -99,7 +101,7 @@ export default function MengajiScreen() {
             {/* Hero Card */}
             <LinearGradient colors={['#10b981', '#047857']} style={styles.heroCard} start={{x: 0, y: 0}} end={{x: 1, y: 1}}>
               <Book size={80} color="rgba(255,255,255,0.2)" style={styles.heroIconBg} />
-              <Text style={styles.heroSubtitle}>Kelas Anda Saat Ini</Text>
+              <Text style={styles.heroSubtitle}>Kelas Kamu Saat Ini</Text>
               <Text style={styles.heroTitle}>{namaKelas}</Text>
               
               <View style={styles.badgeContainer}>

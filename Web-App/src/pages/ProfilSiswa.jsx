@@ -38,7 +38,7 @@ export default function ProfilSiswa() {
       <div className="mb-6 flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold text-gray-800">Profil Saya</h2>
-          <p className="text-gray-500 mt-1">Kelola informasi pribadi dan data akademik Anda.</p>
+          <p className="text-gray-500 mt-1">Kelola informasi pribadi dan data akademik kamu.</p>
         </div>
       </div>
 

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
 import { BookOpen, Plus, RefreshCw, Target } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function MataPelajaran() {
   const [dataMapel, setDataMapel] = useState([]);
@@ -94,7 +95,7 @@ export default function MataPelajaran() {
 
   const handleDeleteMapel = (id) => {
     Swal.fire({
-      title: 'Apakah Anda yakin?',
+      title: `Apakah ${getSapaanPegawai()} yakin?`,
       text: "Data mata pelajaran ini akan dihapus permanen!",
       icon: 'warning',
       showCancelButton: true,

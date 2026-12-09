@@ -108,7 +108,7 @@ export default function JadwalPelajaranSiswa() {
           <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
             <CalendarDays className="text-primary" /> Jadwal Pelajaran
           </h2>
-          <p className="text-gray-500 mt-1">Jadwal pelajaran mingguan Anda untuk kelas <span className="font-bold text-primary">{userKelas}</span>.</p>
+          <p className="text-gray-500 mt-1">Jadwal pelajaran mingguan kamu untuk kelas <span className="font-bold text-primary">{userKelas}</span>.</p>
         </div>
         {kelasData && (
           <div className="bg-blue-50 px-4 py-2 rounded-lg border border-blue-100 relative z-10 flex items-center gap-2 w-full md:w-auto">
@@ -129,7 +129,7 @@ export default function JadwalPelajaranSiswa() {
         <div className="bg-white rounded-2xl p-10 text-center shadow-sm border border-gray-100">
           <CalendarDays size={48} className="mx-auto text-gray-300 mb-4" />
           <h3 className="text-lg font-bold text-gray-700">Belum Ada Jadwal</h3>
-          <p className="text-gray-500">Jadwal pelajaran untuk kelas Anda belum tersedia saat ini.</p>
+          <p className="text-gray-500">Jadwal pelajaran untuk kelas kamu belum tersedia saat ini.</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">

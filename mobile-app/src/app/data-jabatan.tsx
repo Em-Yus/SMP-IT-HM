@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Search, ArrowLeft, Briefcase, X, Plus, Edit, Trash2, Save, Check, ShieldCheck } from 'lucide-react-native';
 import { router } from 'expo-router';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export const menusConfig = [
   {
@@ -48,12 +49,12 @@ export const menusConfig = [
   {
     group: "Keuangan",
     items: [
-      { to: "/rekap-honor-guru", label: "Rekap Honor Guru" },
-      { to: "/tagihan-siswa", label: "Tagihan Siswa" },
-      { to: "/rekap-bayar", label: "Rekap Bayar" },
       { to: "/input-biaya-pengembangan-mutu", label: "Biaya Pengembangan Mutu" },
+      { to: "/tagihan-siswa", label: "Tagihan Siswa" },
+      { to: "/cetak-surat-tagihan", label: "Cetak Surat Tagihan" },
       { to: "/pemasukan-lainnya", label: "Pemasukan Lainnya" },
       { to: "/pengeluaran", label: "Pengeluaran" },
+      { to: "/rekap-honor-guru", label: "Rekap Honor Guru" },
       { to: "/rekap-keuangan", label: "Rekap Keuangan" }
     ]
   },
@@ -104,6 +105,7 @@ const DEFAULT_FORM: Jabatan = {
 };
 
 export default function DataJabatan() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [dataJabatan, setDataJabatan] = useState<Array<Jabatan>>([]);
   const [filteredData, setFilteredData] = useState<Array<Jabatan>>([]);
   const [loading, setLoading] = useState(true);
@@ -304,7 +306,7 @@ export default function DataJabatan() {
       {loading ? (
         <ActivityIndicator size="large" color="#1E257F" style={{ marginTop: 20 }} />
       ) : (
-        <FlatList
+        <FlatList refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
           data={filteredData}
           keyExtractor={(item) => item.id!.toString()}
           renderItem={renderItem}

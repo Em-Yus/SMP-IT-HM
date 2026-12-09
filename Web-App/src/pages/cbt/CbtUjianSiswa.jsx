@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../../services/supabaseClient';
+import { resolveFreshSiswaSession } from '../../utils/resolveFreshSiswaSession';
 import Swal from 'sweetalert2';
 import CryptoJS from 'crypto-js';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
@@ -8,14 +9,83 @@ import {
   Clock, AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight,
   ShieldCheck, ShieldAlert, Video, Flag, Save, RefreshCw, Send,
   User, BookOpen, PauseCircle, PlayCircle, Eye, AlertOctagon,
-  Camera, Check, X, QrCode, LogOut, Sparkles
+  Camera, Check, X, QrCode, LogOut, Sparkles, Lock, Minimize2, Maximize2
 } from 'lucide-react';
-import { evaluateShortAnswer, evaluateEssayWithAI } from '../../services/cbt/aiGradingService';
-import { calculateCbtFinalScore } from '../../services/cbt/scoringService';
+import {
+  evaluateShortAnswer,
+  evaluateAnswersBatchWithAI,
+  evaluateEssayLocalFallback,
+} from '../../services/cbt/aiGradingService';
+import { calculateCbtFinalScore, resolveCbtSkemaKonversi } from '../../services/cbt/scoringService';
 import { useEdgeFaceLandmarker } from '../../hooks/cbt/useEdgeFaceLandmarker';
 import CbtMathRenderer from '../../components/cbt/CbtMathRenderer';
+import SignatureCanvas from '../../components/cbt/SignatureCanvas';
+import CbtZoomableImage from '../../components/cbt/CbtZoomableImage';
+import CbtSecureKeyboard from '../../components/cbt/CbtSecureKeyboard';
+import { checkSiswaCbtExamEligibility, clearSiswaEligibilityCache } from '../../utils/cbtKeuanganHelper';
+import { parseBankDeskripsiMeta } from '../../utils/cbtKisiKisiHelper';
+import { computeStudentExamRanks, isActiveStudentRow } from '../../utils/cbtRankingHelper';
+import {
+  evaluateTextInputBurst,
+  applySecureKeyAction,
+} from '../../utils/cbtAntiTranslateHelper';
+import {
+  DEFAULT_CBT_SOAL_POLICY,
+  resolveSoalPolicySettings,
+  countPlainWords,
+  enforceMaxWordsInput,
+  filterExamQuestionsByPolicy,
+  normalizeJenisSoal,
+  annotateExamQuestionsBySection,
+  buildExamSectionGroups,
+} from '../../utils/cbtSoalGroupingHelper';
+import {
+  DEFAULT_CBT_TIME_SETTINGS,
+  resolveExamTimeFlags,
+  mergeExamTimeSettings,
+  buildExamDateTimeMs,
+  evaluateExamScheduleWindow,
+} from '../../utils/cbtExamTimeHelper';
 
 const SECRET_KEY = import.meta.env.VITE_KARTU_SISWA_SECRET || "KARTU_SISWA_SECRET";
+
+// Helper retry otomatis dengan backoff + jitter untuk operasi tulis Supabase saat 113+ siswa submit serentak
+async function runSupabaseMutationWithRetry(executor, maxAttempts = 3) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await executor();
+      if (!res?.error) return res;
+      lastError = res.error;
+    } catch (err) {
+      lastError = err;
+    }
+    if (attempt < maxAttempts) {
+      const baseDelay = attempt === 1 ? 700 : attempt === 2 ? 1600 : 3000;
+      const jitter = Math.floor(Math.random() * 450);
+      await new Promise((r) => setTimeout(r, baseDelay + jitter));
+    }
+  }
+  throw lastError || new Error('Gagal menyimpan data ke server setelah beberapa percobaan.');
+}
+
+const DEFAULT_PENGATURAN_UJIAN = {
+  ...DEFAULT_CBT_TIME_SETTINGS,
+  ...DEFAULT_CBT_SOAL_POLICY,
+  hentikan_timer: false,
+  tampilkan_kamera: true,
+  durasi_blokir_menit: 5,
+  tampilkan_hasil: false,
+  tampilkan_ranking: false,
+  tampilkan_kesalahan: false,
+  blokir_menengok: true,
+  blokir_tekan_tombol: true,
+  blokir_keluar_browser: true,
+  tampilkan_tombol_selesai_menit: 15,
+  gunakan_keyboard_aman: false,
+};
+
+// Mode layar penuh dinonaktifkan agar siswa pengguna iPhone/iOS tidak terblokir saat ujian
 
 // Helper robust parsing opsi jawaban pilihan ganda
 const parseOpsiJawaban = (rawOpsi) => {
@@ -80,41 +150,53 @@ const processExamQuestions = (rawSoals, isAcakSoal, isAcakOpsi, siswaId, seedKey
 
   const baseSeed = (Math.abs(Number(siswaId) || 1) * 10007 + Math.abs(Number(seedKey) || 1) * 37) % 2147483647;
 
-  // 1. Pisahkan soal berdasarkan jenis soal
-  const pgList = rawSoals.filter((s) => s.jenis_soal === 'pg');
-  const isianList = rawSoals.filter((s) => s.jenis_soal === 'isian');
-  const esaiList = rawSoals.filter((s) => s.jenis_soal === 'esai');
-  const otherList = rawSoals.filter((s) => !['pg', 'isian', 'esai'].includes(s.jenis_soal));
+  const sortByOrder = (a, b) => {
+    const na = Number(a?.nomor_urut) || 0;
+    const nb = Number(b?.nomor_urut) || 0;
+    if (na !== nb) return na - nb;
+    return (Number(a?.id) || 0) - (Number(b?.id) || 0);
+  };
+
+  // 1. Pisahkan & urutkan soal berdasarkan jenis soal (PG -> Jawaban Singkat -> Esai)
+  const pgList = rawSoals.filter((s) => normalizeJenisSoal(s?.jenis_soal) === 'pg').sort(sortByOrder);
+  const isianList = rawSoals.filter((s) => normalizeJenisSoal(s?.jenis_soal) === 'isian').sort(sortByOrder);
+  const esaiList = rawSoals.filter((s) => normalizeJenisSoal(s?.jenis_soal) === 'esai').sort(sortByOrder);
 
   // 2. Acak soal per jenis soal secara mandiri jika isAcakSoal bernilai true
   const shuffledPg = isAcakSoal ? deterministicShuffle(pgList, baseSeed + 101) : pgList;
   const shuffledIsian = isAcakSoal ? deterministicShuffle(isianList, baseSeed + 202) : isianList;
   const shuffledEsai = isAcakSoal ? deterministicShuffle(esaiList, baseSeed + 303) : esaiList;
 
-  // 3. Gabungkan dalam urutan baku: Pilihan Ganda -> Jawaban Singkat -> Esai -> Lainnya
-  const orderedSoals = [...shuffledPg, ...shuffledIsian, ...shuffledEsai, ...otherList];
+  // 3. Gabungkan dalam urutan baku: Pilihan Ganda -> Jawaban Singkat -> Esai
+  const orderedSoals = [...shuffledPg, ...shuffledIsian, ...shuffledEsai];
 
   // 4. Acak opsi jawaban untuk Pilihan Ganda jika isAcakOpsi bernilai true
-  return orderedSoals.map((soal) => {
-    if (soal.jenis_soal !== 'pg') return soal;
+  const mappedSoals = orderedSoals.map((soal) => {
+    const jenis = normalizeJenisSoal(soal?.jenis_soal);
+    if (jenis !== 'pg') return { ...soal, jenis_soal: jenis };
 
     const options = parseOpsiJawaban(soal.opsi_jawaban);
-    if (!options || options.length <= 1) return soal;
+    if (!options || options.length <= 1) return { ...soal, jenis_soal: jenis };
 
     if (isAcakOpsi) {
       const optionSeed = (baseSeed * 13 + Math.abs(Number(soal.id) || 1) * 41) % 2147483647;
       const shuffledOptions = deterministicShuffle(options, optionSeed);
       return {
         ...soal,
+        jenis_soal: jenis,
         opsi_jawaban: shuffledOptions,
       };
     }
 
     return {
       ...soal,
+      jenis_soal: jenis,
       opsi_jawaban: options,
     };
   });
+
+  // 5. Beri anotasi kelompok & nomor urut mandiri mulai dari 1 untuk setiap jenis soal
+  return annotateExamQuestionsBySection(mappedSoals);
 };
 
 export default function CbtUjianSiswa() {
@@ -131,6 +213,7 @@ export default function CbtUjianSiswa() {
   const [selectedCameraId, setSelectedCameraId] = useState('');
   const [cameraFacing, setCameraFacing] = useState('user'); // 'user' (depan) | 'environment' (belakang)
   const [scannerError, setScannerError] = useState('');
+  const [isCameraMinimized, setIsCameraMinimized] = useState(false);
 
   const scannerRef = useRef(null);
   const isVerifyingCardRef = useRef(false);
@@ -160,6 +243,24 @@ export default function CbtUjianSiswa() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
+  // Proteksi Anti-Terjemahan & Keyboard Aman Aplikasi
+  const [activeBankKeyboardAman, setActiveBankKeyboardAman] = useState(false);
+  const [activeBankWajibDijawab, setActiveBankWajibDijawab] = useState(false);
+  const activeBankWajibDijawabRef = useRef(false);
+  const [activeBankModeBerkelanjutan, setActiveBankModeBerkelanjutan] = useState(true);
+  const activeBankModeBerkelanjutanRef = useRef(true);
+  const activeBankSkemaRef = useRef(null);
+  const [secureKeyboardExpanded, setSecureKeyboardExpanded] = useState(true);
+  const [inputSecurityWarning, setInputSecurityWarning] = useState('');
+  const inputSecurityTimerRef = useRef(null);
+  const lastInputViolationLogAtRef = useRef(0);
+  const answerInputRef = useRef(null);
+  const questionCardRef = useRef(null);
+
+  // Antrean debounce auto-save ketikan teks (memangkas >90% request DB saat 113+ siswa mengetik)
+  const answerSyncTimersRef = useRef({});
+  const pendingAnswerSyncRef = useRef({});
+
   // Refs untuk sinkronisasi state tanpa stale closure di dalam hook/callback
   const sesiSiswaRef = useRef(sesiSiswa);
   useEffect(() => {
@@ -176,57 +277,820 @@ export default function CbtUjianSiswa() {
     isBlockedRef.current = isBlocked;
   }, [isBlocked]);
 
-  // Helper Eksekusi Pemblokiran Siswa Secara Instan & Tuntas
-  const triggerBlockStudent = async (reason = 'Pelanggaran pengawasan ujian AI', totalPelanggaran = null) => {
-    if (isBlockedRef.current) return;
-    setIsBlocked(true);
-    isBlockedRef.current = true;
+  const isPausedRef = useRef(isPaused);
+  useEffect(() => {
+    isPausedRef.current = isPaused;
+  }, [isPaused]);
 
+  const currentStepRef = useRef(currentStep);
+  useEffect(() => {
+    currentStepRef.current = currentStep;
+  }, [currentStep]);
+
+  const isSubmittingRef = useRef(isSubmitting);
+  useEffect(() => {
+    isSubmittingRef.current = isSubmitting;
+  }, [isSubmitting]);
+
+  const soalListRef = useRef(soalList);
+  useEffect(() => {
+    soalListRef.current = soalList;
+  }, [soalList]);
+
+  const jawabanStateRef = useRef(jawabanState);
+  useEffect(() => {
+    jawabanStateRef.current = jawabanState;
+  }, [jawabanState]);
+
+  const jadwalRef = useRef(jadwal);
+  useEffect(() => {
+    jadwalRef.current = jadwal;
+  }, [jadwal]);
+
+  // Penyebab pemblokiran, jumlah kali terblokir (maks 3x, ke-4 otomatis selesai), durasi blokir otomatis, pesan pengawas, sinkron waktu, & flag keluar aman
+  const [blockReason, setBlockReason] = useState('');
+  const [blockCount, setBlockCount] = useState(0);
+  const blockCountRef = useRef(0);
+  blockCountRef.current = blockCount;
+  const [blockedAtMs, setBlockedAtMs] = useState(null);
+  const [blockCountdownSec, setBlockCountdownSec] = useState(null);
+  const strictActionCooldownRef = useRef(0);
+  const enteredSoalAtRef = useRef(0);
+  const pendingBlockSyncRef = useRef(null);
+  const pendingBlockFlushingRef = useRef(false);
+  const autoUnlockingRef = useRef(false);
+  const eligibilityReasonRef = useRef(null);
+  const lastProctorWatchingAtRef = useRef(0);
+  const triggerImmediateFeedRef = useRef(null);
+  const timerSaveIntervalMsRef = useRef(60000 + Math.floor(Math.random() * 10000));
+  const [proctorMessage, setProctorMessage] = useState('');
+  const [proctorMsgCountdown, setProctorMsgCountdown] = useState(10);
+  const lastDbMsgIdRef = useRef(0);
+  const lastMsgDedupeRef = useRef({ text: '', ts: 0 });
+  const proctorMsgTimerRef = useRef(null);
+  const isLeavingSafelyRef = useRef(false);
+  const autoFinishingRef = useRef(false);
+  const proctorFinishHandledRef = useRef(false);
+  const dispensasiRevokedHandledRef = useRef(false);
+  const eligibilityCheckInFlightRef = useRef(false);
+  const verifyActiveEligibilityRef = useRef(null);
+  const [cameraWarning, setCameraWarning] = useState(null); // { strike, text, type }
+  const cameraWarningTimerRef = useRef(null);
+  const isWarningControlFocusedRef = useRef(false);
+  const faceViolationReasonRef = useRef('');
+  const lastDbSisaDetikRef = useRef(null);
+  const lastTickMsRef = useRef(null);
+  const lastSavedTickAtRef = useRef(0);
+
+  // Item 3: Pop-up Pernyataan & Tanda Tangan Siswa saat Selesai Ujian (menjadi Daftar Hadir)
+  const [isFinishSignModalOpen, setIsFinishSignModalOpen] = useState(false);
+  const [studentStatementChecked, setStudentStatementChecked] = useState(false);
+  const [studentSignDataUrl, setStudentSignDataUrl] = useState('');
+
+  const showProctorMessagePopup = (msgText, dbId = null) => {
+    if (!msgText) return;
+    if (dbId && Number(dbId) <= lastDbMsgIdRef.current) return;
+    if (dbId) lastDbMsgIdRef.current = Number(dbId);
+
+    const now = Date.now();
+    if (
+      lastMsgDedupeRef.current.text === msgText &&
+      now - lastMsgDedupeRef.current.ts < 4000
+    ) {
+      return;
+    }
+    lastMsgDedupeRef.current = { text: msgText, ts: now };
+
+    setProctorMessage(msgText);
+    setProctorMsgCountdown(10);
+    if (proctorMsgTimerRef.current) clearInterval(proctorMsgTimerRef.current);
+    let secs = 10;
+    proctorMsgTimerRef.current = setInterval(() => {
+      secs -= 1;
+      if (secs <= 0) {
+        clearInterval(proctorMsgTimerRef.current);
+        proctorMsgTimerRef.current = null;
+        setProctorMessage('');
+        setProctorMsgCountdown(0);
+      } else {
+        setProctorMsgCountdown(secs);
+      }
+    }, 1000);
+  };
+
+  const dismissProctorMessage = () => {
+    if (proctorMsgTimerRef.current) {
+      clearInterval(proctorMsgTimerRef.current);
+      proctorMsgTimerRef.current = null;
+    }
+    setProctorMessage('');
+    setProctorMsgCountdown(0);
+  };
+
+  const loadLatestBlockMeta = async (sesiId) => {
+    if (!sesiId) return { count: 0, reason: '', blockedAtMs: Date.now() };
+    try {
+      const { data: logs } = await supabase
+        .from('cbt_log_pelanggaran')
+        .select('*')
+        .eq('sesi_id', sesiId)
+        .order('id', { ascending: false })
+        .limit(30);
+      const list = logs || [];
+      const blockLogs = list.filter((l) => l.jenis_pelanggaran === 'pemblokiran_sesi');
+      const count = blockLogs.length;
+      const latestBlock = blockLogs[0];
+      const latest = latestBlock || list.find((l) => l.keterangan);
+      const rawTs = latestBlock?.created_at || latestBlock?.waktu || latestBlock?.timestamp || latest?.created_at;
+      const parsedTs = rawTs ? new Date(rawTs).getTime() : NaN;
+      const safeBlockedAtMs = Number.isFinite(parsedTs) ? Math.min(parsedTs, Date.now()) : Date.now();
+      return { count, reason: latest?.keterangan || '', blockedAtMs: safeBlockedAtMs };
+    } catch {
+      return { count: 0, reason: '', blockedAtMs: Date.now() };
+    }
+  };
+
+  const syncSisaDetikToDb = async (sesiId, seconds) => {
+    if (!sesiId || typeof seconds !== 'number' || Number.isNaN(seconds)) return;
+    const safeSec = Math.max(0, Math.floor(seconds));
+    lastDbSisaDetikRef.current = safeSec;
+    try {
+      await supabase
+        .from('cbt_sesi_siswa')
+        .update({ sisa_detik: safeSec })
+        .eq('id', sesiId)
+        .neq('status', 'selesai');
+    } catch (_e) {}
+  };
+
+  const getFaceAnomalyMeta = (type) => {
+    if (type === 'multiple_faces') {
+      return {
+        label: 'Terdeteksi Lebih dari Satu Wajah',
+        guidance: 'Pastikan hanya Anda sendiri yang berada di depan kamera ujian.',
+        badge: 'Lebih dari 1 Wajah!',
+      };
+    }
+    if (type === 'look_left_right') {
+      return {
+        label: 'Menoleh ke Kiri / Kanan',
+        guidance: 'Mohon arahkan pandangan dan wajah kembali ke layar ujian.',
+        badge: 'Menoleh!',
+      };
+    }
+    if (type === 'tilt_up_down') {
+      return {
+        label: 'Posisi Wajah Terlalu Menunduk / Mendongak',
+        guidance: 'Mohon sesuaikan posisi wajah atau perangkat agar menghadap kamera dengan jelas.',
+        badge: 'Posisi Wajah!',
+      };
+    }
+    return {
+      label: 'Wajah Tidak Terdeteksi pada Kamera',
+      guidance: 'Pastikan wajah Anda berada di depan kamera dan terlihat dengan jelas.',
+      badge: 'Wajah Tidak Terlihat!',
+    };
+  };
+
+  const scheduleCameraWarningDismiss = () => {
+    if (cameraWarningTimerRef.current) {
+      clearTimeout(cameraWarningTimerRef.current);
+      cameraWarningTimerRef.current = null;
+    }
+    cameraWarningTimerRef.current = setTimeout(() => {
+      if (isWarningControlFocusedRef.current) return;
+      setCameraWarning(null);
+      cameraWarningTimerRef.current = null;
+    }, 4500);
+  };
+
+  const showCameraWarningBanner = (strikeNum, type) => {
+    const meta = getFaceAnomalyMeta(type);
+    const clampedStrike = Math.min(3, Math.max(1, Number(strikeNum) || 1));
+    setCameraWarning({
+      strike: clampedStrike,
+      type,
+      text: `Peringatan Kamera (${clampedStrike}/3): ${meta.label}. ${meta.guidance}`,
+    });
+    scheduleCameraWarningDismiss();
+  };
+
+  const handlePauseRedirect = () => {
+    if (isLeavingSafelyRef.current) return;
+    isLeavingSafelyRef.current = true;
+    setIsPaused(true);
+    const curSesi = sesiSiswaRef.current;
+    if (curSesi?.id && sisaDetikRef.current > 0) {
+      syncSisaDetikToDb(curSesi.id, sisaDetikRef.current);
+    }
+    try { Swal.close(); } catch (_) {}
+    Swal.fire({
+      icon: 'info',
+      title: 'Ujian Dijeda Pengawas',
+      text: 'Kamu diarahkan kembali ke halaman Jadwal Ujian tanpa terblokir dan dapat melanjutkan kapan pun.',
+      timer: 2000,
+      showConfirmButton: false,
+    }).finally(() => {
+      navigate('/cbt/jadwal-siswa', { replace: true });
+    });
+  };
+
+  // Handler instan saat Kepala Sekolah mencabut izin dispensasi ujian di tengah pengerjaan / verifikasi
+  const handleDispensasiRevokedRedirect = async (sisaTunggakan = 0) => {
+    if (dispensasiRevokedHandledRef.current || isLeavingSafelyRef.current || isSubmittingRef.current) return;
+    dispensasiRevokedHandledRef.current = true;
+    isLeavingSafelyRef.current = true;
+    if (cameraWarningTimerRef.current) {
+      clearTimeout(cameraWarningTimerRef.current);
+      cameraWarningTimerRef.current = null;
+    }
+    setCameraWarning(null);
+    setIsBlocked(false);
+    isBlockedRef.current = false;
+    setIsPaused(true);
+    setIsFinishSignModalOpen(false);
     try { Swal.close(); } catch (_) {}
 
     const curSesi = sesiSiswaRef.current;
-    if (curSesi?.id) {
-      const finalCount = totalPelanggaran ?? ((curSesi.total_pelanggaran || 0) + 1);
-      setSesiSiswa(prev => ({ ...prev, status: 'diblokir', total_pelanggaran: finalCount }));
-
+    if (curSesi?.id && curSesi.status !== 'selesai') {
       try {
+        const currentRem = Math.max(0, Math.floor(sisaDetikRef.current || 0));
         await supabase
           .from('cbt_sesi_siswa')
           .update({
-            status: 'diblokir',
-            total_pelanggaran: finalCount,
+            status: 'dijeda',
+            ...(currentRem > 0 ? { sisa_detik: currentRem } : {}),
           })
-          .eq('id', curSesi.id);
+          .eq('id', curSesi.id)
+          .neq('status', 'selesai');
+      } catch (_e) {}
+    }
 
-        if (jadwalId) {
+    const tunggakanHtml =
+      sisaTunggakan > 0
+        ? `<p class="mt-2 text-xs font-bold text-red-700">Sisa tunggakan: Rp ${Number(sisaTunggakan).toLocaleString('id-ID')}</p>`
+        : '';
+
+    Swal.fire({
+      icon: 'warning',
+      title: 'Izin Ujian Dicabut',
+      html: `
+        <div class="text-sm text-gray-700 leading-relaxed">
+          <p>Izin dispensasi ujian CBT kamu telah dicabut oleh <strong>Kepala Sekolah</strong>. Jawaban yang sudah terisi dan sisa waktu kamu tetap tersimpan aman.</p>
+          ${tunggakanHtml}
+          <p class="mt-2 text-xs text-gray-500">Silakan hubungi Bendahara Sekolah atau Kepala Sekolah.</p>
+        </div>
+      `,
+      confirmButtonText: 'Kembali ke Jadwal Ujian',
+      confirmButtonColor: '#dc2626',
+      allowOutsideClick: false,
+    }).finally(() => {
+      navigate('/cbt/jadwal-siswa', { replace: true });
+    });
+  };
+
+  // Re-verifikasi kelayakan keuangan selama berada di halaman ujian (hanya mengeluarkan jika server konfirmasi BELUM_LUNAS)
+  const verifyActiveEligibility = async (forceRefresh = false) => {
+    const activeSiswaId = currentSiswa?.id;
+    if (
+      !activeSiswaId ||
+      eligibilityCheckInFlightRef.current ||
+      dispensasiRevokedHandledRef.current ||
+      isLeavingSafelyRef.current ||
+      isSubmittingRef.current
+    ) {
+      return;
+    }
+    eligibilityCheckInFlightRef.current = true;
+    try {
+      if (forceRefresh) clearSiswaEligibilityCache(activeSiswaId);
+      const activeJ = jadwalRef.current || jadwal;
+      const elig = await checkSiswaCbtExamEligibility(activeSiswaId, {
+        jadwalId: activeJ?.id || jadwalId,
+        namaUjian: activeJ?.nama_ujian,
+        jenisUjian: activeJ?.jenis_ujian,
+        tanggalUjian: activeJ?.tanggal_ujian,
+        forceRefresh,
+      });
+      if (elig?.reason && elig.reason !== 'CHECK_ERROR') {
+        eligibilityReasonRef.current = elig.reason;
+      }
+      if (!elig.isEligible && elig.reason === 'BELUM_LUNAS') {
+        await handleDispensasiRevokedRedirect(elig.sisaTunggakan || 0);
+      }
+    } catch (_e) {
+      // Abaikan error jaringan sesaat saat sedang mengerjakan soal
+    } finally {
+      eligibilityCheckInFlightRef.current = false;
+    }
+  };
+  verifyActiveEligibilityRef.current = verifyActiveEligibility;
+
+  // Pemantauan realtime pencabutan izin Kepala Sekolah (hemat kuota: tanpa postgres_changes data_surat massal;
+  // polling 60 detik hanya aktif bagi pemegang DISPENSASI_KEPSEK, siswa LUNAS/CABANG 0 query berulang)
+  useEffect(() => {
+    if (!currentSiswa?.id) return;
+    const sid = currentSiswa.id;
+
+    const personalDispChannel = supabase
+      .channel(`cbt_dispensasi_siswa_${sid}`)
+      .on('broadcast', { event: 'dispensasi_revoked' }, () => {
+        verifyActiveEligibilityRef.current?.(true);
+      })
+      .subscribe();
+
+    const eligibilityPoll = setInterval(() => {
+      if (eligibilityReasonRef.current === 'DISPENSASI_KEPSEK') {
+        verifyActiveEligibilityRef.current?.(true);
+      }
+    }, 60000);
+
+    return () => {
+      clearInterval(eligibilityPoll);
+      supabase.removeChannel(personalDispChannel);
+    };
+  }, [currentSiswa?.id, jadwalId]);
+
+  // Handler instan ketika pengawas menyelesaikan ujian siswa ("Selesai" / "Selesai Semua")
+  const handleProctorFinishRedirect = async () => {
+    if (proctorFinishHandledRef.current || isSubmittingRef.current) return;
+    proctorFinishHandledRef.current = true;
+    isLeavingSafelyRef.current = true;
+    setIsBlocked(false);
+    isBlockedRef.current = false;
+    setIsFinishSignModalOpen(false);
+    try { Swal.close(); } catch (_) {}
+
+    const curSesi = sesiSiswaRef.current;
+    const activeSoals = soalListRef.current || [];
+    const activeAnswers = jawabanStateRef.current || {};
+    const activeJadwal = jadwalRef.current;
+
+    // Simpan & hitung skor jawaban siswa yang sudah diisi (dibatasi timeout singkat agar langsung pindah halaman)
+    if (curSesi?.id && activeSoals.length > 0) {
+      const quickFinalize = async () => {
+        try {
+          let totalSkorPG = 0;
+          let maxBobotPG = 0;
+          let countPG = 0;
+          let totalSkorIsian = 0;
+          let maxBobotIsian = 0;
+          let countIsian = 0;
+          let totalSkorEsai = 0;
+          let maxBobotEsai = 0;
+          let countEsai = 0;
+          const upsertRows = [];
+
+          for (const soal of activeSoals) {
+            const userAns = activeAnswers[soal.id]?.jawaban || '';
+            const bobot = parseFloat(soal.bobot_nilai || 1);
+            if (soal.jenis_soal === 'pg') {
+              countPG++;
+              maxBobotPG += bobot;
+              const isBenar =
+                String(userAns).trim() !== '' &&
+                String(userAns).trim().toUpperCase() === String(soal.kunci_jawaban || '').trim().toUpperCase();
+              const skor = isBenar ? bobot : 0;
+              totalSkorPG += skor;
+              upsertRows.push({
+                sesi_id: curSesi.id,
+                soal_id: soal.id,
+                jawaban_siswa: userAns,
+                is_benar: isBenar,
+                skor_final_guru: skor,
+                status_koreksi: 'otomatis_ai',
+                updated_at: new Date().toISOString(),
+              });
+            } else if (soal.jenis_soal === 'isian') {
+              countIsian++;
+              maxBobotIsian += bobot;
+              const evalRes = evaluateShortAnswer(userAns, soal.kunci_jawaban, bobot);
+              totalSkorIsian += evalRes.score;
+              upsertRows.push({
+                sesi_id: curSesi.id,
+                soal_id: soal.id,
+                jawaban_siswa: userAns,
+                is_benar: evalRes.isCorrect,
+                skor_ai: evalRes.score,
+                feedback_ai: evalRes.feedback || null,
+                skor_final_guru: evalRes.score,
+                status_koreksi: 'otomatis_ai',
+                updated_at: new Date().toISOString(),
+              });
+            } else if (soal.jenis_soal === 'esai') {
+              countEsai++;
+              maxBobotEsai += bobot;
+              upsertRows.push({
+                sesi_id: curSesi.id,
+                soal_id: soal.id,
+                jawaban_siswa: userAns,
+                updated_at: new Date().toISOString(),
+              });
+            }
+          }
+
+          if (upsertRows.length > 0) {
+            await supabase
+              .from('cbt_jawaban_siswa')
+              .upsert(upsertRows, { onConflict: 'sesi_id, soal_id' });
+          }
+
+          const skema = resolveCbtSkemaKonversi({
+            bankSkema: activeBankSkemaRef.current,
+            jadwalBankSkema: activeJadwal?.cbt_bank_soal?.skema_konversi,
+            jadwalSkema: activeJadwal?.skema_konversi,
+          });
+          const scoreResult = calculateCbtFinalScore({
+            skorPg: totalSkorPG,
+            maxBobotPg: maxBobotPG,
+            countPg: countPG,
+            skorIsian: totalSkorIsian,
+            maxBobotIsian: maxBobotIsian,
+            countIsian: countIsian,
+            skorEsai: totalSkorEsai,
+            maxBobotEsai: maxBobotEsai,
+            countEsai: countEsai,
+            skemaKonversi: skema,
+            kkm: 75,
+          });
+
+          await supabase
+            .from('cbt_sesi_siswa')
+            .update({
+              status: 'selesai',
+              waktu_selesai: new Date().toISOString(),
+              sisa_detik: 0,
+              skor_pg: totalSkorPG,
+              skor_isian: totalSkorIsian,
+              skor_esai: totalSkorEsai,
+              nilai_akhir: scoreResult.finalScore,
+            })
+            .eq('id', curSesi.id);
+        } catch (_e) {}
+      };
+
+      await Promise.race([
+        quickFinalize(),
+        new Promise((resolve) => setTimeout(resolve, 2000)),
+      ]);
+    }
+
+    Swal.fire({
+      icon: 'success',
+      title: 'Ujian Diselesaikan Pengawas',
+      text: 'Sesi ujian kamu telah diselesaikan dan jawaban tersimpan. Kembali ke halaman Jadwal Ujian...',
+      timer: 1500,
+      showConfirmButton: false,
+      allowOutsideClick: false,
+    }).finally(() => {
+      navigate('/cbt/jadwal-siswa', { replace: true });
+    });
+  };
+
+  const getPendingBlockStorageKey = (sesiId) => `cbt_pending_block_web_${sesiId}`;
+
+  const savePendingBlockLocal = (payload) => {
+    if (!payload?.sesiId) return;
+    try {
+      localStorage.setItem(getPendingBlockStorageKey(payload.sesiId), JSON.stringify(payload));
+    } catch (_e) {}
+  };
+
+  const clearPendingBlockLocal = (sesiId) => {
+    if (!sesiId) return;
+    try {
+      localStorage.removeItem(getPendingBlockStorageKey(sesiId));
+    } catch (_e) {}
+  };
+
+  const handleAutoFinishOnFourthBlock = async (curSesi, reason) => {
+    if (autoFinishingRef.current) return;
+    autoFinishingRef.current = true;
+    isLeavingSafelyRef.current = true;
+    pendingBlockSyncRef.current = null;
+    if (curSesi?.id) clearPendingBlockLocal(curSesi.id);
+    try { Swal.close(); } catch (_) {}
+
+    if (curSesi?.id) {
+      try {
+        await runSupabaseMutationWithRetry(() =>
+          supabase.from('cbt_log_pelanggaran').insert([
+            {
+              sesi_id: curSesi.id,
+              jenis_pelanggaran: 'pemblokiran_sesi',
+              durasi_detik: 0,
+              keterangan: `Pemblokiran ke-4 (Otomatis Selesai Ujian): ${reason}`,
+            },
+          ])
+        );
+      } catch (_) {}
+    }
+
+    await handleSubmitUjian(true);
+    Swal.fire({
+      icon: 'warning',
+      title: 'Ujian Otomatis Diselesaikan',
+      html: `Kamu telah terblokir sebanyak <b>4 kali</b> (batas maksimal 3 kali).<br/><small style="color:#b91c1c;">Penyebab terakhir: ${reason}</small>`,
+      confirmButtonText: 'Kembali ke Jadwal',
+      confirmButtonColor: '#1E257F',
+      allowOutsideClick: false,
+    }).then(() => {
+      navigate('/cbt/jadwal-siswa');
+    });
+  };
+
+  // Sinkronisasi pemblokiran lokal ke Supabase dengan auto-retry (tahan saat jaringan terputus/tab dibekukan browser)
+  const flushPendingBlockSync = async () => {
+    const pending = pendingBlockSyncRef.current;
+    if (!pending?.sesiId || pendingBlockFlushingRef.current) return false;
+    pendingBlockFlushingRef.current = true;
+
+    try {
+      // 1. Catat log pelanggaran spesifik (mis. tab_switch / keluar_fokus_layar / tombol_kembali) bila belum tersimpan
+      if (pending.jenisPelanggaran && !pending.syncedLogJenis) {
+        await runSupabaseMutationWithRetry(() =>
+          supabase.from('cbt_log_pelanggaran').insert([
+            {
+              sesi_id: pending.sesiId,
+              jenis_pelanggaran: pending.jenisPelanggaran,
+              durasi_detik: 1,
+              keterangan: pending.reason,
+            },
+          ])
+        );
+        pending.syncedLogJenis = true;
+        savePendingBlockLocal(pending);
+      }
+
+      // 2. Cek jumlah riwayat pemblokiran aktual di database untuk menegakkan batas blokir ke-4 otomatis selesai
+      if (!pending.syncedBlockLog) {
+        const meta = await loadLatestBlockMeta(pending.sesiId);
+        const authoritativeNextNum = Math.max(meta.count + 1, pending.optimisticBlockNum || 1);
+        if (authoritativeNextNum >= 4) {
+          const curSesi = sesiSiswaRef.current || { id: pending.sesiId };
+          pendingBlockSyncRef.current = null;
+          clearPendingBlockLocal(pending.sesiId);
+          await handleAutoFinishOnFourthBlock(curSesi, pending.reason);
+          return true;
+        }
+        blockCountRef.current = authoritativeNextNum;
+        setBlockCount(authoritativeNextNum);
+
+        await runSupabaseMutationWithRetry(() =>
+          supabase.from('cbt_log_pelanggaran').insert([
+            {
+              sesi_id: pending.sesiId,
+              jenis_pelanggaran: 'pemblokiran_sesi',
+              durasi_detik: 0,
+              keterangan: pending.reason,
+            },
+          ])
+        );
+        pending.syncedBlockLog = true;
+        savePendingBlockLocal(pending);
+      }
+
+      // 3. Perbarui status sesi siswa menjadi 'diblokir' di database (retry otomatis bila sempat terputus)
+      const currentRemaining = Math.max(0, Math.floor(sisaDetikRef.current || 0));
+      lastDbSisaDetikRef.current = currentRemaining;
+      await runSupabaseMutationWithRetry(() =>
+        supabase
+          .from('cbt_sesi_siswa')
+          .update({
+            status: 'diblokir',
+            total_pelanggaran: pending.totalPelanggaran,
+            ...(currentRemaining > 0 ? { sisa_detik: currentRemaining } : {}),
+          })
+          .eq('id', pending.sesiId)
+          .neq('status', 'selesai')
+      );
+
+      // Sukses tersimpan di DB -> bersihkan antrean pending lokal
+      if (pendingBlockSyncRef.current === pending) {
+        pendingBlockSyncRef.current = null;
+      }
+      clearPendingBlockLocal(pending.sesiId);
+
+      // 4. Kirim sinyal instan ke Ruang Pengawas
+      if (jadwalId) {
+        try {
           const cmdChan = supabase.channel(`cbt_exam_cmd_${jadwalId}`);
           cmdChan.send({
             type: 'broadcast',
             event: 'student_block_status',
             payload: {
-              sesiId: curSesi.id,
+              sesiId: pending.sesiId,
               siswaId: currentSiswa?.id,
               status: 'diblokir',
-              reason: reason,
+              reason: pending.reason,
             },
           }).catch(() => {});
-        }
-      } catch (err) {
-        console.error('Gagal update status blokir ke database:', err);
+        } catch (_e) {}
       }
+
+      return true;
+    } catch (err) {
+      console.warn('Sinkron blokir ke Supabase tertunda (layar tetap terkunci lokal, akan otomatis diulang):', err);
+      return false;
+    } finally {
+      pendingBlockFlushingRef.current = false;
+    }
+  };
+  const flushPendingBlockSyncRef = useRef(flushPendingBlockSync);
+  flushPendingBlockSyncRef.current = flushPendingBlockSync;
+
+  // Helper Eksekusi Pemblokiran Siswa Secara Instan 0ms (Local-First) lalu Sinkron ke Database di Latar Belakang
+  const triggerBlockStudent = async (
+    reason = 'Pelanggaran pengawasan ujian AI',
+    totalPelanggaran = null,
+    violationJenis = null
+  ) => {
+    if (isBlockedRef.current || isLeavingSafelyRef.current || autoFinishingRef.current) return;
+
+    const curSesi = sesiSiswaRef.current;
+    const cleanReason = reason || 'Pelanggaran keamanan pengawasan ujian';
+    const nowMs = Date.now();
+    const optimisticBlockNum = Math.max(0, blockCountRef.current || 0) + 1;
+
+    // 1. KUNCI LAYAR LOKAL SECARA SINKRON (0 ms, TANPA menunggu respons jaringan/Supabase!)
+    isBlockedRef.current = true;
+    blockCountRef.current = optimisticBlockNum;
+    setBlockCount(optimisticBlockNum);
+    setBlockReason(cleanReason);
+    setBlockedAtMs(nowMs);
+    setIsBlocked(true);
+    try { Swal.close(); } catch (_) {}
+
+    if (curSesi?.id) {
+      const finalCount = totalPelanggaran ?? ((curSesi.total_pelanggaran || 0) + 1);
+      setSesiSiswa((prev) => (prev ? { ...prev, status: 'diblokir', total_pelanggaran: finalCount } : prev));
+
+      const pendingPayload = {
+        sesiId: curSesi.id,
+        jenisPelanggaran: violationJenis || null,
+        reason: cleanReason,
+        totalPelanggaran: finalCount,
+        blockedAtMs: nowMs,
+        optimisticBlockNum,
+        syncedLogJenis: false,
+        syncedBlockLog: false,
+      };
+      pendingBlockSyncRef.current = pendingPayload;
+      savePendingBlockLocal(pendingPayload);
+
+      // 2. Sinkronkan ke Supabase di latar belakang (bila tab dibekukan browser, otomatis retry saat kembali ke tab)
+      await flushPendingBlockSync();
     }
   };
 
-  // Hook Edge AI Pengawasan Wajah MediaPipe
+  // Helper Ketat Penuh: langsung blokir instan 0ms & catat pelanggaran saat blokir_tekan_tombol aktif
+  const triggerStrictKeyViolation = async (jenis, keterangan) => {
+    if (
+      isBlockedRef.current ||
+      isLeavingSafelyRef.current ||
+      isSubmittingRef.current ||
+      autoFinishingRef.current ||
+      currentStepRef.current !== 'soal'
+    ) {
+      return;
+    }
+    const curSettings = settingsUjianRef.current;
+    if (curSettings && curSettings.blokir_tekan_tombol === false) return;
+
+    const now = Date.now();
+    if (now - strictActionCooldownRef.current < 1500) return;
+    strictActionCooldownRef.current = now;
+
+    await triggerBlockStudent(keterangan, null, jenis);
+  };
+  const triggerStrictKeyViolationRef = useRef(triggerStrictKeyViolation);
+  triggerStrictKeyViolationRef.current = triggerStrictKeyViolation;
+
+  // Retry otomatis sinkronisasi blokir ke Supabase saat siswa kembali ke tab / koneksi pulih
+  useEffect(() => {
+    if (!isBlocked || !sesiSiswa?.id) return;
+
+    const retryIfPending = () => {
+      if (pendingBlockSyncRef.current && !document.hidden) {
+        flushPendingBlockSyncRef.current?.();
+      }
+    };
+
+    const onVisibilityReturn = () => {
+      if (!document.hidden) retryIfPending();
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityReturn);
+    window.addEventListener('focus', retryIfPending);
+    window.addEventListener('online', retryIfPending);
+    const retryInterval = setInterval(retryIfPending, 5000);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityReturn);
+      window.removeEventListener('focus', retryIfPending);
+      window.removeEventListener('online', retryIfPending);
+      clearInterval(retryInterval);
+    };
+  }, [isBlocked, sesiSiswa?.id]);
+
+  // Mode layar penuh (Fullscreen) dinonaktifkan sepenuhnya agar kompatibel dengan iPhone/iOS Safari
+
+  // Countdown Auto-Unblock sesuai pengaturan durasi_blokir_menit (1..60 menit; 0 = manual pengawas saja)
+  useEffect(() => {
+    const blockedNow = isBlocked || sesiSiswa?.status === 'diblokir';
+    if (!blockedNow || blockCount >= 4) {
+      setBlockCountdownSec(null);
+      return;
+    }
+
+    const durasiMenit = Number(settingsUjian?.durasi_blokir_menit ?? 5);
+    if (!Number.isFinite(durasiMenit) || durasiMenit <= 0) {
+      setBlockCountdownSec(null);
+      return;
+    }
+
+    const startMs = blockedAtMs || Date.now();
+    if (!blockedAtMs) setBlockedAtMs(startMs);
+    const unlockAtMs = startMs + durasiMenit * 60 * 1000;
+
+    const performAutoUnblock = async () => {
+      if (autoUnlockingRef.current || isLeavingSafelyRef.current) return;
+      autoUnlockingRef.current = true;
+      try {
+        const curSesi = sesiSiswaRef.current;
+        if (curSesi?.id) {
+          await supabase
+            .from('cbt_sesi_siswa')
+            .update({ status: 'mengerjakan' })
+            .eq('id', curSesi.id)
+            .eq('status', 'diblokir');
+
+          if (jadwalId) {
+            supabase.channel(`cbt_exam_cmd_${jadwalId}`).send({
+              type: 'broadcast',
+              event: 'student_block_status',
+              payload: {
+                sesiId: curSesi.id,
+                siswaId: currentSiswa?.id,
+                status: 'mengerjakan',
+              },
+            }).catch(() => {});
+          }
+        }
+
+        setSesiSiswa((prev) => (prev ? { ...prev, status: 'mengerjakan' } : prev));
+        pendingBlockSyncRef.current = null;
+        if (curSesi?.id) clearPendingBlockLocal(curSesi.id);
+        setIsBlocked(false);
+        isBlockedRef.current = false;
+        setIsPaused(false);
+        setBlockedAtMs(null);
+        setBlockCountdownSec(null);
+
+        Swal.fire({
+          icon: 'success',
+          title: 'Masa Blokir Selesai',
+          text: 'Akses ujian kamu telah dibuka otomatis. Harap kerjakan ujian dengan jujur.',
+          timer: 2000,
+          showConfirmButton: false,
+        });
+      } catch (err) {
+        console.warn('Gagal auto-unblock sesi web:', err);
+      } finally {
+        autoUnlockingRef.current = false;
+      }
+    };
+
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((unlockAtMs - Date.now()) / 1000));
+      setBlockCountdownSec(rem);
+      if (rem <= 0) {
+        performAutoUnblock();
+      }
+    };
+
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [isBlocked, sesiSiswa?.status, blockedAtMs, settingsUjian?.durasi_blokir_menit, blockCount, jadwalId, currentSiswa?.id]);
+
+  // Kamera AI Proctoring hanya benar-benar aktif jika pengaturan sudah dimuat dan kamera diaktifkan panitia
+  const isCameraProctoringEnabled = Boolean(settingsUjian && settingsUjian.tampilkan_kamera !== false);
+
+  // Hook Edge AI Pengawasan Wajah MediaPipe (nonaktif penuh bila pengaturan kamera dimatikan panitia)
   const { videoRef, faceStatus, violationCount, headAngles, cameraActive } = useEdgeFaceLandmarker({
-    enabled: currentStep === 'soal' && !isBlocked,
+    enabled: currentStep === 'soal' && !isBlocked && isCameraProctoringEnabled,
     sampleIntervalMs: 400, // 300ms - 500ms
-    debounceThresholdMs: 2500, // 2.0s - 3.0s (setiap 2.5s akumulasi anomali = 1 pelanggaran)
+    debounceThresholdMs: 3500, // 3.5s akumulasi anomali = 1 pelanggaran
     onViolation: async (v) => {
       const curSesi = sesiSiswaRef.current;
       const curSettings = settingsUjianRef.current;
+      if (curSettings && curSettings.tampilkan_kamera === false) return;
+      const meta = getFaceAnomalyMeta(v.type);
+      const strikeNum = v.count || 1;
+      faceViolationReasonRef.current = meta.label;
 
-      console.warn(`[CBT Proctor] Pelanggaran AI terdeteksi: ${v.type}, count ke-${v.count}`);
+      console.warn(`[CBT Proctor] Pelanggaran AI terdeteksi: ${v.type}, strike ke-${strikeNum}/3`);
 
       if (curSesi?.id && !isBlockedRef.current) {
         try {
@@ -237,23 +1101,30 @@ export default function CbtUjianSiswa() {
               jenis_pelanggaran: v.type,
               sudut_yaw: v.yaw,
               sudut_pitch: v.pitch,
-              durasi_detik: 2.5,
-              keterangan: `Anomali wajah terdeteksi (${v.type}) - Pelanggaran terakumulasi ke-${v.count}`,
+              durasi_detik: 3.5,
+              keterangan: `Anomali pengawasan kamera (${Math.min(strikeNum, 3)}/3): ${meta.label}`,
             },
           ]);
 
-          const nextCount = v.count || ((curSesi.total_pelanggaran || 0) + 1);
-          setSesiSiswa(prev => ({ ...prev, total_pelanggaran: nextCount }));
+          const nextTotal = (curSesi.total_pelanggaran || 0) + 1;
+          setSesiSiswa((prev) => ({ ...prev, total_pelanggaran: nextTotal }));
 
-          // 2. Jika konfigurasi blokir_menengok aktif (default true) dan pelanggaran >= 3, blokir otomatis
+          // 2. Aturan sama persis untuk menengok, 2 wajah, kepala miring, & wajah hilang:
+          //    1/3 -> peringatan banner, 2/3 -> peringatan banner, 3/3 -> blokir otomatis (bila blokir_menengok aktif)
           const isBlokirMenengok = curSettings ? curSettings.blokir_menengok !== false : true;
-          if (isBlokirMenengok && nextCount >= 3) {
-            console.error('[CBT Proctor] Akumulasi pelanggaran mencapai 3 kali! Memblokir siswa langsung...');
-            await triggerBlockStudent('Akumulasi pelanggaran menengok / anomali wajah (3 kali)', nextCount);
+          if (isBlokirMenengok && strikeNum >= 3) {
+            if (cameraWarningTimerRef.current) {
+              clearTimeout(cameraWarningTimerRef.current);
+              cameraWarningTimerRef.current = null;
+            }
+            setCameraWarning(null);
+            console.error(`[CBT Proctor] Akumulasi pelanggaran mencapai 3/3 (${meta.label})! Memblokir siswa...`);
+            await triggerBlockStudent(`Anomali pengawasan kamera (3/3): ${meta.label}`, nextTotal);
           } else {
+            showCameraWarningBanner(strikeNum, v.type);
             await supabase
               .from('cbt_sesi_siswa')
-              .update({ total_pelanggaran: nextCount })
+              .update({ total_pelanggaran: nextTotal })
               .eq('id', curSesi.id);
           }
         } catch (e) {
@@ -265,15 +1136,21 @@ export default function CbtUjianSiswa() {
 
   // Safety net: Segera blokir jika hook useEdgeFaceLandmarker melaporkan violationCount >= 3
   useEffect(() => {
-    if (violationCount >= 3 && !isBlocked && currentStep === 'soal') {
+    if (isCameraProctoringEnabled && violationCount >= 3 && !isBlocked && currentStep === 'soal') {
       const curSettings = settingsUjianRef.current;
       const isBlokirMenengok = curSettings ? curSettings.blokir_menengok !== false : true;
       if (isBlokirMenengok) {
+        if (cameraWarningTimerRef.current) {
+          clearTimeout(cameraWarningTimerRef.current);
+          cameraWarningTimerRef.current = null;
+        }
+        setCameraWarning(null);
+        const activeReason = faceViolationReasonRef.current || 'Menoleh / Posisi Wajah Tidak Sesuai';
         console.error('[CBT Proctor] Safety net: violationCount >= 3! Memblokir siswa...');
-        triggerBlockStudent('Akumulasi pelanggaran menengok / anomali wajah (3 kali)', violationCount);
+        triggerBlockStudent(`Anomali pengawasan kamera (3/3): ${activeReason}`, (sesiSiswaRef.current?.total_pelanggaran || 0) + 1);
       }
     }
-  }, [violationCount, isBlocked, currentStep]);
+  }, [isCameraProctoringEnabled, violationCount, isBlocked, currentStep]);
 
   // Ref untuk faceStatus agar selalu terbaca nilai terbaru tanpa re-trigger effect
   const faceStatusRef = useRef('normal');
@@ -287,126 +1164,279 @@ export default function CbtUjianSiswa() {
     sisaDetikRef.current = sisaDetik;
   }, [sisaDetik]);
 
-  // Realtime Broadcast Kamera Siswa & Status Kehadiran ke Ruang Pengawas
-  // PENTING: faceStatus & sisaDetik TIDAK masuk ke deps array — gunakan Ref
-  // agar channel tidak di-teardown setiap 400ms saat AI update status wajah.
+  // Realtime Broadcast Kamera Siswa & Status Kehadiran ke Ruang Pengawas (Hemat Kuota Ultra-Efisien)
+  // PENTING:
+  // 1. Siswa TIDAK `.subscribe()` ke `cbt_exam_${jadwalId}` — kirim langsung via REST broadcast (`send()` tanpa subscribe)
+  //    agar foto hanya diterima Pengawas (0 fan-out N^2 ke sesama siswa, hemat >98% kuota Realtime & Egress!).
+  // 2. Pengiriman periodik hanya berjalan bila ada Pengawas yang aktif membuka Ruang Pengawas (`proctor_watching`),
+  //    atau saat pertama masuk / terdeteksi anomali wajah (AI lokal MediaPipe tetap berjalan 100% penuh di browser siswa).
   useEffect(() => {
     if (currentStep !== 'soal' || isBlocked || !jadwalId || !currentSiswa?.id) return;
 
     const channelName = `cbt_exam_${jadwalId}`;
-    const channel = supabase.channel(channelName);
+    const feedSender = supabase.channel(channelName);
+    const canvas = document.createElement('canvas');
+    canvas.width = 120;
+    canvas.height = 90;
+    const ctx = canvas.getContext('2d');
 
-    // Tunggu subscribe selesai baru mulai kirim frame & status
-    let intervalId = null;
-    channel.subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        const canvas = document.createElement('canvas');
-        canvas.width = 160;
-        canvas.height = 120;
-        const ctx = canvas.getContext('2d');
+    let isUnmounted = false;
+    let lastSentAt = 0;
 
-        const sendFrame = () => {
-          let dataUrl = null;
-          const video = videoRef.current;
-          if (video && video.readyState >= 2 && ctx) {
-            try {
-              ctx.drawImage(video, 0, 0, 160, 120);
-              dataUrl = canvas.toDataURL('image/jpeg', 0.35);
-            } catch (err) {
-              // Safe ignore
-            }
-          }
+    const sendFrame = (force = false) => {
+      if (isUnmounted || isBlockedRef.current) return;
+      const now = Date.now();
+      const camEnabled = Boolean(
+        settingsUjianRef.current && settingsUjianRef.current.tampilkan_kamera !== false
+      );
+      const isProctorWatching = now - lastProctorWatchingAtRef.current < 45000;
+      const isAnomaly = camEnabled && faceStatusRef.current !== 'normal';
 
-          try {
-            channel.send({
-              type: 'broadcast',
-              event: 'student_video_feed',
-              payload: {
-                siswaId: currentSiswa.id,
-                sesiId: sesiSiswa?.id,
-                image: dataUrl,
-                faceStatus: faceStatusRef.current,
-                isOpen: true,
-                sisaDetik: sisaDetikRef.current,
-                timestamp: Date.now(),
-              },
-            });
-          } catch (err) {
-            // Safe ignore
-          }
-        };
-
-        // Kirim frame/status pertama segera, lalu setiap 3 detik
-        sendFrame();
-        intervalId = setInterval(sendFrame, 3000);
+      if (!force) {
+        if (isAnomaly) {
+          if (now - lastSentAt < 5000) return;
+        } else if (isProctorWatching) {
+          const minGap = camEnabled ? 12000 : 24000;
+          if (now - lastSentAt < minGap) return;
+        } else {
+          // Tidak ada pengawas yang membuka Ruang Pengawas & wajah normal -> 0 paket keluar!
+          return;
+        }
       }
-    });
+
+      lastSentAt = now;
+      let dataUrl = null;
+      if (camEnabled) {
+        const video = videoRef.current;
+        if (video && video.readyState >= 2 && ctx) {
+          try {
+            ctx.drawImage(video, 0, 0, 120, 90);
+            dataUrl = canvas.toDataURL('image/jpeg', 0.25);
+          } catch (_err) {}
+        }
+      }
+
+      try {
+        feedSender.send({
+          type: 'broadcast',
+          event: 'student_video_feed',
+          payload: {
+            siswaId: currentSiswa.id,
+            sesiId: sesiSiswaRef.current?.id || sesiSiswa?.id,
+            image: dataUrl,
+            cameraEnabled: camEnabled,
+            faceStatus: camEnabled ? faceStatusRef.current : 'normal',
+            isOpen: true,
+            sisaDetik: sisaDetikRef.current,
+            isTimerPaused: Boolean(settingsUjianRef.current?.hentikan_timer),
+            timestamp: now,
+          },
+        });
+      } catch (_err) {}
+    };
+
+    triggerImmediateFeedRef.current = () => sendFrame(true);
+
+    // Kirim status/foto awal segera (dengan jitter ringan agar 100 siswa tidak serentak di ms yang sama)
+    const initialTimeout = setTimeout(() => sendFrame(true), 300 + Math.floor(Math.random() * 1200));
+    const intervalId = setInterval(() => sendFrame(false), 6000);
 
     const handleBeforeUnload = () => {
+      const curSesiId = sesiSiswaRef.current?.id;
+      if (curSesiId && sisaDetikRef.current > 0 && !proctorFinishHandledRef.current) {
+        syncSisaDetikToDb(curSesiId, sisaDetikRef.current);
+      }
       try {
-        channel.send({
+        feedSender.send({
           type: 'broadcast',
           event: 'student_presence',
           payload: {
             siswaId: currentSiswa.id,
             isOpen: false,
+            sisaDetik: sisaDetikRef.current,
+            isTimerPaused: Boolean(settingsUjianRef.current?.hentikan_timer),
             timestamp: Date.now(),
           },
         });
-      } catch (err) {}
+      } catch (_err) {}
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('pagehide', handleBeforeUnload);
 
     return () => {
+      isUnmounted = true;
+      triggerImmediateFeedRef.current = null;
       window.removeEventListener('beforeunload', handleBeforeUnload);
-      if (intervalId) clearInterval(intervalId);
+      window.removeEventListener('pagehide', handleBeforeUnload);
+      clearTimeout(initialTimeout);
+      clearInterval(intervalId);
       try {
-        channel.send({
+        feedSender.send({
           type: 'broadcast',
           event: 'student_presence',
           payload: {
             siswaId: currentSiswa?.id,
             isOpen: false,
+            sisaDetik: sisaDetikRef.current,
+            isTimerPaused: Boolean(settingsUjianRef.current?.hentikan_timer),
             timestamp: Date.now(),
           },
         });
-      } catch (err) {}
-      supabase.removeChannel(channel);
+      } catch (_err) {}
+      supabase.removeChannel(feedSender);
     };
   }, [currentStep, isBlocked, jadwalId, currentSiswa?.id, sesiSiswa?.id]);
 
-  // Anti-Cheat: Deteksi Tab Switch / Blur Browser
+  // Anti-Cheat: Deteksi Tab Switch / Keluar Browser / Layar Belah (blokir_keluar_browser) & Ketat Penuh Tombol/Navigasi/Shortcut (blokir_tekan_tombol)
   useEffect(() => {
     if (currentStep !== 'soal' || isBlocked) return;
 
-    const handleVisibilityChange = async () => {
-      if (document.hidden && settingsUjian?.blokir_keluar_browser) {
-        if (sesiSiswa?.id) {
-          await supabase.from('cbt_log_pelanggaran').insert([
-            {
-              sesi_id: sesiSiswa.id,
-              jenis_pelanggaran: 'tab_switch',
-              durasi_detik: 1,
-              keterangan: 'Siswa berpindah tab / keluar dari jendela ujian',
-            },
-          ]);
+    // Grace period 4 detik saat baru masuk layar soal / baru dibuka blokirnya agar dialog izin kamera tidak memicu false-positive blur
+    enteredSoalAtRef.current = Date.now();
+    let blurTimer = null;
 
-          // Beri sanksi pemblokiran jika diatur
-          await supabase
-            .from('cbt_sesi_siswa')
-            .update({ status: 'diblokir' })
-            .eq('id', sesiSiswa.id);
+    // Kunci riwayat browser agar tombol Back memicu popstate tanpa meninggalkan halaman ujian
+    try {
+      window.history.pushState({ cbtExamLock: true }, '', window.location.href);
+    } catch (_e) {}
 
-          setSesiSiswa((prev) => ({ ...prev, status: 'diblokir' }));
-          setIsBlocked(true);
-          try { Swal.close(); } catch (_) {}
+    const handleVisibilityChange = () => {
+      if (isLeavingSafelyRef.current || isBlockedRef.current || isSubmittingRef.current || autoFinishingRef.current) return;
+      const curSettings = settingsUjianRef.current;
+      const isBlokirKeluar = curSettings ? curSettings.blokir_keluar_browser !== false : true;
+      if (document.hidden && isBlokirKeluar) {
+        if (blurTimer) {
+          clearTimeout(blurTimer);
+          blurTimer = null;
         }
+        // KUNCI LAYAR LOKAL INSTAN 0ms (tanpa menunggu Supabase agar tidak lolos saat browser membekukan tab di latar belakang)
+        triggerBlockStudent('Siswa berpindah tab / keluar dari jendela ujian', null, 'tab_switch');
       }
     };
 
+    const handleWindowBlur = () => {
+      if (isLeavingSafelyRef.current || isBlockedRef.current || isSubmittingRef.current || autoFinishingRef.current) return;
+      const curSettings = settingsUjianRef.current;
+      const isBlokirKeluar = curSettings ? curSettings.blokir_keluar_browser !== false : true;
+      if (!isBlokirKeluar) return;
+      // Abaikan blur sementara saat 4 detik pertama masuk soal (mis. prompt izin kamera browser)
+      if (Date.now() - enteredSoalAtRef.current < 4000) return;
+      if (document.activeElement?.tagName === 'IFRAME') return;
+
+      if (blurTimer) clearTimeout(blurTimer);
+      // Debounce 600ms: menangkal split-screen / jendela mengambang / Alt+Tab tanpa false-positive dari flicker notifikasi sistem
+      blurTimer = setTimeout(() => {
+        blurTimer = null;
+        if (isLeavingSafelyRef.current || isBlockedRef.current || isSubmittingRef.current || autoFinishingRef.current) return;
+        const latestSettings = settingsUjianRef.current;
+        const stillBlokirKeluar = latestSettings ? latestSettings.blokir_keluar_browser !== false : true;
+        if (!stillBlokirKeluar) return;
+        if (!document.hasFocus() || document.hidden) {
+          triggerBlockStudent(
+            document.hidden
+              ? 'Siswa berpindah tab / keluar dari jendela ujian'
+              : 'Siswa membuka aplikasi/jendela lain atau layar belah saat ujian',
+            null,
+            document.hidden ? 'tab_switch' : 'keluar_fokus_layar'
+          );
+        }
+      }, 600);
+    };
+
+    const handleWindowFocus = () => {
+      if (blurTimer) {
+        clearTimeout(blurTimer);
+        blurTimer = null;
+      }
+    };
+
+    const handlePopState = () => {
+      if (isLeavingSafelyRef.current || isBlockedRef.current || isSubmittingRef.current) return;
+      try {
+        window.history.pushState({ cbtExamLock: true }, '', window.location.href);
+      } catch (_e) {}
+      triggerStrictKeyViolationRef.current?.(
+        'tombol_kembali',
+        'Siswa menekan tombol Kembali (Back) pada browser saat ujian'
+      );
+    };
+
+    const handleKeyDown = (e) => {
+      if (e.isComposing || isLeavingSafelyRef.current || isBlockedRef.current || isSubmittingRef.current) return;
+      const curSettings = settingsUjianRef.current;
+      if (curSettings && curSettings.blokir_tekan_tombol === false) return;
+
+      const key = e.key || '';
+      const keyLower = key.toLowerCase();
+      const hasMod = e.ctrlKey || e.metaKey;
+      let violationReason = '';
+
+      if (key === 'F12') {
+        violationReason = 'Siswa menekan tombol F12 (Developer Tools)';
+      } else if (key === 'F5') {
+        violationReason = 'Siswa menekan tombol F5 (Muat Ulang Halaman)';
+      } else if (key === 'PrintScreen') {
+        violationReason = 'Siswa menekan tombol PrintScreen (Tangkapan Layar)';
+      } else if (e.altKey && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+        violationReason = 'Siswa menekan pintasan navigasi browser (Alt + Panah)';
+      } else if (hasMod && e.shiftKey && ['i', 'j', 'c', 'k'].includes(keyLower)) {
+        violationReason = `Siswa menekan pintasan Developer Tools (Ctrl+Shift+${keyLower.toUpperCase()})`;
+      } else if (hasMod && ['u', 'c', 'v', 'x', 'p', 's', 't', 'n', 'w', 'r', 'l'].includes(keyLower)) {
+        violationReason = `Siswa menekan pintasan keyboard terlarang (Ctrl+${keyLower.toUpperCase()})`;
+      }
+
+      if (violationReason) {
+        e.preventDefault();
+        e.stopPropagation();
+        triggerStrictKeyViolationRef.current?.('tekan_tombol_terlarang', violationReason);
+      }
+    };
+
+    const handleContextMenu = (e) => {
+      if (isLeavingSafelyRef.current || isBlockedRef.current || isSubmittingRef.current) return;
+      const curSettings = settingsUjianRef.current;
+      if (curSettings && curSettings.blokir_tekan_tombol === false) return;
+      e.preventDefault();
+      triggerStrictKeyViolationRef.current?.(
+        'klik_kanan',
+        'Siswa membuka menu klik kanan (Context Menu) saat ujian'
+      );
+    };
+
+    const handleClipboardEvent = (e) => {
+      if (isLeavingSafelyRef.current || isBlockedRef.current || isSubmittingRef.current) return;
+      const curSettings = settingsUjianRef.current;
+      if (curSettings && curSettings.blokir_tekan_tombol === false) return;
+      e.preventDefault();
+      triggerStrictKeyViolationRef.current?.(
+        'copy_paste',
+        `Siswa mencoba aksi ${String(e.type || 'clipboard').toUpperCase()} saat ujian`
+      );
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [currentStep, isBlocked, sesiSiswa, settingsUjian]);
+    window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('focus', handleWindowFocus);
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('contextmenu', handleContextMenu);
+    document.addEventListener('copy', handleClipboardEvent);
+    document.addEventListener('cut', handleClipboardEvent);
+    document.addEventListener('paste', handleClipboardEvent);
+
+    return () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('contextmenu', handleContextMenu);
+      document.removeEventListener('copy', handleClipboardEvent);
+      document.removeEventListener('cut', handleClipboardEvent);
+      document.removeEventListener('paste', handleClipboardEvent);
+    };
+  }, [currentStep, isBlocked]);
 
   // Realtime Subscription: Mendengarkan perubahan status sesi siswa secara realtime (Blokir, Buka Blokir, Jeda, Tambah Waktu)
   useEffect(() => {
@@ -429,22 +1459,65 @@ export default function CbtUjianSiswa() {
 
           setSesiSiswa((prev) => ({ ...prev, ...updatedSesi }));
 
-          if (updatedSesi.status === 'diblokir') {
-            setIsBlocked(true);
-            try { Swal.close(); } catch (_) {}
+          if (updatedSesi.status === 'selesai') {
+            handleProctorFinishRedirect();
+            return;
+          } else if (updatedSesi.status === 'diblokir') {
+            if (!isBlockedRef.current) {
+              loadLatestBlockMeta(updatedSesi.id).then((meta) => {
+                if (meta.count >= 4) {
+                  handleAutoFinishOnFourthBlock(updatedSesi, meta.reason || 'Diblokir oleh Pengawas Ruang');
+                } else {
+                  setBlockCount(Math.max(1, meta.count));
+                  setBlockReason(meta.reason || 'Diblokir oleh Pengawas Ruang');
+                  setBlockedAtMs(meta.blockedAtMs || Date.now());
+                  setIsBlocked(true);
+                  try { Swal.close(); } catch (_) {}
+                }
+              });
+            }
           } else if (updatedSesi.status === 'mengerjakan') {
-            setIsBlocked(false);
-            setIsPaused(false);
-            try { Swal.close(); } catch (_) {}
+            if (pendingBlockSyncRef.current) {
+              // Blokir lokal belum sempat tersinkron ke DB — jangan pernah membuka blokir dari status lama DB!
+              flushPendingBlockSyncRef.current?.();
+            } else if (isBlockedRef.current || isPausedRef.current) {
+              setIsBlocked(false);
+              isBlockedRef.current = false;
+              setIsPaused(false);
+              setBlockedAtMs(null);
+              setBlockCountdownSec(null);
+              try { Swal.close(); } catch (_) {}
+            }
           } else if (updatedSesi.status === 'dijeda') {
-            setIsPaused(true);
+            handlePauseRedirect();
           }
 
+          // Hanya sinkron sisa_detik jika nilai DB benar-benar berubah (mis. pengawas Tambah Waktu / Mulai Lagi),
+          // JANGAN pernah menimpa timer berjalan dengan nilai DB lama saat status/pelanggaran diperbarui.
           if (
-            updatedSesi.sisa_detik !== undefined &&
-            Math.abs(updatedSesi.sisa_detik - sisaDetikRef.current) > 60
+            typeof updatedSesi.sisa_detik === 'number' &&
+            updatedSesi.sisa_detik !== lastDbSisaDetikRef.current &&
+            Math.abs(updatedSesi.sisa_detik - sisaDetikRef.current) > 15
           ) {
+            lastDbSisaDetikRef.current = updatedSesi.sisa_detik;
+            sisaDetikRef.current = updatedSesi.sisa_detik;
+            lastTickMsRef.current = Date.now();
             setSisaDetik(updatedSesi.sisa_detik);
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'cbt_log_pelanggaran',
+          filter: `sesi_id=eq.${sesiSiswa.id}`,
+        },
+        (payload) => {
+          const row = payload.new;
+          if (row?.jenis_pelanggaran === 'pesan_pengawas' && row?.keterangan) {
+            showProctorMessagePopup(row.keterangan, row.id);
           }
         }
       )
@@ -456,48 +1529,166 @@ export default function CbtUjianSiswa() {
       examCmdChannel = supabase
         .channel(`cbt_exam_cmd_${jadwalId}`)
         .on('broadcast', { event: 'student_block_status' }, ({ payload }) => {
-          if (payload?.sesiId === sesiSiswa.id || payload?.siswaId === currentSiswa?.id) {
-            if (payload.status === 'diblokir') {
-              setIsBlocked(true);
-              setSesiSiswa((prev) => ({ ...prev, status: 'diblokir' }));
-              try { Swal.close(); } catch (_) {}
+          const matchSesi = payload?.sesiId && String(payload.sesiId) === String(sesiSiswa.id);
+          const matchSiswa = payload?.siswaId && String(payload.siswaId) === String(currentSiswa?.id);
+          if (matchSesi || matchSiswa) {
+            if (payload.status === 'selesai') {
+              handleProctorFinishRedirect();
+              return;
+            } else if (payload.status === 'diblokir') {
+              const rsn = payload.reason || 'Diblokir oleh Pengawas Ruang';
+              if (!isBlockedRef.current) {
+                loadLatestBlockMeta(sesiSiswa.id).then((meta) => {
+                  const nextNum = meta.count + (payload.reason ? 0 : 1);
+                  if (nextNum >= 4) {
+                    handleAutoFinishOnFourthBlock(sesiSiswaRef.current, rsn);
+                  } else {
+                    setBlockCount(Math.max(1, nextNum));
+                    setBlockReason(rsn);
+                    setBlockedAtMs(Date.now());
+                    setIsBlocked(true);
+                    setSesiSiswa((prev) => ({ ...prev, status: 'diblokir' }));
+                    try { Swal.close(); } catch (_) {}
+                  }
+                });
+              }
             } else if (payload.status === 'mengerjakan') {
-              setIsBlocked(false);
-              setIsPaused(false);
+              // Sinyal eksplisit Buka Blokir dari Pengawas -> bersihkan pending block lokal juga
+              pendingBlockSyncRef.current = null;
+              clearPendingBlockLocal(sesiSiswa.id);
+              if (isBlockedRef.current || isPausedRef.current) {
+                setIsBlocked(false);
+                isBlockedRef.current = false;
+                setIsPaused(false);
+                setBlockedAtMs(null);
+                setBlockCountdownSec(null);
+                try { Swal.close(); } catch (_) {}
+              }
               setSesiSiswa((prev) => ({ ...prev, status: 'mengerjakan' }));
-              try { Swal.close(); } catch (_) {}
+            } else if (payload.status === 'dijeda') {
+              handlePauseRedirect();
+            }
+          }
+        })
+        .on('broadcast', { event: 'dispensasi_revoked' }, ({ payload }) => {
+          const matchSiswa = payload?.siswaId && String(payload.siswaId) === String(currentSiswa?.id);
+          if (matchSiswa) {
+            verifyActiveEligibilityRef.current?.(true);
+          }
+        })
+        .on('broadcast', { event: 'proctor_watching' }, () => {
+          const now = Date.now();
+          const wasIdle = now - lastProctorWatchingAtRef.current > 20000;
+          lastProctorWatchingAtRef.current = now;
+          if (wasIdle) {
+            setTimeout(() => {
+              triggerImmediateFeedRef.current?.();
+            }, Math.floor(Math.random() * 2500));
+          }
+        })
+        .on('broadcast', { event: 'add_extra_time' }, ({ payload }) => {
+          const matchSesi = payload?.sesiId && String(payload.sesiId) === String(sesiSiswa.id);
+          const matchSiswa = payload?.siswaId && String(payload.siswaId) === String(currentSiswa?.id);
+          if ((matchSesi || matchSiswa) && typeof payload?.newSisa === 'number') {
+            lastDbSisaDetikRef.current = payload.newSisa;
+            sisaDetikRef.current = payload.newSisa;
+            lastTickMsRef.current = Date.now();
+            setSisaDetik(payload.newSisa);
+          }
+        })
+        .on('broadcast', { event: 'proctor_message' }, ({ payload }) => {
+          const matchSesi = payload?.sesiId && String(payload.sesiId) === String(sesiSiswa.id);
+          const matchSiswa = payload?.siswaId && String(payload.siswaId) === String(currentSiswa?.id);
+          if (matchSesi || matchSiswa) {
+            if (payload.message) {
+              showProctorMessagePopup(payload.message, null);
             }
           }
         })
         .subscribe();
     }
 
-    // Polling sinkronisasi status setiap 2.5 detik sebagai pengaman jika koneksi realtime terputus/lambat
+    // Inisialisasi ID pesan terakhir yang sudah ada sebelumnya agar pesan lama tidak terulang
+    supabase
+      .from('cbt_log_pelanggaran')
+      .select('id')
+      .eq('sesi_id', sesiSiswa.id)
+      .eq('jenis_pelanggaran', 'pesan_pengawas')
+      .order('id', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data?.id && lastDbMsgIdRef.current === 0) {
+          lastDbMsgIdRef.current = Number(data.id);
+        }
+      });
+
+    // Polling cadangan sinkronisasi status & pesan pengawas setiap 20-24 detik (perintah utama sudah 0ms via Broadcast/Realtime)
+    const pollDelayMs = 20000 + Math.floor(Math.random() * 4000);
     const pollInterval = setInterval(async () => {
       try {
-        const { data: latestSesi } = await supabase
-          .from('cbt_sesi_siswa')
-          .select('id, status, total_pelanggaran, sisa_detik')
-          .eq('id', sesiSiswa.id)
-          .maybeSingle();
+        const [{ data: latestSesi }, { data: latestMsg }] = await Promise.all([
+          supabase
+            .from('cbt_sesi_siswa')
+            .select('id, status, total_pelanggaran, sisa_detik')
+            .eq('id', sesiSiswa.id)
+            .maybeSingle(),
+          supabase
+            .from('cbt_log_pelanggaran')
+            .select('id, keterangan')
+            .eq('sesi_id', sesiSiswa.id)
+            .eq('jenis_pelanggaran', 'pesan_pengawas')
+            .order('id', { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+        ]);
+
+        if (latestMsg?.id && latestMsg?.keterangan && Number(latestMsg.id) > lastDbMsgIdRef.current) {
+          showProctorMessagePopup(latestMsg.keterangan, latestMsg.id);
+        }
 
         if (latestSesi) {
-          if (latestSesi.status === 'diblokir') {
+          if (latestSesi.status === 'selesai') {
+            handleProctorFinishRedirect();
+            return;
+          } else if (latestSesi.status === 'diblokir' && !isBlockedRef.current) {
+            const meta = await loadLatestBlockMeta(latestSesi.id);
+            setBlockCount(Math.max(1, meta.count));
+            setBlockReason(meta.reason || 'Diblokir oleh Pengawas Ruang');
+            setBlockedAtMs(meta.blockedAtMs || Date.now());
             setIsBlocked(true);
             setSesiSiswa((prev) => ({ ...prev, ...latestSesi }));
             try { Swal.close(); } catch (_) {}
           } else if (latestSesi.status === 'mengerjakan' && isBlocked) {
-            setIsBlocked(false);
-            setIsPaused(false);
-            setSesiSiswa((prev) => ({ ...prev, ...latestSesi }));
-            try { Swal.close(); } catch (_) {}
-          } else if (latestSesi.status === 'dijeda' && !isPaused) {
-            setIsPaused(true);
-            setSesiSiswa((prev) => ({ ...prev, ...latestSesi }));
+            if (pendingBlockSyncRef.current) {
+              // Blokir lokal masih menunggu sinkronisasi ke DB -> ulangi sinkron, jangan buka blokir
+              flushPendingBlockSyncRef.current?.();
+            } else {
+              setIsBlocked(false);
+              isBlockedRef.current = false;
+              setIsPaused(false);
+              setBlockedAtMs(null);
+              setBlockCountdownSec(null);
+              setSesiSiswa((prev) => ({ ...prev, ...latestSesi }));
+              try { Swal.close(); } catch (_) {}
+            }
+          } else if (latestSesi.status === 'dijeda') {
+            handlePauseRedirect();
+          }
+
+          if (
+            typeof latestSesi.sisa_detik === 'number' &&
+            latestSesi.sisa_detik !== lastDbSisaDetikRef.current &&
+            Math.abs(latestSesi.sisa_detik - sisaDetikRef.current) > 15
+          ) {
+            lastDbSisaDetikRef.current = latestSesi.sisa_detik;
+            sisaDetikRef.current = latestSesi.sisa_detik;
+            lastTickMsRef.current = Date.now();
+            setSisaDetik(latestSesi.sisa_detik);
           }
         }
       } catch (_e) {}
-    }, 2500);
+    }, pollDelayMs);
 
     return () => {
       supabase.removeChannel(channel);
@@ -513,30 +1704,45 @@ export default function CbtUjianSiswa() {
 
   const initExamSession = async () => {
     try {
-      const storedSiswa = JSON.parse(
+      let storedSiswa = JSON.parse(
         localStorage.getItem('user_siswa') || localStorage.getItem('siswa_user') || '{}'
       );
-      if (!storedSiswa.id) {
+      if (!storedSiswa.id && !storedSiswa.nisn && !storedSiswa.nipd) {
         Swal.fire('Belum Login', 'Silakan login terlebih dahulu sebagai Siswa.', 'warning')
           .then(() => navigate('/login-siswa'));
         return;
       }
       setCurrentSiswa(storedSiswa);
 
-      // Ambil data siswa segar dari Supabase & tentukan tingkat kelas
-      const { data: dbSiswa } = await supabase
-        .from('data_siswa')
-        .select('id, nama, kelas, nisn, nipd, status_keaktifan')
-        .eq('id', storedSiswa.id)
-        .maybeSingle();
+      // Resolusi data siswa segar dari Supabase (dengan retry & auto-heal fallback via NISN/NIPD)
+      const resolved = await resolveFreshSiswaSession(storedSiswa);
+      if (resolved.status === 'network_error') {
+        Swal.fire({
+          icon: 'warning',
+          title: 'Koneksi Tidak Stabil',
+          text:
+            resolved.errorMessage ||
+            'Gagal memeriksa status akun siswa karena koneksi internet tidak stabil.',
+          showCancelButton: true,
+          confirmButtonText: 'Coba Lagi',
+          cancelButtonText: 'Kembali ke Jadwal',
+          confirmButtonColor: '#2a2c87',
+          allowOutsideClick: false,
+        }).then((res) => {
+          if (res.isConfirmed) {
+            initExamSession();
+          } else {
+            navigate('/cbt/jadwal-siswa');
+          }
+        });
+        return;
+      }
 
-      // Validasi status keaktifan siswa (Hanya siswa Aktif yang boleh mengakses ujian CBT)
-      const isAktif = (dbSiswa?.status_keaktifan || '').trim().toLowerCase() === 'aktif';
-      if (!dbSiswa || !isAktif) {
+      if (resolved.status !== 'active') {
         Swal.fire({
           icon: 'error',
           title: 'Akses Ujian Ditolak',
-          text: `Akun siswa Anda saat ini berstatus "${dbSiswa?.status_keaktifan || 'Nonaktif'}". Sesuai ketentuan, hanya siswa berstatus "Aktif" yang berhak mengakses dan mengerjakan ujian CBT.`,
+          text: `Akun siswa kamu saat ini berstatus "${resolved.statusKeaktifan || 'Nonaktif'}". Sesuai ketentuan, hanya siswa berstatus "Aktif" yang berhak mengakses dan mengerjakan ujian CBT.`,
           confirmButtonText: 'Kembali ke Dashboard',
           confirmButtonColor: '#2a2c87',
           allowOutsideClick: false,
@@ -544,18 +1750,104 @@ export default function CbtUjianSiswa() {
         return;
       }
 
+      storedSiswa = resolved.siswa;
+      const dbSiswa = resolved.dbSiswa;
+      setCurrentSiswa(storedSiswa);
+
+      // Validasi kewajiban administrasi keuangan (Syarat Mutlak Mengikuti Ujian CBT)
+      // Sistem otomatis menolak hak akses bagi siswa yang belum melunasi, KECUALI ada izin Kepala Sekolah
+      const finCheck = await checkSiswaCbtExamEligibility(storedSiswa.id, { jadwalId });
+      if (finCheck?.reason && finCheck.reason !== 'CHECK_ERROR') {
+        eligibilityReasonRef.current = finCheck.reason;
+      }
+      if (!finCheck.isEligible) {
+        if (finCheck.reason === 'CHECK_ERROR') {
+          Swal.fire({
+            icon: 'warning',
+            title: 'Gagal Memverifikasi Akses',
+            text: finCheck.errorMessage || 'Tidak dapat memverifikasi status administrasi keuangan. Periksa koneksi internet kamu dan coba lagi.',
+            confirmButtonText: 'Kembali ke Jadwal Ujian',
+            confirmButtonColor: '#2a2c87',
+            allowOutsideClick: false,
+          }).then(() => navigate('/cbt/jadwal-siswa', { replace: true }));
+          return;
+        }
+        Swal.fire({
+          icon: 'error',
+          title: 'Akses Ujian Ditolak',
+          html: `
+            <div class="text-left text-sm space-y-3">
+              <p class="text-gray-700 leading-relaxed">
+                Mohon maaf, kamu belum dapat mengikuti ujian CBT karena <strong>pelunasan administrasi keuangan merupakan syarat mutlak untuk mengikuti ujian</strong>.
+              </p>
+              <div class="bg-red-50 border border-red-200 p-3 rounded-xl text-red-900">
+                <div class="flex justify-between text-xs">
+                  <span>Kewajiban Pembayaran:</span>
+                  <span class="font-bold">Rp ${(finCheck.targetWajib || 0).toLocaleString('id-ID')}</span>
+                </div>
+                <div class="flex justify-between text-xs mt-1">
+                  <span>Telah Diterima:</span>
+                  <span class="font-bold text-emerald-700">Rp ${(finCheck.totalSudahBayar || 0).toLocaleString('id-ID')}</span>
+                </div>
+                <div class="flex justify-between text-xs mt-1.5 pt-1.5 border-t border-red-200 font-bold text-red-700 text-sm">
+                  <span>Sisa Tunggakan:</span>
+                  <span>Rp ${(finCheck.sisaTunggakan || 0).toLocaleString('id-ID')}</span>
+                </div>
+              </div>
+              <p class="text-xs text-gray-700 bg-amber-50 p-2.5 rounded-lg border border-amber-200 leading-relaxed">
+                ⚠️ <em>Sistem otomatis menolak hak akses ujian bagi siswa yang belum melunasi kewajiban, <strong>kecuali ada persetujuan resmi dari Kepala Sekolah</strong>.</em>
+              </p>
+              <p class="text-xs text-gray-500">
+                Silakan segera hubungi <strong>Bendahara Sekolah</strong> atau menghadap <strong>Kepala Sekolah</strong>.
+              </p>
+            </div>
+          `,
+          confirmButtonText: 'Kembali ke Jadwal Ujian',
+          confirmButtonColor: '#dc2626',
+          allowOutsideClick: false,
+        }).then(() => navigate('/cbt/jadwal-siswa'));
+        return;
+      }
+
       const kelasSiswa = dbSiswa?.kelas || storedSiswa.kelas || '';
       let tingkatSiswa = null;
 
-      if (kelasSiswa) {
-        const { data: kData } = await supabase
-          .from('data_kelas')
-          .select('tingkat')
-          .ilike('nama_kelas', kelasSiswa.trim())
-          .maybeSingle();
-        if (kData?.tingkat) {
-          tingkatSiswa = String(kData.tingkat);
-        }
+      // Jalankan query pemuatan awal (kelas, jadwal, sesi siswa, & pengaturan ujian) secara PARALEL
+      const [kRes, jRes, sesiRes, setQueryRes] = await Promise.all([
+        kelasSiswa
+          ? supabase
+              .from('data_kelas')
+              .select('tingkat')
+              .ilike('nama_kelas', kelasSiswa.trim())
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+        supabase
+          .from('cbt_jadwal_ujian')
+          .select(`
+            *,
+            data_mapel(nama_mapel),
+            data_ruang(nama_ruang),
+            pengawas:data_guru!cbt_jadwal_ujian_pengawas_guru_id_fkey(nama),
+            cbt_bank_soal(id, total_soal, tingkat_kelas, acak_soal, acak_opsi, wajib_dijawab, mode_berkelanjutan, skema_konversi, deskripsi)
+          `)
+          .eq('id', jadwalId)
+          .single(),
+        supabase
+          .from('cbt_sesi_siswa')
+          .select('*')
+          .eq('jadwal_id', jadwalId)
+          .eq('siswa_id', storedSiswa.id)
+          .maybeSingle(),
+        supabase
+          .from('cbt_pengaturan_ujian')
+          .select('*')
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      ]);
+
+      if (kRes?.data?.tingkat) {
+        tingkatSiswa = String(kRes.data.tingkat);
       }
       if (!tingkatSiswa && kelasSiswa) {
         const upper = kelasSiswa.toUpperCase().trim();
@@ -568,37 +1860,86 @@ export default function CbtUjianSiswa() {
         }
       }
 
-      // Ambil Jadwal
-      const { data: jData, error: jErr } = await supabase
-        .from('cbt_jadwal_ujian')
-        .select(`
-          *,
-          data_mapel(nama_mapel),
-          data_ruang(nama_ruang),
-          pengawas:data_guru!cbt_jadwal_ujian_pengawas_guru_id_fkey(nama),
-          cbt_bank_soal(id, total_soal, tingkat_kelas, acak_soal, acak_opsi, skema_konversi)
-        `)
-        .eq('id', jadwalId)
-        .single();
-
+      const jData = jRes?.data;
+      const jErr = jRes?.error;
       if (jErr || !jData) throw new Error('Jadwal ujian tidak ditemukan.');
       setJadwal(jData);
 
       // 1. Cek Sesi Siswa terlebih dahulu agar jika statusnya 'diblokir', UI langsung render Halaman Terblokir seketika
-      let { data: sesi } = await supabase
-        .from('cbt_sesi_siswa')
-        .select('*')
-        .eq('jadwal_id', jadwalId)
-        .eq('siswa_id', storedSiswa.id)
-        .maybeSingle();
+      let sesi = sesiRes?.data || null;
 
       if (sesi) {
+        if (sesi.status === 'selesai') {
+          isLeavingSafelyRef.current = true;
+          Swal.fire({
+            icon: 'info',
+            title: 'Ujian Sudah Selesai',
+            text: 'Status ujian kamu sudah selesai. Mengarahkan ke halaman Jadwal Ujian...',
+            timer: 1500,
+            showConfirmButton: false,
+          }).finally(() => navigate('/cbt/jadwal-siswa', { replace: true }));
+          return;
+        }
         setSesiSiswa(sesi);
-        setSisaDetik(sesi.sisa_detik || (jData.durasi_menit || 90) * 60);
+        const loadedRem =
+          typeof sesi.sisa_detik === 'number' && sesi.sisa_detik > 0
+            ? sesi.sisa_detik
+            : (jData.durasi_menit || 90) * 60;
+        lastDbSisaDetikRef.current = loadedRem;
+        sisaDetikRef.current = loadedRem;
+        setSisaDetik(loadedRem);
         if (sesi.status === 'diblokir') {
+          clearPendingBlockLocal(sesi.id);
           setIsBlocked(true);
-        } else if (sesi.status === 'dijeda') {
-          setIsPaused(true);
+          isBlockedRef.current = true;
+          loadLatestBlockMeta(sesi.id).then((meta) => {
+            const cnt = Math.max(1, meta.count);
+            blockCountRef.current = cnt;
+            setBlockCount(cnt);
+            setBlockReason(meta.reason || 'Diblokir oleh sistem keamanan / Pengawas Ruang');
+            setBlockedAtMs(meta.blockedAtMs || Date.now());
+          });
+        } else {
+          // Cek apakah ada blokir lokal tertunda (mis. siswa me-refresh halaman tepat setelah pindah tab saat jaringan terputus)
+          let restoredPendingBlock = null;
+          try {
+            const rawPending = localStorage.getItem(getPendingBlockStorageKey(sesi.id));
+            if (rawPending) {
+              const parsedPending = JSON.parse(rawPending);
+              if (parsedPending?.sesiId && String(parsedPending.sesiId) === String(sesi.id)) {
+                restoredPendingBlock = parsedPending;
+              }
+            }
+          } catch (_e) {}
+
+          if (restoredPendingBlock) {
+            pendingBlockSyncRef.current = restoredPendingBlock;
+            const cnt = Math.max(1, Number(restoredPendingBlock.optimisticBlockNum) || 1);
+            blockCountRef.current = cnt;
+            setBlockCount(cnt);
+            setBlockReason(restoredPendingBlock.reason || 'Pelanggaran keamanan pengawasan ujian');
+            setBlockedAtMs(restoredPendingBlock.blockedAtMs || Date.now());
+            setIsBlocked(true);
+            isBlockedRef.current = true;
+            setSesiSiswa({ ...sesi, status: 'diblokir' });
+            flushPendingBlockSyncRef.current?.();
+          } else {
+            // Muat jumlah riwayat blokir sebelumnya di latar belakang agar hitungan 1..4 akurat
+            loadLatestBlockMeta(sesi.id).then((meta) => {
+              blockCountRef.current = meta.count || 0;
+              setBlockCount(meta.count || 0);
+            });
+            if (sesi.status === 'dijeda') {
+              // Item 4: Siswa yang dijeda bisa melanjutkan kapan pun saat membuka kembali ujian
+              await supabase
+                .from('cbt_sesi_siswa')
+                .update({ status: 'mengerjakan' })
+                .eq('id', sesi.id);
+              sesi.status = 'mengerjakan';
+              setSesiSiswa({ ...sesi });
+              setIsPaused(false);
+            }
+          }
         }
         // Tandai apakah siswa sedang melanjutkan sesi yang sedang berjalan
         if (sesi.status === 'mengerjakan' || sesi.status === 'dijeda') {
@@ -609,62 +1950,54 @@ export default function CbtUjianSiswa() {
         setCurrentStep('scan');
       } else {
         const initialSeconds = (jData.durasi_menit || 90) * 60;
+        lastDbSisaDetikRef.current = initialSeconds;
+        sisaDetikRef.current = initialSeconds;
         setSisaDetik(initialSeconds);
         isResumingRef.current = false;
         setCurrentStep('scan');
       }
 
-      // Validasi Tanggal & Waktu Pelaksanaan Ujian (jika sesi baru dimulai)
-      const now = new Date();
-      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-      const nowTimeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      // Gunakan Pengaturan Ujian Global yang sudah diambil secara paralel di atas
+      const setRes = setQueryRes?.data || null;
 
+      const loadedSettings = mergeExamTimeSettings(DEFAULT_PENGATURAN_UJIAN, setRes);
+      setSettingsUjian(loadedSettings);
+      settingsUjianRef.current = loadedSettings;
+
+      // Validasi Tanggal Operasional (pergantian hari pukul 18.00 WIB) & Waktu Pelaksanaan Ujian (jika sesi baru dimulai)
       if (!sesi || (sesi.status !== 'mengerjakan' && sesi.status !== 'diblokir' && sesi.status !== 'dijeda')) {
-        if (jData.tanggal_ujian && jData.tanggal_ujian !== todayStr) {
+        const timeEval = evaluateExamScheduleWindow(jData, loadedSettings);
+
+        if (!timeEval.isOperationalDayMatch) {
           Swal.fire({
             icon: 'warning',
             title: 'Bukan Waktu Ujian',
-            text: `Ujian ini dijadwalkan pada tanggal ${jData.tanggal_ujian}. Hari ini bukan tanggal pelaksanaan ujian tersebut.`,
+            text: `Ujian ini dijadwalkan pada tanggal ${jData.tanggal_ujian}. Hari operasional ujian saat ini adalah ${timeEval.operationalTodayStr} (pergantian hari pukul 18.00 WIB).`,
             confirmButtonColor: '#2a2c87',
           }).then(() => navigate('/cbt/jadwal-siswa'));
           return;
         }
 
-        if (jData.jam_mulai && nowTimeStr < jData.jam_mulai.slice(0, 5)) {
+        if (timeEval.isBeforeStart) {
           Swal.fire({
             icon: 'info',
             title: 'Ujian Belum Dimulai',
-            text: `Ujian ini baru dapat diakses pada pukul ${jData.jam_mulai.slice(0, 5)} WIB.`,
+            text: `Ujian ini baru dapat diakses pada tanggal ${jData.tanggal_ujian} pukul ${timeEval.jamMulaiLabel} WIB.`,
             confirmButtonColor: '#2a2c87',
           }).then(() => navigate('/cbt/jadwal-siswa'));
           return;
         }
 
-        if (jData.jam_selesai && nowTimeStr > jData.jam_selesai.slice(0, 5)) {
+        if (timeEval.isAfterEnd) {
           Swal.fire({
             icon: 'error',
             title: 'Waktu Ujian Berakhir',
-            text: `Waktu pelaksanaan ujian ini telah berakhir pada pukul ${jData.jam_selesai.slice(0, 5)} WIB.`,
+            text: `Akses masuk ujian ini telah ditutup pada pukul ${timeEval.jamSelesaiLabel} WIB.`,
             confirmButtonColor: '#2a2c87',
           }).then(() => navigate('/cbt/jadwal-siswa'));
           return;
         }
       }
-
-      // Ambil Pengaturan Ujian Global
-      const { data: setRes } = await supabase
-        .from('cbt_pengaturan_ujian')
-        .select('*')
-        .order('updated_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      setSettingsUjian(setRes || {
-        tampilkan_kamera: true,
-        tampilkan_tombol_selesai_menit: 15,
-        blokir_menengok: true,
-        blokir_keluar_browser: true,
-      });
 
       // Ambil Butir Soal dengan pencocokan kelas ketat
       let targetBank = null;
@@ -679,7 +2012,7 @@ export default function CbtUjianSiswa() {
       if (!targetBank && jData.mapel_id && tingkatSiswa) {
         const { data: matchedBank } = await supabase
           .from('cbt_bank_soal')
-          .select('id, tingkat_kelas, acak_soal, acak_opsi, skema_konversi')
+          .select('id, tingkat_kelas, acak_soal, acak_opsi, wajib_dijawab, mode_berkelanjutan, skema_konversi, deskripsi')
           .eq('mapel_id', jData.mapel_id)
           .or(`tingkat_kelas.eq.${tingkatSiswa},tingkat_kelas.eq.Semua`)
           .order('id', { ascending: false })
@@ -693,17 +2026,29 @@ export default function CbtUjianSiswa() {
 
       // Jika tidak ditemukan bank soal untuk tingkat kelas siswa, tolak akses
       if (!targetBank) {
-        const kelasLabel = tingkatSiswa ? `Kelas ${tingkatSiswa}` : (kelasSiswa || 'kelas Anda');
+        const kelasLabel = tingkatSiswa ? `Kelas ${tingkatSiswa}` : (kelasSiswa || 'kelas kamu');
         Swal.fire({
           icon: 'warning',
           title: 'Akses Ujian Ditolak',
-          text: `Bank soal untuk tingkat ${kelasLabel} belum tersedia pada ujian ini.`,
+          text: `Paket soal untuk tingkat ${kelasLabel} belum tersedia pada ujian ini.`,
           confirmButtonColor: '#2a2c87',
         }).then(() => navigate('/cbt/jadwal-siswa'));
         return;
       }
 
       const targetBankId = targetBank.id;
+      activeBankSkemaRef.current = targetBank?.skema_konversi || null;
+      setActiveBankKeyboardAman(Boolean(parseBankDeskripsiMeta(targetBank.deskripsi).keyboardAman));
+      const isWajibDijawab = typeof targetBank?.wajib_dijawab === 'boolean'
+        ? targetBank.wajib_dijawab
+        : Boolean(jData?.wajib_dijawab);
+      const isModeBerkelanjutan = typeof targetBank?.mode_berkelanjutan === 'boolean'
+        ? targetBank.mode_berkelanjutan
+        : (typeof jData?.mode_berkelanjutan === 'boolean' ? jData.mode_berkelanjutan : true);
+      activeBankWajibDijawabRef.current = isWajibDijawab;
+      setActiveBankWajibDijawab(isWajibDijawab);
+      activeBankModeBerkelanjutanRef.current = isModeBerkelanjutan;
+      setActiveBankModeBerkelanjutan(isModeBerkelanjutan);
 
       const { data: sData } = await supabase
         .from('cbt_soal')
@@ -726,24 +2071,52 @@ export default function CbtUjianSiswa() {
         isAcakOpsi = Boolean(jData.acak_opsi);
       }
 
-      const finalSoals = processExamQuestions(sData || [], isAcakSoal, isAcakOpsi, storedSiswa.id, jadwalId);
+      const policyFilteredSoals = filterExamQuestionsByPolicy(sData || [], loadedSettings);
+      const finalSoals = processExamQuestions(policyFilteredSoals, isAcakSoal, isAcakOpsi, storedSiswa.id, jadwalId);
       setSoalList(finalSoals);
 
-      // Ambil Jawaban Tersimpan
+      // Ambil Jawaban Tersimpan (DB + merge backup lokal jika Mode Berkelanjutan aktif)
       if (sesi?.id) {
-        const { data: storedAnswers } = await supabase
-          .from('cbt_jawaban_siswa')
-          .select('soal_id, jawaban_siswa, is_ragu')
-          .eq('sesi_id', sesi.id);
+        if (!isModeBerkelanjutan) {
+          try {
+            localStorage.removeItem(`cbt_answers_web_${sesi.id}`);
+          } catch (_e) {}
+          setJawabanState({});
+        } else {
+          const { data: storedAnswers } = await supabase
+            .from('cbt_jawaban_siswa')
+            .select('soal_id, jawaban_siswa, is_ragu')
+            .eq('sesi_id', sesi.id);
 
-        const loadedMap = {};
-        (storedAnswers || []).forEach((a) => {
-          loadedMap[a.soal_id] = {
-            jawaban: a.jawaban_siswa || '',
-            isRagu: !!a.is_ragu,
-          };
-        });
-        setJawabanState(loadedMap);
+          const loadedMap = {};
+          (storedAnswers || []).forEach((a) => {
+            loadedMap[a.soal_id] = {
+              jawaban: a.jawaban_siswa || '',
+              isRagu: !!a.is_ragu,
+            };
+          });
+
+          try {
+            const localRaw = localStorage.getItem(`cbt_answers_web_${sesi.id}`);
+            if (localRaw) {
+              const localParsed = JSON.parse(localRaw);
+              if (localParsed && typeof localParsed === 'object') {
+                Object.entries(localParsed).forEach(([sId, entry]) => {
+                  const dbVal = loadedMap[sId]?.jawaban || '';
+                  const locVal = entry?.jawaban || '';
+                  if (!dbVal && locVal) {
+                    loadedMap[sId] = {
+                      jawaban: locVal,
+                      isRagu: Boolean(entry?.isRagu),
+                    };
+                  }
+                });
+              }
+            }
+          } catch (_e) {}
+
+          setJawabanState(loadedMap);
+        }
       }
     } catch (err) {
       console.error(err);
@@ -752,31 +2125,115 @@ export default function CbtUjianSiswa() {
   };
 
   // Timer Countdown Loop
+  const strictEndTriggeredRef = useRef(false);
+  const handleSubmitUjianRef = useRef(null);
+
+  // Sinkronisasi realtime perubahan cbt_pengaturan_ujian (mis. waktu_mulai_fleksibel & waktu_selesai_fleksibel)
   useEffect(() => {
-    if (currentStep !== 'soal' || isPaused || isBlocked || sisaDetik <= 0) return;
+    const settingsChannel = supabase
+      .channel('cbt_pengaturan_ujian_live_web')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'cbt_pengaturan_ujian' },
+        (payload) => {
+          if (payload?.new) {
+            setSettingsUjian((prev) => {
+              const next = mergeExamTimeSettings(prev || DEFAULT_PENGATURAN_UJIAN, payload.new);
+              settingsUjianRef.current = next;
+              return next;
+            });
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(settingsChannel);
+    };
+  }, []);
+
+  // Pengaturan "Waktu Selesai Fleksibel" (default nonaktif/ketat): jika nonaktif dan jam selesai jadwal tiba, otomatis selesaikan ujian serentak walaupun sisa durasi masih ada
+  useEffect(() => {
+    if (currentStep !== 'soal' || !jadwal || isSubmitting) return;
+
+    const checkStrictEndTime = () => {
+      if (strictEndTriggeredRef.current || isLeavingSafelyRef.current) return;
+      const { waktuSelesaiFleksibel } = resolveExamTimeFlags(settingsUjianRef.current);
+      if (waktuSelesaiFleksibel) return;
+      const endMs = buildExamDateTimeMs(jadwal?.tanggal_ujian, jadwal?.jam_selesai);
+      if (endMs && Date.now() >= endMs) {
+        strictEndTriggeredRef.current = true;
+        handleSubmitUjianRef.current?.(true);
+      }
+    };
+
+    checkStrictEndTime();
+    const strictTimer = setInterval(checkStrictEndTime, 1000);
+    return () => clearInterval(strictTimer);
+  }, [currentStep, jadwal, isSubmitting, settingsUjian]);
+
+  // Countdown Timer Stabil Berbasis Timestamp (tidak ter-reset setiap detik / refresh, auto-save ke DB setiap 10 detik)
+  useEffect(() => {
+    const isGlobalTimerPaused = Boolean(settingsUjian?.hentikan_timer);
+    if (currentStep !== 'soal' || isPaused || isBlocked || isGlobalTimerPaused || !sesiSiswa?.id) {
+      lastTickMsRef.current = null;
+      return;
+    }
+
+    lastTickMsRef.current = Date.now();
+    lastSavedTickAtRef.current = Date.now();
 
     const timer = setInterval(() => {
-      setSisaDetik((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          handleSubmitUjian(true); // Auto-submit waktu habis
-          return 0;
-        }
-        const updated = prev - 1;
-        // Auto-save sisa_detik berkala setiap 30 detik ke database
-        if (sesiSiswa?.id && updated % 30 === 0) {
-          supabase
-            .from('cbt_sesi_siswa')
-            .update({ sisa_detik: updated })
-            .eq('id', sesiSiswa.id)
-            .then();
-        }
-        return updated;
-      });
+      if (
+        settingsUjianRef.current?.hentikan_timer ||
+        isBlockedRef.current ||
+        isLeavingSafelyRef.current ||
+        isSubmittingRef.current ||
+        proctorFinishHandledRef.current
+      ) {
+        lastTickMsRef.current = Date.now();
+        return;
+      }
+
+      const now = Date.now();
+      const prevMs = lastTickMsRef.current || now;
+      const elapsedSec = Math.floor((now - prevMs) / 1000);
+      if (elapsedSec <= 0) return;
+      lastTickMsRef.current = prevMs + elapsedSec * 1000;
+
+      const currentSec = sisaDetikRef.current;
+      if (currentSec <= 0) {
+        clearInterval(timer);
+        return;
+      }
+
+      const nextSec = Math.max(0, currentSec - elapsedSec);
+      sisaDetikRef.current = nextSec;
+      setSisaDetik(nextSec);
+
+      if (nextSec <= 0) {
+        clearInterval(timer);
+        handleSubmitUjianRef.current?.(true); // Auto-submit waktu habis
+        return;
+      }
+
+      // Auto-save sisa_detik berkala setiap 60-70 detik (dengan jitter acak agar tidak menembak DB serentak)
+      const curSesiId = sesiSiswaRef.current?.id;
+      if (curSesiId && now - lastSavedTickAtRef.current >= timerSaveIntervalMsRef.current) {
+        lastSavedTickAtRef.current = now;
+        syncSisaDetikToDb(curSesiId, nextSec);
+      }
     }, 1000);
 
-    return () => clearInterval(timer);
-  }, [currentStep, isPaused, isBlocked, sisaDetik]);
+    return () => {
+      clearInterval(timer);
+      // Simpan sisa waktu terakhir saat cleanup (kecuali sudah selesai)
+      const curSesiId = sesiSiswaRef.current?.id;
+      if (curSesiId && sisaDetikRef.current > 0 && !proctorFinishHandledRef.current && !isSubmittingRef.current) {
+        syncSisaDetikToDb(curSesiId, sisaDetikRef.current);
+      }
+    };
+  }, [currentStep, isPaused, isBlocked, settingsUjian?.hentikan_timer, sesiSiswa?.id]);
 
   // Format Timer mm:ss
   const formatTimer = (seconds) => {
@@ -882,7 +2339,7 @@ export default function CbtUjianSiswa() {
         if (isMounted) {
           setScannerError(
             err?.name === 'NotAllowedError'
-              ? 'Akses kamera diblokir. Izinkan kamera di pengaturan browser Anda.'
+              ? 'Akses kamera diblokir. Izinkan kamera di pengaturan browser kamu.'
               : err?.name === 'NotFoundError'
               ? 'Kamera tidak ditemukan. Pastikan perangkat memiliki kamera aktif.'
               : err?.name === 'NotReadableError'
@@ -954,6 +2411,35 @@ export default function CbtUjianSiswa() {
       );
 
       if (isOwner) {
+        // Cek ulang kelayakan keuangan & izin Kepala Sekolah tepat setelah kartu terverifikasi
+        if (currentSiswa?.id) {
+          const eligAfterScan = await checkSiswaCbtExamEligibility(currentSiswa.id, {
+            jadwalId: jadwal?.id || jadwalId,
+            namaUjian: jadwal?.nama_ujian,
+            jenisUjian: jadwal?.jenis_ujian,
+            tanggalUjian: jadwal?.tanggal_ujian,
+          });
+          if (!eligAfterScan.isEligible) {
+            setIsVerifyingCard(false);
+            await Swal.fire({
+              icon: eligAfterScan.reason === 'CHECK_ERROR' ? 'warning' : 'error',
+              title: eligAfterScan.reason === 'CHECK_ERROR' ? 'Gagal Memverifikasi Akses' : 'Akses Ujian Ditolak',
+              text:
+                eligAfterScan.reason === 'CHECK_ERROR'
+                  ? eligAfterScan.errorMessage || 'Tidak dapat memverifikasi status keuangan. Periksa koneksi internet dan coba lagi.'
+                  : `Kartu pelajar terverifikasi, namun administrasi keuangan kamu belum lunas (Sisa tunggakan: Rp ${(eligAfterScan.sisaTunggakan || 0).toLocaleString('id-ID')}) dan tidak ada izin aktif Kepala Sekolah.`,
+              confirmButtonText: 'Kembali ke Jadwal Ujian',
+              confirmButtonColor: '#dc2626',
+              allowOutsideClick: false,
+            });
+            if (eligAfterScan.reason !== 'CHECK_ERROR') {
+              isLeavingSafelyRef.current = true;
+              navigate('/cbt/jadwal-siswa', { replace: true });
+            }
+            return;
+          }
+        }
+
         setIsCardVerified(true);
 
         // Hentikan kamera scanner sebelum berpindah
@@ -980,7 +2466,7 @@ export default function CbtUjianSiswa() {
               </div>
               ${
                 isResumingRef.current
-                  ? '<p class="text-xs font-semibold text-blue-700 mt-2">Sesi ujian Anda yang sedang berlangsung akan langsung dilanjutkan.</p>'
+                  ? '<p class="text-xs font-semibold text-blue-700 mt-2">Sesi ujian kamu yang sedang berlangsung akan langsung dilanjutkan.</p>'
                   : '<p class="text-xs text-gray-500 mt-2">Silakan melanjutkan ke halaman konfirmasi kepesertaan ujian.</p>'
               }
             </div>
@@ -993,7 +2479,6 @@ export default function CbtUjianSiswa() {
         setIsVerifyingCard(false);
 
         if (isResumingRef.current) {
-          // Melanjutkan pengerjaan soal
           if (sesiSiswa?.id && sesiSiswa.status === 'dijeda') {
             await supabase
               .from('cbt_sesi_siswa')
@@ -1013,9 +2498,9 @@ export default function CbtUjianSiswa() {
           title: 'Verifikasi Gagal!',
           html: `
             <div class="text-left space-y-2 mt-2">
-              <p class="text-sm text-gray-800">Kartu yang dipindai <b>BUKAN milik akun Anda</b> (${currentSiswa?.nama || currentSiswa?.nama_lengkap || 'Siswa'}).</p>
+              <p class="text-sm text-gray-800">Kartu yang dipindai <b>BUKAN milik akun kamu</b> (${currentSiswa?.nama || currentSiswa?.nama_lengkap || 'Siswa'}).</p>
               <div class="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
-                Anda tidak diperkenankan mengerjakan ujian dengan kartu pelajar milik peserta lain.
+                Kamu tidak diperkenankan mengerjakan ujian dengan kartu pelajar milik peserta lain.
               </div>
             </div>
           `,
@@ -1039,11 +2524,39 @@ export default function CbtUjianSiswa() {
         Swal.fire({
           icon: 'warning',
           title: 'Verifikasi Diperlukan',
-          text: 'Anda harus memverifikasi kartu pelajar terlebih dahulu sebelum memulai ujian.',
+          text: 'Kamu harus memverifikasi kartu pelajar terlebih dahulu sebelum memulai ujian.',
           confirmButtonColor: '#2a2c87',
         });
         setCurrentStep('scan');
         return;
+      }
+
+      // Validasi ulang pelunasan keuangan & izin Kepala Sekolah tepat sebelum masuk lembar soal
+      if (currentSiswa?.id) {
+        const eligStart = await checkSiswaCbtExamEligibility(currentSiswa.id, {
+          jadwalId: jadwal?.id || jadwalId,
+          namaUjian: jadwal?.nama_ujian,
+          jenisUjian: jadwal?.jenis_ujian,
+          tanggalUjian: jadwal?.tanggal_ujian,
+        });
+        if (!eligStart.isEligible) {
+          await Swal.fire({
+            icon: eligStart.reason === 'CHECK_ERROR' ? 'warning' : 'error',
+            title: eligStart.reason === 'CHECK_ERROR' ? 'Gagal Memverifikasi Akses' : 'Akses Ujian Ditolak',
+            text:
+              eligStart.reason === 'CHECK_ERROR'
+                ? eligStart.errorMessage || 'Tidak dapat memverifikasi status keuangan. Periksa koneksi internet dan coba lagi.'
+                : `Administrasi keuangan kamu belum lunas (Sisa tunggakan: Rp ${(eligStart.sisaTunggakan || 0).toLocaleString('id-ID')}) dan tidak terdapat izin aktif dari Kepala Sekolah.`,
+            confirmButtonText: 'Kembali ke Jadwal Ujian',
+            confirmButtonColor: '#dc2626',
+            allowOutsideClick: false,
+          });
+          if (eligStart.reason !== 'CHECK_ERROR') {
+            isLeavingSafelyRef.current = true;
+            navigate('/cbt/jadwal-siswa', { replace: true });
+          }
+          return;
+        }
       }
 
       // Cek Status Terblokir dari Database Realtime
@@ -1053,6 +2566,18 @@ export default function CbtUjianSiswa() {
         .eq('jadwal_id', jadwalId)
         .eq('siswa_id', currentSiswa.id)
         .maybeSingle();
+
+      if (checkSesi && checkSesi.status === 'selesai') {
+        isLeavingSafelyRef.current = true;
+        Swal.fire({
+          icon: 'info',
+          title: 'Ujian Sudah Selesai',
+          text: 'Status ujian kamu sudah selesai.',
+          timer: 1500,
+          showConfirmButton: false,
+        }).finally(() => navigate('/cbt/jadwal-siswa', { replace: true }));
+        return;
+      }
 
       if (checkSesi && checkSesi.status === 'diblokir') {
         setIsBlocked(true);
@@ -1083,10 +2608,16 @@ export default function CbtUjianSiswa() {
           .single();
 
         if (createErr) throw createErr;
+        lastDbSisaDetikRef.current = initialSeconds;
+        sisaDetikRef.current = initialSeconds;
+        setSisaDetik(initialSeconds);
         setSesiSiswa(newSesi);
       } else {
+        const initialSeconds =
+          typeof checkSesi.sisa_detik === 'number' && checkSesi.sisa_detik > 0
+            ? checkSesi.sisa_detik
+            : (jadwal.durasi_menit || 90) * 60;
         if (checkSesi.status === 'belum_mulai') {
-          const initialSeconds = checkSesi.sisa_detik || (jadwal.durasi_menit || 90) * 60;
           await supabase
             .from('cbt_sesi_siswa')
             .update({
@@ -1098,6 +2629,9 @@ export default function CbtUjianSiswa() {
           checkSesi.status = 'mengerjakan';
           checkSesi.sisa_detik = initialSeconds;
         }
+        lastDbSisaDetikRef.current = initialSeconds;
+        sisaDetikRef.current = initialSeconds;
+        setSisaDetik(initialSeconds);
         setSesiSiswa(checkSesi);
       }
 
@@ -1108,8 +2642,113 @@ export default function CbtUjianSiswa() {
     }
   };
 
-  // Pilih Jawaban
-  const handleSelectAnswer = (soalId, value) => {
+  // Tampilkan peringatan anti-terjemahan/tempel dan catat ke log pengawas (throttled 6 detik)
+  const triggerInputSecurityWarning = (reason, jenisLog = 'terjemahan_keyboard') => {
+    setInputSecurityWarning(reason);
+    if (inputSecurityTimerRef.current) {
+      clearTimeout(inputSecurityTimerRef.current);
+    }
+    inputSecurityTimerRef.current = setTimeout(() => {
+      setInputSecurityWarning('');
+    }, 6500);
+
+    const now = Date.now();
+    const curSesi = sesiSiswaRef.current;
+    if (curSesi?.id && now - lastInputViolationLogAtRef.current >= 6000) {
+      lastInputViolationLogAtRef.current = now;
+      supabase
+        .from('cbt_log_pelanggaran')
+        .insert([
+          {
+            sesi_id: curSesi.id,
+            jenis_pelanggaran: jenisLog,
+            durasi_detik: 0,
+            keterangan: reason,
+          },
+        ])
+        .then(() => {})
+        .catch(() => {});
+    }
+  };
+
+  // Deteksi paksa fitur Terjemahan Otomatis Browser (Google Translate / Edge Translate) saat ujian berlangsung
+  useEffect(() => {
+    if (currentStep !== 'soal' || isBlocked) return;
+
+    const checkBrowserTranslation = () => {
+      const htmlEl = document.documentElement;
+      const isHtmlTranslated =
+        htmlEl.classList.contains('translated-ltr') ||
+        htmlEl.classList.contains('translated-rtl');
+      const cardEl = questionCardRef.current;
+      const hasInjectedFont = Boolean(cardEl && cardEl.querySelector('font'));
+
+      if (isHtmlTranslated || hasInjectedFont) {
+        triggerInputSecurityWarning(
+          'Terdeteksi fitur terjemahan otomatis browser aktif! Matikan fitur terjemahan halaman browser kamu selama ujian berlangsung.',
+          'terjemahan_browser'
+        );
+      }
+    };
+
+    checkBrowserTranslation();
+
+    const observer = new MutationObserver(() => {
+      checkBrowserTranslation();
+    });
+
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'lang'],
+    });
+    if (questionCardRef.current) {
+      observer.observe(questionCardRef.current, {
+        childList: true,
+        subtree: true,
+      });
+    }
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [currentStep, isBlocked, currentIndex]);
+
+  const clearPendingAnswerSyncs = () => {
+    Object.values(answerSyncTimersRef.current || {}).forEach((t) => clearTimeout(t));
+    answerSyncTimersRef.current = {};
+    pendingAnswerSyncRef.current = {};
+  };
+
+  const flushPendingAnswerSyncs = () => {
+    const entries = Object.values(pendingAnswerSyncRef.current || {});
+    clearPendingAnswerSyncs();
+    if (entries.length === 0 || isSubmittingRef.current) return;
+    supabase
+      .from('cbt_jawaban_siswa')
+      .upsert(entries, { onConflict: 'sesi_id,soal_id' })
+      .then(() => {})
+      .catch(() => {});
+  };
+
+  // Flush sisa ketikan teks tertunda saat berpindah nomor soal & bersihkan timer saat unmount
+  useEffect(() => {
+    flushPendingAnswerSyncs();
+  }, [currentIndex]);
+
+  useEffect(() => {
+    return () => {
+      flushPendingAnswerSyncs();
+      if (inputSecurityTimerRef.current) {
+        clearTimeout(inputSecurityTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Pilih Jawaban (PG langsung sync; ketikan Isian/Esai di-debounce 800ms agar hemat >90% request DB)
+  const handleSelectAnswer = (soalId, value, options = {}) => {
+    const useDebounce = Boolean(options?.debounce);
+    const activeSesiId = sesiSiswaRef.current?.id || sesiSiswa?.id;
+
     setJawabanState((prev) => {
       const updated = {
         ...prev,
@@ -1119,21 +2758,113 @@ export default function CbtUjianSiswa() {
         },
       };
 
-      // Sync ke DB
-      if (sesiSiswa?.id) {
-        supabase.from('cbt_jawaban_siswa').upsert(
-          {
-            sesi_id: sesiSiswa.id,
-            soal_id: soalId,
-            jawaban_siswa: value,
-            is_ragu: updated[soalId]?.isRagu || false,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'sesi_id, soal_id' }
-        );
+      // 1. Backup lokal instan (0ms) & auto-sync DB hanya jika Mode Berkelanjutan aktif
+      if (activeSesiId && activeBankModeBerkelanjutanRef.current) {
+        try {
+          localStorage.setItem(`cbt_answers_web_${activeSesiId}`, JSON.stringify(updated));
+        } catch (_e) {}
+
+        const rowPayload = {
+          sesi_id: activeSesiId,
+          soal_id: soalId,
+          jawaban_siswa: value,
+          is_ragu: updated[soalId]?.isRagu || false,
+          updated_at: new Date().toISOString(),
+        };
+
+        // 2. Sync ke DB (Debounce 800ms untuk ketikan teks, langsung untuk PG)
+        if (useDebounce) {
+          pendingAnswerSyncRef.current[soalId] = rowPayload;
+          if (answerSyncTimersRef.current[soalId]) {
+            clearTimeout(answerSyncTimersRef.current[soalId]);
+          }
+          answerSyncTimersRef.current[soalId] = setTimeout(() => {
+            const payloadToSend = pendingAnswerSyncRef.current[soalId];
+            delete pendingAnswerSyncRef.current[soalId];
+            delete answerSyncTimersRef.current[soalId];
+            if (payloadToSend && !isSubmittingRef.current) {
+              supabase
+                .from('cbt_jawaban_siswa')
+                .upsert(payloadToSend, { onConflict: 'sesi_id,soal_id' })
+                .then(() => {})
+                .catch(() => {});
+            }
+          }, 800);
+        } else {
+          if (answerSyncTimersRef.current[soalId]) {
+            clearTimeout(answerSyncTimersRef.current[soalId]);
+            delete answerSyncTimersRef.current[soalId];
+            delete pendingAnswerSyncRef.current[soalId];
+          }
+          supabase
+            .from('cbt_jawaban_siswa')
+            .upsert(rowPayload, { onConflict: 'sesi_id,soal_id' })
+            .then(() => {})
+            .catch(() => {});
+        }
       }
       return updated;
     });
+  };
+
+  // Handler teks jawaban dengan proteksi deteksi suntikan terjemahan / clipboard burst + batas kata Jawaban Singkat + debounce DB 800ms
+  const handleGuardedTextAnswer = (soalId, nextValue) => {
+    const prevValue = jawabanState[soalId]?.jawaban || '';
+    const check = evaluateTextInputBurst(prevValue, nextValue);
+    if (check.blocked) {
+      triggerInputSecurityWarning(check.reason, 'terjemahan_keyboard');
+      return;
+    }
+    const targetSoal = soalList.find((s) => String(s.id) === String(soalId));
+    let finalText = nextValue;
+    if (targetSoal?.jenis_soal === 'isian') {
+      const policy = resolveSoalPolicySettings(settingsUjianRef.current || settingsUjian);
+      const limited = enforceMaxWordsInput(nextValue, policy.maxIsianWords);
+      finalText = limited.text;
+    }
+    handleSelectAnswer(soalId, finalText, { debounce: true });
+  };
+
+  // Handler tombol dari Keyboard Aman internal aplikasi (terpercaya, sadar posisi kursor, batas kata Jawaban Singkat, & debounce DB 800ms)
+  const handleSecureKeyboardAction = (action) => {
+    const soal = soalList[currentIndex];
+    if (!soal) return;
+    const prevValue = jawabanState[soal.id]?.jawaban || '';
+    const inputEl = answerInputRef.current;
+    const selection =
+      inputEl && typeof inputEl.selectionStart === 'number'
+        ? {
+            start: inputEl.selectionStart,
+            end: typeof inputEl.selectionEnd === 'number' ? inputEl.selectionEnd : inputEl.selectionStart,
+          }
+        : null;
+
+    const { nextText, nextSelection } = applySecureKeyAction(
+      prevValue,
+      selection,
+      action,
+      soal.jenis_soal === 'esai'
+    );
+    let finalText = nextText;
+    let finalSel = nextSelection;
+    if (soal.jenis_soal === 'isian') {
+      const policy = resolveSoalPolicySettings(settingsUjianRef.current || settingsUjian);
+      const limited = enforceMaxWordsInput(nextText, policy.maxIsianWords);
+      if (limited.exceeded) {
+        finalText = limited.text;
+        finalSel = { start: finalText.length, end: finalText.length };
+      }
+    }
+    handleSelectAnswer(soal.id, finalText, { debounce: true });
+
+    if (inputEl && typeof inputEl.setSelectionRange === 'function') {
+      requestAnimationFrame(() => {
+        try {
+          inputEl.focus();
+          inputEl.setSelectionRange(finalSel.start, finalSel.end);
+        } catch (_e) {}
+      });
+    }
   };
 
   // Toggle Ragu-ragu
@@ -1148,7 +2879,7 @@ export default function CbtUjianSiswa() {
         },
       };
 
-      if (sesiSiswa?.id) {
+      if (sesiSiswa?.id && activeBankModeBerkelanjutanRef.current) {
         supabase.from('cbt_jawaban_siswa').upsert(
           {
             sesi_id: sesiSiswa.id,
@@ -1169,15 +2900,17 @@ export default function CbtUjianSiswa() {
     const nextPause = !isPaused;
     setIsPaused(nextPause);
     if (sesiSiswa?.id) {
+      const currentRem = Math.max(0, Math.floor(sisaDetikRef.current || 0));
+      lastDbSisaDetikRef.current = currentRem;
       await supabase
         .from('cbt_sesi_siswa')
-        .update({ status: nextPause ? 'dijeda' : 'mengerjakan' })
+        .update({ status: nextPause ? 'dijeda' : 'mengerjakan', sisa_detik: currentRem })
         .eq('id', sesiSiswa.id);
     }
   };
 
   // Submit Ujian
-  const handleSubmitUjian = async (isAuto = false) => {
+  const handleSubmitUjian = async (isAuto = false, confirmedWithSignature = false) => {
     if (!isAuto) {
       // Periksa apakah masih ada soal yang ditandai ragu-ragu
       const hasRagu = Object.values(jawabanState).some(item => item?.isRagu);
@@ -1185,21 +2918,19 @@ export default function CbtUjianSiswa() {
         Swal.fire({
           icon: 'warning',
           title: 'Masih Ada Soal Ragu-Ragu!',
-          text: 'Anda masih memiliki butir soal yang ditandai ragu-ragu. Harap periksa dan hilangkan tanda centang ragu-ragu sebelum mengumpulkan ujian.',
+          text: 'Kamu masih memiliki butir soal yang ditandai ragu-ragu. Harap periksa dan hilangkan tanda centang ragu-ragu sebelum mengumpulkan ujian.',
           confirmButtonColor: '#d97706',
         });
         return;
       }
 
-      // Validasi waktu tombol selesai jika tombol ditekan dari header sebelum batas waktu dan belum mencapai butir soal terakhir
-      const menitBerjalan = ((jadwal.durasi_menit * 60) - sisaDetik) / 60;
-      const batasMenitTerakhir = settingsUjian?.tampilkan_tombol_selesai_menit ?? 0;
-      const minimalMenit = jadwal.durasi_menit - batasMenitTerakhir;
-
-      if (batasMenitTerakhir > 0 && menitBerjalan < minimalMenit && currentIndex < soalList.length - 1) {
+      // Validasi waktu kemunculan tombol selesai (tampilkan_tombol_selesai_menit: N menit terakhir; 0 = selalu aktif)
+      const batasMenitTerakhir = Number(settingsUjianRef.current?.tampilkan_tombol_selesai_menit ?? 15);
+      if (batasMenitTerakhir > 0 && sisaDetik > batasMenitTerakhir * 60) {
+        const sisaTungguMenit = Math.max(1, Math.ceil((sisaDetik - batasMenitTerakhir * 60) / 60));
         Swal.fire({
           title: 'Belum Waktunya Selesai',
-          text: `Tombol selesai baru dapat digunakan pada ${batasMenitTerakhir} menit terakhir ujian.`,
+          text: `Tombol selesai baru diizinkan aktif pada ${batasMenitTerakhir} menit terakhir ujian (sekitar ${sisaTungguMenit} menit lagi).`,
           icon: 'info',
           confirmButtonColor: '#2a2c87',
         });
@@ -1214,15 +2945,15 @@ export default function CbtUjianSiswa() {
       const belumTerisi = totalSoal - terisiCount;
 
 
-      if (belumTerisi > 0) {
+      if (activeBankWajibDijawabRef.current && belumTerisi > 0) {
         Swal.fire({
           title: 'Soal Belum Selesai!',
           html: `
             <div style="font-size: 13.5px; color: #475569; margin-top: 8px; line-height: 1.5;">
               <div style="color: #e11d48; font-weight: bold; font-size: 15px; margin-bottom: 8px;">
-                Masih ada ${belumTerisi} dari ${totalSoal} butir soal yang belum Anda kerjakan!
+                Masih ada ${belumTerisi} dari ${totalSoal} butir soal yang belum kamu kerjakan!
               </div>
-              <div>Anda <b>wajib menjawab seluruh butir soal</b> sebelum dapat mengumpulkan ujian ini. Silakan periksa kembali lembar ujian Anda.</div>
+              <div>Kamu <b>wajib menjawab seluruh butir soal</b> sebelum dapat mengumpulkan ujian ini. Silakan periksa kembali lembar ujian kamu.</div>
             </div>
           `,
           icon: 'warning',
@@ -1232,32 +2963,58 @@ export default function CbtUjianSiswa() {
         return;
       }
 
-      const confirm = await Swal.fire({
-        title: 'Kumpulkan Ujian Sekarang?',
-        html: `
-          <div style="font-size: 13px; color: #475569; margin-top: 8px;">
-            <div style="color: #10b981; font-weight: bold; margin-bottom: 8px;">Seluruh butir soal telah berhasil Anda jawab!</div>
-            <div>Apakah Anda yakin ingin mengakhiri sesi dan mengumpulkan lembar jawaban ini?</div>
-          </div>
-        `,
-        icon: 'question',
-        showCancelButton: true,
-        confirmButtonText: 'Ya, Kumpulkan Ujian',
-        cancelButtonText: 'Periksa Kembali',
-        confirmButtonColor: '#10b981',
-      });
-      if (!confirm.isConfirmed) return;
+      // Item 3: Semua soal sudah dijawab & tidak ada ragu -> Buka Pop-up Pernyataan & Tanda Tangan Siswa
+      if (!isAuto && !confirmedWithSignature) {
+        setStudentStatementChecked(false);
+        setStudentSignDataUrl('');
+        setIsFinishSignModalOpen(true);
+        return;
+      }
     }
 
+    if (isSubmittingRef.current) return;
+    const activeSesi = sesiSiswaRef.current || sesiSiswa;
+    if (!activeSesi?.id) return;
+
+    // Batalkan seluruh antrean auto-save ketikan agar tidak menimpa hasil koreksi final
+    clearPendingAnswerSyncs();
+
+    setIsFinishSignModalOpen(false);
+    isLeavingSafelyRef.current = true;
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     Swal.fire({
       title: 'Menyimpan & Mengoreksi...',
-      text: 'Sistem sedang memproses hasil penilaian otomatis...',
+      text: 'Sistem sedang memproses hasil penilaian otomatis & daftar hadir...',
       allowOutsideClick: false,
       didOpen: () => Swal.showLoading(),
     });
 
     try {
+      // Jeda acak ringan (0 - 2,8 detik) khusus auto-submit serentak agar 113+ siswa tidak menembak DB di milidetik sama
+      if (isAuto) {
+        const jitterMs = Math.floor(Math.random() * 2800);
+        await new Promise((r) => setTimeout(r, jitterMs));
+      }
+
+      // Simpan Tanda Tangan Daftar Hadir Siswa jika tersedia (dengan retry)
+      if (activeSesi.id && studentSignDataUrl) {
+        try {
+          await runSupabaseMutationWithRetry(
+            () =>
+              supabase.from('cbt_log_pelanggaran').insert([
+                {
+                  sesi_id: activeSesi.id,
+                  jenis_pelanggaran: 'tanda_tangan_hadir_siswa',
+                  durasi_detik: 0,
+                  keterangan: studentSignDataUrl,
+                },
+              ]),
+            2
+          );
+        } catch (_signErr) {}
+      }
+
       let totalSkorPG = 0;
       let maxBobotPG = 0;
       let countPG = 0;
@@ -1269,78 +3026,130 @@ export default function CbtUjianSiswa() {
       let totalSkorEsai = 0;
       let maxBobotEsai = 0;
       let countEsai = 0;
+      const wrongNumbers = [];
+      const upsertRows = [];
+      const nowIso = new Date().toISOString();
 
+      // Kumpulkan seluruh butir Jawaban Singkat ('isian') & Esai ('esai') untuk 1x batch koreksi AI Semantik
+      const aiBatchItems = [];
       for (const soal of soalList) {
+        if (soal.jenis_soal === 'isian' || soal.jenis_soal === 'esai') {
+          aiBatchItems.push({
+            itemId: String(soal.id),
+            soalId: soal.id,
+            jenisSoal: soal.jenis_soal,
+            questionText: soal.pertanyaan || '',
+            keyAnswer: soal.kunci_jawaban || '',
+            rubricText: soal.rubrik_esai || '',
+            studentAnswer: jawabanState[soal.id]?.jawaban || '',
+            maxScore: parseFloat(soal.bobot_nilai || 1),
+          });
+        }
+      }
+
+      const aiBatchRes =
+        aiBatchItems.length > 0
+          ? await evaluateAnswersBatchWithAI(aiBatchItems, {
+              timeoutMs: 12000,
+              subjectName: jadwal?.data_mapel?.nama_mapel || jadwal?.nama_ujian || '',
+            })
+          : null;
+
+      for (let idx = 0; idx < soalList.length; idx++) {
+        const soal = soalList[idx];
+        const displayNomor = idx + 1;
         const userAns = jawabanState[soal.id]?.jawaban || '';
         const bobot = parseFloat(soal.bobot_nilai || 1);
 
         if (soal.jenis_soal === 'pg') {
           countPG++;
           maxBobotPG += bobot;
-          const isBenar = String(userAns).trim() === String(soal.kunci_jawaban).trim();
+          const isBenar =
+            String(userAns).trim() !== '' &&
+            String(userAns).trim().toUpperCase() === String(soal.kunci_jawaban || '').trim().toUpperCase();
           const skor = isBenar ? bobot : 0;
           totalSkorPG += skor;
+          if (!isBenar) wrongNumbers.push(displayNomor);
 
-          await supabase.from('cbt_jawaban_siswa').upsert(
-            {
-              sesi_id: sesiSiswa.id,
-              soal_id: soal.id,
-              jawaban_siswa: userAns,
-              is_benar: isBenar,
-              skor_final_guru: skor,
-              status_koreksi: 'otomatis_ai',
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'sesi_id, soal_id' }
-          );
+          upsertRows.push({
+            sesi_id: activeSesi.id,
+            soal_id: soal.id,
+            jawaban_siswa: userAns,
+            is_benar: isBenar,
+            skor_ai: skor,
+            feedback_ai: null,
+            skor_final_guru: skor,
+            status_koreksi: 'otomatis_ai',
+            updated_at: nowIso,
+          });
         } else if (soal.jenis_soal === 'isian') {
           countIsian++;
           maxBobotIsian += bobot;
-          const evalRes = evaluateShortAnswer(userAns, soal.kunci_jawaban, bobot);
+          const evalRes =
+            aiBatchRes?.resultsMap?.get(String(soal.id)) ||
+            evaluateShortAnswer(userAns, soal.kunci_jawaban, bobot);
           totalSkorIsian += evalRes.score;
+          if (!evalRes.isCorrect) wrongNumbers.push(displayNomor);
 
-          await supabase.from('cbt_jawaban_siswa').upsert(
-            {
-              sesi_id: sesiSiswa.id,
-              soal_id: soal.id,
-              jawaban_siswa: userAns,
-              is_benar: evalRes.isCorrect,
-              skor_ai: evalRes.score,
-              skor_final_guru: evalRes.score,
-              status_koreksi: 'otomatis_ai',
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'sesi_id, soal_id' }
-          );
+          upsertRows.push({
+            sesi_id: activeSesi.id,
+            soal_id: soal.id,
+            jawaban_siswa: userAns,
+            is_benar: evalRes.isCorrect,
+            skor_ai: evalRes.score,
+            feedback_ai: evalRes.feedback || null,
+            skor_final_guru: evalRes.score,
+            status_koreksi: 'otomatis_ai',
+            updated_at: nowIso,
+          });
         } else if (soal.jenis_soal === 'esai') {
           countEsai++;
           maxBobotEsai += bobot;
-          const evalRes = await evaluateEssayWithAI({
-            questionText: soal.pertanyaan,
-            rubricText: soal.rubrik_esai,
-            studentAnswer: userAns,
-            maxScore: bobot,
-          });
+          const evalRes =
+            aiBatchRes?.resultsMap?.get(String(soal.id)) ||
+            evaluateEssayLocalFallback({
+              rubricText: soal.rubrik_esai,
+              studentAnswer: userAns,
+              maxScore: bobot,
+            });
           totalSkorEsai += evalRes.score;
+          const isEsaiCukup =
+            typeof evalRes.isCorrect === 'boolean'
+              ? evalRes.isCorrect
+              : Number(evalRes.score || 0) >= bobot * 0.6;
+          if (!isEsaiCukup) wrongNumbers.push(displayNomor);
 
-          await supabase.from('cbt_jawaban_siswa').upsert(
-            {
-              sesi_id: sesiSiswa.id,
-              soal_id: soal.id,
-              jawaban_siswa: userAns,
-              skor_ai: evalRes.score,
-              feedback_ai: evalRes.feedback,
-              skor_final_guru: evalRes.score,
-              status_koreksi: 'otomatis_ai',
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'sesi_id, soal_id' }
-          );
+          upsertRows.push({
+            sesi_id: activeSesi.id,
+            soal_id: soal.id,
+            jawaban_siswa: userAns,
+            is_benar: isEsaiCukup,
+            skor_ai: evalRes.score,
+            feedback_ai: evalRes.feedback || null,
+            skor_final_guru: evalRes.score,
+            status_koreksi: 'otomatis_ai',
+            updated_at: nowIso,
+          });
         }
       }
 
-      // Hitung nilai akhir dengan pemisahan jenis soal dan skema konversi
-      const skema = jadwal?.skema_konversi || jadwal?.cbt_bank_soal?.skema_konversi || 'asli';
+      // 1x Bulk Upsert untuk seluruh jawaban (40x lebih ringan saat 113+ siswa submit serentak!) + Auto-Retry 3x
+      if (upsertRows.length > 0) {
+        await runSupabaseMutationWithRetry(
+          () =>
+            supabase
+              .from('cbt_jawaban_siswa')
+              .upsert(upsertRows, { onConflict: 'sesi_id,soal_id' }),
+          3
+        );
+      }
+
+      // Hitung nilai akhir dengan pemisahan jenis soal dan skema konversi (prioritas Bank Soal siswa)
+      const skema = resolveCbtSkemaKonversi({
+        bankSkema: activeBankSkemaRef.current,
+        jadwalBankSkema: jadwal?.cbt_bank_soal?.skema_konversi,
+        jadwalSkema: jadwal?.skema_konversi,
+      });
       const scoreResult = calculateCbtFinalScore({
         skorPg: totalSkorPG,
         maxBobotPg: maxBobotPG,
@@ -1360,42 +3169,155 @@ export default function CbtUjianSiswa() {
 
       const finalNilai = scoreResult.finalScore;
 
-      await supabase
-        .from('cbt_sesi_siswa')
-        .update({
-          status: 'selesai',
-          waktu_selesai: new Date().toISOString(),
-          sisa_detik: 0,
-          skor_pg: totalSkorPG,
-          skor_isian: totalSkorIsian,
-          skor_esai: totalSkorEsai,
-          nilai_akhir: finalNilai,
-        })
-        .eq('id', sesiSiswa.id);
+      // Update status sesi selesai dengan Auto-Retry 3x
+      await runSupabaseMutationWithRetry(
+        () =>
+          supabase
+            .from('cbt_sesi_siswa')
+            .update({
+              status: 'selesai',
+              waktu_selesai: new Date().toISOString(),
+              sisa_detik: 0,
+              skor_pg: totalSkorPG,
+              skor_isian: totalSkorIsian,
+              skor_esai: totalSkorEsai,
+              nilai_akhir: finalNilai,
+            })
+            .eq('id', activeSesi.id),
+        3
+      );
+
+      // Bersihkan backup lokal HANYA setelah server memastikan status selesai tersimpan
+      try {
+        localStorage.removeItem(`cbt_answers_web_${activeSesi.id}`);
+      } catch (_e) {}
+
+      const curSet = settingsUjianRef.current || settingsUjian || DEFAULT_PENGATURAN_UJIAN;
+      let rankSummary = null;
+      if (curSet.tampilkan_ranking && jadwalId) {
+        try {
+          const [{ data: finishedRows }, { data: allKelasRows }] = await Promise.all([
+            supabase
+              .from('cbt_sesi_siswa')
+              .select('siswa_id, nilai_akhir')
+              .eq('jadwal_id', jadwalId)
+              .eq('status', 'selesai'),
+            supabase.from('data_kelas').select('id, nama_kelas, tingkat'),
+          ]);
+          const rows = finishedRows || [];
+          const pIds = Array.from(new Set(rows.map((r) => r.siswa_id).filter(Boolean)));
+          const participantMetaMap = new Map();
+          if (pIds.length > 0) {
+            const { data: pSiswa } = await supabase
+              .from('data_siswa')
+              .select('id, kelas, status_keaktifan')
+              .in('id', pIds);
+            (pSiswa || []).forEach((s) =>
+              participantMetaMap.set(String(s.id), {
+                kelas: (s.kelas || '').trim(),
+                aktif: isActiveStudentRow(s),
+              })
+            );
+          }
+          rankSummary = computeStudentExamRanks({
+            mySiswaId: currentSiswa?.id,
+            myScore: Number(finalNilai ?? 0),
+            myKelasNama: currentSiswa?.kelas,
+            jadwalKelasId: jadwal?.kelas_id ?? null,
+            finishedRows: rows,
+            participantMetaMap,
+            allKelasRows: allKelasRows || [],
+          });
+        } catch (_rankErr) {}
+      }
+
+      const summaryBlocks = [];
+      if (curSet.tampilkan_hasil) {
+        summaryBlocks.push(`
+          <div style="background:#ecfdf5;border:1px solid #86efac;border-radius:14px;padding:12px 16px;margin-top:10px;">
+            <div style="font-size:11px;font-weight:800;color:#15803d;text-transform:uppercase;">Nilai Akhir Kamu</div>
+            <div style="font-size:28px;font-weight:900;color:#14532d;line-height:1.2;margin-top:2px;">${Number(finalNilai).toFixed(1)}</div>
+          </div>
+        `);
+      }
+      if (curSet.tampilkan_ranking && rankSummary) {
+        summaryBlocks.push(`
+          <div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:14px;padding:10px 14px;margin-top:8px;">
+            <div style="font-size:11px;font-weight:800;color:#b45309;text-transform:uppercase;">Peringkat Rombel (${rankSummary.rombelLabel})</div>
+            <div style="font-size:16px;font-weight:900;color:#78350f;margin-top:2px;">Peringkat #${rankSummary.rombelRank} dari ${rankSummary.rombelTotal} siswa</div>
+          </div>
+        `);
+        if (rankSummary.angkatanRank !== null) {
+          summaryBlocks.push(`
+            <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:14px;padding:10px 14px;margin-top:8px;">
+              <div style="font-size:11px;font-weight:800;color:#3730a3;text-transform:uppercase;">Peringkat ${rankSummary.angkatanLabel}</div>
+              <div style="font-size:16px;font-weight:900;color:#1e1b4b;margin-top:2px;">Peringkat #${rankSummary.angkatanRank} dari ${rankSummary.angkatanTotal} siswa</div>
+            </div>
+          `);
+        }
+      }
+      if (curSet.tampilkan_kesalahan) {
+        const salahHtml =
+          wrongNumbers.length > 0
+            ? `<div style="font-size:12px;font-weight:700;color:#991b1b;margin-top:4px;">Nomor Soal Salah (${wrongNumbers.length} butir): No. ${wrongNumbers.join(', ')}</div>`
+            : `<div style="font-size:12px;font-weight:700;color:#15803d;margin-top:4px;">Tidak ada jawaban yang salah (Sempurna!).</div>`;
+        summaryBlocks.push(`
+          <div style="background:${wrongNumbers.length > 0 ? '#fef2f2' : '#ecfdf5'};border:1px solid ${wrongNumbers.length > 0 ? '#fecaca' : '#a7f3d0'};border-radius:14px;padding:10px 14px;margin-top:8px;text-align:left;">
+            <div style="font-size:11px;font-weight:800;color:${wrongNumbers.length > 0 ? '#b91c1c' : '#15803d'};text-transform:uppercase;">Evaluasi Butir Soal</div>
+            ${salahHtml}
+          </div>
+        `);
+      }
 
       Swal.fire({
         icon: 'success',
         title: 'Ujian Berhasil Dikumpulkan',
-        text: settingsUjian?.tampilkan_hasil
-          ? `Nilai Ujian Anda: ${finalNilai}`
-          : 'Jawaban Anda telah tersimpan dengan aman di server sekolah.',
+        html: `
+          <div style="font-size:13px;color:#475569;">
+            Jawaban Kamu telah tersimpan dengan aman di server sekolah.
+            ${summaryBlocks.join('')}
+          </div>
+        `,
+        confirmButtonText: 'Kembali ke Jadwal',
         confirmButtonColor: '#2a2c87',
+        allowOutsideClick: false,
       }).then(() => {
         navigate('/cbt/jadwal-siswa');
       });
     } catch (e) {
       console.error(e);
-      Swal.fire('Error', 'Gagal mengumpulkan ujian. Silakan hubungi pengawas.', 'error');
+      isLeavingSafelyRef.current = false;
+      isSubmittingRef.current = false;
+      Swal.fire(
+        'Koneksi Padat / Terputus',
+        'Gagal mengirim jawaban ke server setelah 3 kali percobaan. Jangan khawatir, seluruh jawaban kamu tetap aman tersimpan di perangkat ini. Tunggu beberapa detik lalu tekan Kumpulkan Ujian kembali atau hubungi pengawas.',
+        'error'
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
+  handleSubmitUjianRef.current = handleSubmitUjian;
 
   // Periksa Status Blokir Secara Manual dari Server
   const handleCheckBlockStatus = async () => {
     const curSesi = sesiSiswaRef.current;
     if (!curSesi?.id) return;
     try {
+      // Jika pemblokiran lokal belum sempat tersinkron ke DB, tuntaskan sinkron dulu agar status lama DB tidak membuka blokir
+      if (pendingBlockSyncRef.current) {
+        await flushPendingBlockSyncRef.current?.();
+        if (pendingBlockSyncRef.current || isBlockedRef.current) {
+          Swal.fire({
+            icon: 'warning',
+            title: 'Status Masih Terblokir',
+            text: 'Akses ujian kamu saat ini masih diblokir oleh sistem/pengawas. Silakan hubungi pengawas ruang.',
+            confirmButtonColor: '#e11d48',
+          });
+          return;
+        }
+      }
+
       const { data: latestSesi, error } = await supabase
         .from('cbt_sesi_siswa')
         .select('*')
@@ -1406,13 +3328,21 @@ export default function CbtUjianSiswa() {
 
       if (latestSesi) {
         setSesiSiswa(latestSesi);
-        if (latestSesi.status === 'mengerjakan') {
+        if (latestSesi.status === 'selesai') {
+          handleProctorFinishRedirect();
+          return;
+        } else if (latestSesi.status === 'mengerjakan') {
+          pendingBlockSyncRef.current = null;
+          clearPendingBlockLocal(curSesi.id);
           setIsBlocked(false);
+          isBlockedRef.current = false;
           setIsPaused(false);
+          setBlockedAtMs(null);
+          setBlockCountdownSec(null);
           Swal.fire({
             icon: 'success',
             title: 'Blokir Telah Dibuka!',
-            text: 'Pengawas telah membuka akses ujian Anda. Silakan lanjutkan pengerjaan.',
+            text: 'Pengawas telah membuka akses ujian kamu. Silakan lanjutkan pengerjaan.',
             timer: 2000,
             showConfirmButton: false,
           });
@@ -1420,7 +3350,7 @@ export default function CbtUjianSiswa() {
           Swal.fire({
             icon: 'warning',
             title: 'Status Masih Terblokir',
-            text: 'Akses ujian Anda saat ini masih diblokir oleh pengawas. Silakan hubungi pengawas ruang.',
+            text: 'Akses ujian kamu saat ini masih diblokir oleh pengawas. Silakan hubungi pengawas ruang.',
             confirmButtonColor: '#e11d48',
           });
         }
@@ -1480,9 +3410,22 @@ export default function CbtUjianSiswa() {
             <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight mb-2">
               Kamu Terblokir
             </h2>
-            <p className="text-sm font-semibold text-rose-300 mb-6 leading-relaxed">
+            <p className="text-sm font-semibold text-rose-300 mb-4 leading-relaxed">
               Kamu terblokir, silahkan hubungi pengawas.
             </p>
+
+            {/* Info Penyebab Pemblokiran & Hitungan Blokir (1 & 2) */}
+            <div className="bg-rose-950/70 border border-rose-500/40 rounded-2xl p-3.5 text-left mb-5 space-y-1.5">
+              <p className="text-[11px] font-black uppercase tracking-wider text-rose-300">
+                Penyebab Pemblokiran:
+              </p>
+              <p className="text-xs font-semibold text-white leading-relaxed">
+                {blockReason || 'Terdeteksi pelanggaran keamanan ujian atau diblokir oleh Pengawas Ruang.'}
+              </p>
+              <p className="text-[11px] text-amber-300 font-bold pt-1 border-t border-rose-500/20">
+                Riwayat Pemblokiran: ke-{Math.max(1, blockCount)} dari 3 (Pemblokiran ke-4 akan langsung menyelesaikan ujian kamu).
+              </p>
+            </div>
 
             {/* Card Info Siswa & Ujian */}
             <div className="bg-slate-950/70 rounded-2xl p-4 border border-white/10 text-left space-y-2 mb-6">
@@ -1504,6 +3447,21 @@ export default function CbtUjianSiswa() {
               </div>
             </div>
 
+            {/* Hitung Mundur Buka Blokir Otomatis (durasi_blokir_menit) */}
+            {Number(settingsUjian?.durasi_blokir_menit ?? 5) > 0 && blockCountdownSec !== null && blockCount < 4 && (
+              <div className="bg-amber-500/15 border border-amber-400/40 rounded-2xl px-4 py-3 mb-5">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                  Pembukaan Blokir Otomatis Dalam
+                </p>
+                <p className="text-2xl font-black font-mono text-amber-200 tracking-wider mt-0.5">
+                  {formatTimer(blockCountdownSec)}
+                </p>
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  Atau hubungi pengawas ruang untuk pembukaan lebih cepat.
+                </p>
+              </div>
+            )}
+
             {/* Live Polling / Realtime Indicator */}
             <div className="bg-slate-800/60 rounded-xl px-4 py-2.5 border border-white/5 flex items-center justify-center gap-2.5 text-xs text-slate-300 mb-5">
               <RefreshCw size={13} className="animate-spin text-rose-400" />
@@ -1522,7 +3480,10 @@ export default function CbtUjianSiswa() {
               </button>
               <button
                 type="button"
-                onClick={() => navigate('/cbt/jadwal-siswa')}
+                onClick={() => {
+                  isLeavingSafelyRef.current = true;
+                  navigate('/cbt/jadwal-siswa');
+                }}
                 className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white text-xs font-bold transition flex items-center justify-center gap-2 border border-white/10"
               >
                 <LogOut size={14} />
@@ -1623,7 +3584,7 @@ export default function CbtUjianSiswa() {
                 Ketentuan Verifikasi Kartu Pelajar:
               </div>
               <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-300 leading-relaxed">
-                <li>Tunjukkan barcode / QR Code pada <b>Kartu Pelajar Fisik</b> Anda ke depan kamera.</li>
+                <li>Tunjukkan barcode / QR Code pada <b>Kartu Pelajar Fisik</b> kamu ke depan kamera.</li>
                 <li>Posisikan kartu agar tidak terkena pantulan cahaya lampu atau silau.</li>
                 <li>Sistem mencocokkan identitas kartu secara otomatis demi memastikan integritas ujian.</li>
                 <li><b className="text-red-400">Dilarang menggunakan kartu pelajar milik peserta lain.</b></li>
@@ -1880,91 +3841,423 @@ export default function CbtUjianSiswa() {
   const currentAnswer = jawabanState[currentSoal?.id]?.jawaban || '';
   const currentIsRagu = jawabanState[currentSoal?.id]?.isRagu || false;
 
-  // Cek apakah tombol selesai diizinkan aktif
-  const menitBerjalan = ((jadwal.durasi_menit * 60) - sisaDetik) / 60;
-  const minimalMenitTombolSelesai = jadwal.durasi_menit - (settingsUjian?.tampilkan_tombol_selesai_menit ?? 15);
-  const isTombolSelesaiAktif = menitBerjalan >= minimalMenitTombolSelesai;
+  // Cek apakah tombol selesai diizinkan aktif (tampilkan_tombol_selesai_menit: N menit terakhir; 0 = selalu aktif)
+  const batasMenitTombolSelesai = Number(settingsUjian?.tampilkan_tombol_selesai_menit ?? 15);
+  const isTombolSelesaiAktif = batasMenitTombolSelesai <= 0 || sisaDetik <= batasMenitTombolSelesai * 60;
+  const isTimerPausedGlobal = Boolean(settingsUjian?.hentikan_timer);
+  const isSecureKeyboardActive = Boolean(
+    settingsUjian?.gunakan_keyboard_aman || activeBankKeyboardAman
+  );
+  const mapelNameForKeyboard = String(jadwal?.data_mapel?.nama_mapel || jadwal?.nama_ujian || '');
+  const defaultSecureKeyboardLang = /bahasa\s*arab|b\.\s*arab|nahwu|shorof|sharaf|tahsin/i.test(
+    mapelNameForKeyboard
+  )
+    ? 'arabic'
+    : 'latin';
+
+  const isSecureKeyboardVisibleForCurrentSoal = Boolean(
+    isSecureKeyboardActive &&
+      currentSoal &&
+      (currentSoal.jenis_soal === 'isian' || currentSoal.jenis_soal === 'esai')
+  );
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col justify-between font-sans select-none relative">
-      {/* HEADER STICKY */}
-      <header className="sticky top-0 z-30 bg-white border-b border-gray-200 shadow-sm px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-primary text-white flex items-center justify-center font-black text-sm">
+    <div
+      translate="no"
+      className="notranslate cbt-exam-shell bg-slate-100 font-sans select-none relative"
+    >
+      {/* Pop-up Pesan dari Pengawas Ruang (Tengah Layar, Tombol Mengerti di Bawah, Auto-Tutup 10 Detik) */}
+      {proctorMessage && (
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+          <div className="w-full max-w-md bg-white border-2 border-amber-400 rounded-2xl shadow-2xl overflow-hidden animate-in zoom-in-95">
+            <div className="bg-amber-500 text-white px-5 py-3.5 flex items-center gap-2.5">
+              <AlertTriangle size={20} className="shrink-0" />
+              <div className="flex-1">
+                <p className="text-xs font-black uppercase tracking-wider">
+                  Pesan dari Pengawas Ruang
+                </p>
+                <p className="text-[11px] text-amber-100">
+                  Otomatis tertutup dalam {proctorMsgCountdown} detik
+                </p>
+              </div>
+            </div>
+            <div className="p-5">
+              <p className="text-sm font-semibold text-gray-800 leading-relaxed whitespace-pre-line text-center">
+                {proctorMessage}
+              </p>
+            </div>
+            <div className="px-5 pb-4 pt-1">
+              <button
+                type="button"
+                onClick={dismissProctorMessage}
+                className="w-full py-2.5 bg-[#1E257F] hover:bg-blue-900 text-white text-xs font-extrabold rounded-xl shadow transition cursor-pointer"
+              >
+                Mengerti ({proctorMsgCountdown}d)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pop-up Pernyataan Kejujuran & Kanvas Tanda Tangan Siswa (Item 3 — Menjadi Daftar Hadir) */}
+      {isFinishSignModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+          <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-gray-200 overflow-hidden animate-in zoom-in-95">
+            <div className="bg-[#1E257F] text-white px-5 py-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black">Pernyataan & Tanda Tangan Daftar Hadir</h3>
+                <p className="text-[11px] text-indigo-200 mt-0.5">
+                  Tanda tangan kamu otomatis masuk ke Daftar Hadir {jadwal?.data_mapel?.nama_mapel || jadwal?.nama_ujian}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsFinishSignModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-white/15 transition cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {(() => {
+                if (activeBankWajibDijawab) return null;
+                const belumTerisiModal = soalList.filter((s) => !String(jawabanState[s.id]?.jawaban || '').trim()).length;
+                if (belumTerisiModal === 0) return null;
+                return (
+                  <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-900 leading-relaxed flex items-start gap-2">
+                    <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-extrabold">Perhatian: Masih Ada Soal Kosong</p>
+                      <p className="mt-0.5">
+                        Masih ada <strong>{belumTerisiModal}</strong> dari <strong>{soalList.length}</strong> soal yang belum dijawab. Kamu tetap diperbolehkan mengumpulkan, namun soal kosong akan bernilai 0.
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()}
+              {(() => {
+                const activeSoalPolicy = resolveSoalPolicySettings(settingsUjian);
+                if (activeSoalPolicy.isEsaiMinRelaxed) return null;
+                const shortEssays = soalList.filter((s) => {
+                  if (s.jenis_soal !== 'esai') return false;
+                  const ans = jawabanState[s.id]?.jawaban || '';
+                  return countPlainWords(ans) < activeSoalPolicy.effectiveMinEsaiWords;
+                });
+                if (shortEssays.length === 0) return null;
+                const nums = shortEssays.map((s) => `No. ${s.nomorDalamJenis || s.nomor_urut}`).join(', ');
+                return (
+                  <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-900 leading-relaxed flex items-start gap-2">
+                    <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-extrabold">Pengingat Panjang Jawaban Esai:</p>
+                      <p className="mt-0.5">
+                        Jawaban Esai <strong>{nums}</strong> masih kurang dari minimal{' '}
+                        <strong>{activeSoalPolicy.effectiveMinEsaiWords} kata</strong>. Kamu disarankan melengkapi uraian terlebih dahulu (atau tetap kumpulkan jika sudah yakin).
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 text-xs text-gray-800 leading-relaxed">
+                <p className="font-extrabold text-emerald-800 mb-1">Pernyataan Peserta Ujian:</p>
+                <p>
+                  Saya, <strong>{currentSiswa?.nama_lengkap || currentSiswa?.nama}</strong> ({currentSiswa?.kelas || '-'}), menyatakan dengan sungguh-sungguh bahwa seluruh jawaban ujian mata pelajaran <strong>{jadwal?.data_mapel?.nama_mapel || jadwal?.nama_ujian}</strong> ini saya kerjakan sendiri dengan jujur tanpa kecurangan, dan tanda tangan di bawah ini sah sebagai bukti kehadiran saya pada Daftar Hadir Peserta Ujian.
+                </p>
+              </div>
+
+              <label className="flex items-start gap-2.5 cursor-pointer text-xs font-semibold text-gray-700 bg-gray-50 p-3 rounded-xl border border-gray-200">
+                <input
+                  type="checkbox"
+                  checked={studentStatementChecked}
+                  onChange={(e) => setStudentStatementChecked(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 text-[#1E257F] rounded cursor-pointer"
+                />
+                <span>Saya telah memeriksa seluruh jawaban dan menyetujui pernyataan di atas.</span>
+              </label>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                  Tanda Tangan Peserta (Daftar Hadir):
+                </label>
+                <SignatureCanvas
+                  height={145}
+                  onChange={(dataUrl) => setStudentSignDataUrl(dataUrl || '')}
+                  onClear={() => setStudentSignDataUrl('')}
+                />
+              </div>
+
+              <div className="flex items-center gap-2.5 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setIsFinishSignModalOpen(false)}
+                  className="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-xl transition cursor-pointer"
+                >
+                  Periksa Kembali
+                </button>
+                <button
+                  type="button"
+                  disabled={!studentStatementChecked || !studentSignDataUrl || isSubmitting}
+                  onClick={() => handleSubmitUjian(false, true)}
+                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white text-xs font-extrabold rounded-xl shadow transition cursor-pointer"
+                >
+                  Kumpulkan Ujian & Simpan Daftar Hadir
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* HEADER FIXED ATAS (2 baris rapi di mobile agar tidak pernah meluber ke kanan/kiri) */}
+      <header className="shrink-0 z-30 bg-white border-b border-gray-200 shadow-sm px-3 sm:px-4 py-2.5 sm:py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-xl bg-primary text-white flex items-center justify-center font-black text-xs sm:text-sm">
             HM
           </div>
-          <div>
-            <h1 className="text-sm font-bold text-gray-900 leading-tight">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-xs sm:text-sm font-bold text-gray-900 leading-snug">
               {jadwal.nama_ujian}
             </h1>
-            <p className="text-[11px] text-gray-500 font-medium">
+            <p className="text-[11px] text-gray-500 font-medium leading-tight">
               Peserta: {currentSiswa?.nama_lengkap} (NISN: {currentSiswa?.nisn})
             </p>
           </div>
         </div>
 
         {/* Kontrol Kanan: Timer, Jeda, Selesai (Dinamis), Daftar Soal */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 sm:gap-2 min-w-0">
           {/* Countdown Timer */}
           <div
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-sm font-black shadow-inner ${
-              sisaDetik < 300
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl font-mono text-xs sm:text-sm font-black shadow-inner ${
+              isTimerPausedGlobal
+                ? 'bg-amber-500 text-white border border-amber-600'
+                : sisaDetik < 300
                 ? 'bg-red-600 text-white animate-pulse'
                 : sisaDetik < 900
                 ? 'bg-amber-100 text-amber-900 border border-amber-300'
                 : 'bg-slate-100 text-slate-800'
             }`}
           >
-            <Clock size={16} />
+            <Clock size={14} className="shrink-0" aria-hidden="true" />
             <span>{formatTimer(sisaDetik)}</span>
+            {isTimerPausedGlobal && (
+              <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-white text-amber-700">
+                DIJEDA
+              </span>
+            )}
+            {!resolveExamTimeFlags(settingsUjian).waktuSelesaiFleksibel && jadwal?.jam_selesai && (
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-600 text-white">
+                s.d. {String(jadwal.jam_selesai).slice(0, 5)}
+              </span>
+            )}
           </div>
 
-          {/* Tombol Jeda */}
-          <button
-            onClick={handleTogglePause}
-            className={`p-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-1 ${
-              isPaused
-                ? 'bg-amber-500 text-white border-amber-600'
-                : 'bg-gray-100 hover:bg-gray-200 text-gray-700 border-gray-300'
-            }`}
-            title={isPaused ? 'Lanjutkan Ujian' : 'Jeda Ujian'}
-          >
-            {isPaused ? <PlayCircle size={16} /> : <PauseCircle size={16} />}
-          </button>
-
-          {/* Tombol Selesai (Dinamis: Diatur berdasarkan Time Picker) */}
-          {isTombolSelesaiAktif && (
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* Tombol Jeda */}
             <button
-              onClick={() => handleSubmitUjian(false)}
-              disabled={isSubmitting}
-              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition animate-in fade-in"
+              type="button"
+              onClick={handleTogglePause}
+              aria-label={isPaused ? 'Lanjutkan Ujian' : 'Jeda Ujian'}
+              className={`min-h-[36px] min-w-[36px] p-1.5 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
+                isPaused
+                  ? 'bg-amber-500 text-white border-amber-600'
+                  : 'bg-gray-100 hover:bg-gray-200 text-gray-700 border-gray-300'
+              }`}
+              title={isPaused ? 'Lanjutkan Ujian' : 'Jeda Ujian'}
             >
-              Selesai
+              {isPaused ? <PlayCircle size={16} aria-hidden="true" /> : <PauseCircle size={16} aria-hidden="true" />}
             </button>
-          )}
 
-          {/* Tombol Daftar Soal */}
-          <button
-            onClick={() => setIsDrawerOpen(!isDrawerOpen)}
-            className="px-3.5 py-1.5 bg-primary hover:bg-blue-900 text-white text-xs font-bold rounded-xl transition"
-          >
-            Daftar Soal
-          </button>
+            {/* Tombol Selesai (Dinamis: Diatur berdasarkan Time Picker) */}
+            {isTombolSelesaiAktif && (
+              <button
+                type="button"
+                onClick={() => handleSubmitUjian(false)}
+                disabled={isSubmitting}
+                className="min-h-[36px] px-3 sm:px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition animate-in fade-in cursor-pointer"
+              >
+                Selesai
+              </button>
+            )}
+
+            {/* Tombol Daftar Soal */}
+            <button
+              type="button"
+              onClick={() => setIsDrawerOpen(!isDrawerOpen)}
+              className="min-h-[36px] px-3 sm:px-3.5 py-1.5 bg-primary hover:bg-blue-900 text-white text-xs font-bold rounded-xl transition cursor-pointer"
+            >
+              Daftar Soal
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* TAMPILAN SOAL: 1 SOAL PER HALAMAN */}
-      <main className="max-w-4xl w-full mx-auto p-4 sm:p-6 flex-1">
-        <div className="bg-white rounded-3xl border border-gray-200 shadow-sm p-6 sm:p-8 space-y-6">
+      {/* Banner Informasi Hentikan Timer Serentak */}
+      {isTimerPausedGlobal && (
+        <div className="shrink-0 bg-amber-50 border-b border-amber-200 px-3 sm:px-4 py-2 text-center text-xs font-bold text-amber-900 flex items-center justify-center gap-2">
+          <PauseCircle size={15} className="text-amber-600 shrink-0" />
+          <span>Timer ujian sedang dihentikan sementara oleh Pengawas/Admin. Kamu tetap dapat mengerjakan soal.</span>
+        </div>
+      )}
+
+      {/* Region Peringatan Pengawasan Kamera (Pre-mounted Live Region + Inline Banner tanpa mencuri fokus soal) */}
+      <div role="region" aria-label="Peringatan Pengawasan Kamera" className="shrink-0">
+        <p className="sr-only">Pengumuman pengawasan kamera ujian</p>
+        <div aria-live="assertive" className="sr-only">
+          {cameraWarning?.text || ''}
+        </div>
+        {cameraWarning && (
+          <div
+            role="alert"
+            className="bg-red-50 border-b-2 border-red-400 px-4 py-2.5 shadow-sm"
+          >
+            <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ShieldAlert size={18} className="text-red-600 shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-black uppercase tracking-wider text-red-700">
+                    Peringatan Pengawasan Kamera ({cameraWarning.strike}/3)
+                  </p>
+                  <p className="text-xs font-bold text-red-900 leading-snug">
+                    {cameraWarning.text}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onFocus={() => {
+                  isWarningControlFocusedRef.current = true;
+                }}
+                onBlur={() => {
+                  isWarningControlFocusedRef.current = false;
+                  if (cameraWarning) scheduleCameraWarningDismiss();
+                }}
+                onClick={() => {
+                  isWarningControlFocusedRef.current = false;
+                  if (cameraWarningTimerRef.current) {
+                    clearTimeout(cameraWarningTimerRef.current);
+                    cameraWarningTimerRef.current = null;
+                  }
+                  setCameraWarning(null);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 text-[11px] font-extrabold shrink-0 cursor-pointer transition"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* TAMPILAN SOAL: AREA SCROLL VERTIKAL MANDIRI (SINKRON MOBILE-APP, ANTI-GESER KANAN/KIRI) */}
+      <main className="cbt-exam-scroll w-full">
+        <div
+          className={`max-w-4xl w-full mx-auto p-3 sm:p-6 space-y-3 sm:space-y-4 ${
+            isSecureKeyboardVisibleForCurrentSoal ? 'pb-6' : 'pb-24 sm:pb-10'
+          }`}
+        >
+        {(() => {
+          const examSectionGroups = buildExamSectionGroups(soalList);
+          if (examSectionGroups.length === 0) return null;
+          const activeJenis = normalizeJenisSoal(currentSoal.jenis_soal);
+
+          return (
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-2 flex items-center gap-2 overflow-x-auto">
+              {examSectionGroups.map((sec) => {
+                const isActive = activeJenis === sec.key;
+                const answeredInSec = sec.items.filter((item) => {
+                  const st = jawabanState[item.id];
+                  return st?.jawaban && st.jawaban.toString().trim().length > 0;
+                }).length;
+                const activeClasses =
+                  sec.key === 'pg'
+                    ? 'bg-primary text-white shadow-sm'
+                    : sec.key === 'isian'
+                    ? 'bg-amber-600 text-white shadow-sm'
+                    : 'bg-purple-600 text-white shadow-sm';
+
+                return (
+                  <button
+                    key={sec.key}
+                    type="button"
+                    onClick={() => {
+                      const firstUnanswered = sec.items.find((item) => {
+                        const st = jawabanState[item.id];
+                        return !(st?.jawaban && st.jawaban.toString().trim().length > 0);
+                      });
+                      const targetItem = firstUnanswered || sec.items[0];
+                      if (targetItem && typeof targetItem.globalIndex === 'number') {
+                        setCurrentIndex(targetItem.globalIndex);
+                      }
+                    }}
+                    className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                      isActive
+                        ? activeClasses
+                        : 'bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200'
+                    }`}
+                  >
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                        isActive ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'
+                      }`}
+                    >
+                      Bagian {sec.code}
+                    </span>
+                    <span>{sec.label}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                        isActive
+                          ? 'bg-white/20 text-white'
+                          : answeredInSec === sec.count
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : 'bg-gray-200 text-gray-600'
+                      }`}
+                    >
+                      {answeredInSec}/{sec.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
+
+        <div
+          ref={questionCardRef}
+          translate="no"
+          className="notranslate bg-white rounded-2xl sm:rounded-3xl border border-gray-200 shadow-sm p-4 sm:p-8 space-y-5 sm:space-y-6 min-w-0"
+        >
           {/* Header Soal */}
-          <div className="flex justify-between items-center pb-4 border-b border-gray-100">
-            <div className="flex items-center gap-2">
-              <span className="w-8 h-8 rounded-xl bg-primary text-white font-black text-sm flex items-center justify-center">
-                {currentIndex + 1}
+          <div className="flex flex-wrap justify-between items-center gap-2 pb-4 border-b border-gray-100">
+            <div className="flex items-center gap-2.5">
+              <span
+                className={`w-9 h-9 rounded-xl text-white font-black text-sm flex items-center justify-center shadow-xs ${
+                  currentSoal.jenis_soal === 'pg'
+                    ? 'bg-primary'
+                    : currentSoal.jenis_soal === 'isian'
+                    ? 'bg-amber-600'
+                    : 'bg-purple-600'
+                }`}
+              >
+                {currentSoal.nomorDalamJenis || 1}
               </span>
-              <span className="text-xs font-bold uppercase tracking-wider text-gray-400">
-                dari {soalList.length} Butir Soal
-              </span>
+              <div>
+                <p className="text-xs font-extrabold text-gray-800 leading-tight">
+                  Bagian {currentSoal.sectionCode || 'A'}:{' '}
+                  {currentSoal.sectionLabel ||
+                    (currentSoal.jenis_soal === 'pg'
+                      ? 'Pilihan Ganda'
+                      : currentSoal.jenis_soal === 'isian'
+                      ? 'Jawaban Singkat'
+                      : 'Esai / Uraian')}
+                </p>
+                <p className="text-[11px] font-semibold text-gray-400">
+                  Soal {currentSoal.nomorDalamJenis || 1} dari {currentSoal.totalDalamJenis || soalList.length}{' '}
+                  <span className="text-gray-300">•</span> Urutan {currentIndex + 1}/{soalList.length} total
+                </p>
+              </div>
             </div>
 
             <div className="flex items-center gap-2">
@@ -1977,11 +4270,12 @@ export default function CbtUjianSiswa() {
                     : 'bg-purple-50 text-purple-700'
                 }`}
               >
-                {currentSoal.jenis_soal === 'pg'
-                  ? 'Pilihan Ganda'
-                  : currentSoal.jenis_soal === 'isian'
-                  ? 'Jawaban Singkat'
-                  : 'Essay'}
+                {currentSoal.sectionLabel ||
+                  (currentSoal.jenis_soal === 'pg'
+                    ? 'Pilihan Ganda'
+                    : currentSoal.jenis_soal === 'isian'
+                    ? 'Jawaban Singkat'
+                    : 'Esai / Uraian')}
               </span>
               <span className="text-xs text-gray-500 font-bold">
                 Bobot: {currentSoal.bobot_nilai} Poin
@@ -1990,18 +4284,22 @@ export default function CbtUjianSiswa() {
           </div>
 
           {/* Teks Pertanyaan */}
-          <div className="text-base sm:text-lg font-medium text-gray-800 leading-relaxed space-y-4">
-            <div className="overflow-x-auto text-gray-900 leading-relaxed font-sans">
+          <div className="text-sm sm:text-lg font-medium text-gray-800 leading-relaxed space-y-4 min-w-0">
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label="Teks Pertanyaan Soal"
+              className="overflow-x-auto max-w-full text-gray-900 leading-relaxed font-sans"
+            >
               <CbtMathRenderer text={currentSoal.pertanyaan} />
             </div>
             {currentSoal.gambar_url && (
-              <div className="my-2 p-2 bg-slate-50/80 rounded-2xl border border-slate-200 inline-block max-w-full shadow-xs">
-                <img
-                  src={currentSoal.gambar_url}
-                  alt="Diagram Soal"
-                  className="max-h-72 w-auto max-w-full rounded-xl border border-gray-100 object-contain bg-white"
-                />
-              </div>
+              <CbtZoomableImage
+                src={currentSoal.gambar_url}
+                alt={`Diagram ${currentSoal.sectionLabel || 'Soal'} No ${currentSoal.nomorDalamJenis || 1}`}
+                caption={`Gambar ${currentSoal.sectionLabel || 'Soal'} No. ${currentSoal.nomorDalamJenis || 1}`}
+                containerClassName="my-2 rounded-2xl"
+              />
             )}
           </div>
 
@@ -2017,33 +4315,34 @@ export default function CbtUjianSiswa() {
                     <div
                       key={op.id || idx}
                       onClick={() => handleSelectAnswer(currentSoal.id, op.id)}
-                      className={`p-4 rounded-2xl border-2 flex items-center gap-3 cursor-pointer transition ${
+                      className={`p-3 sm:p-4 rounded-2xl border-2 flex items-center gap-2.5 sm:gap-3 cursor-pointer transition min-w-0 ${
                         isSelected
                           ? 'bg-blue-50/70 border-primary text-primary font-bold shadow-sm'
                           : 'bg-gray-50/50 border-gray-200 text-gray-700 hover:bg-gray-100 hover:border-gray-300'
                       }`}
                     >
                       <span
-                        className={`w-8 h-8 rounded-xl flex items-center justify-center font-black text-xs transition ${
+                        className={`w-8 h-8 shrink-0 rounded-xl flex items-center justify-center font-black text-xs transition ${
                           isSelected ? 'bg-primary text-white shadow' : 'bg-gray-200 text-gray-700'
                         }`}
                       >
                         {displayLabel}
                       </span>
-                      <div className="flex-1 space-y-2">
+                      <div className="flex-1 min-w-0 space-y-2">
                         {op.text ? (
-                          <div className="text-sm sm:text-base leading-relaxed overflow-x-auto">
+                          <div className="text-sm sm:text-base leading-relaxed overflow-x-auto max-w-full">
                             <CbtMathRenderer text={op.text} inline />
                           </div>
                         ) : null}
                         {op.gambar_url && (
-                          <div className="mt-1 p-1 bg-white rounded-xl border border-gray-200 inline-block shadow-2xs">
-                            <img
-                              src={op.gambar_url}
-                              alt={`Opsi ${displayLabel}`}
-                              className="max-h-40 rounded-lg object-contain bg-white"
-                            />
-                          </div>
+                          <CbtZoomableImage
+                            src={op.gambar_url}
+                            alt={`Opsi ${displayLabel}`}
+                            caption={`Gambar Pilihan ${displayLabel} (${currentSoal.sectionLabel || 'Pilihan Ganda'} No. ${currentSoal.nomorDalamJenis || 1})`}
+                            maxHeightClass="max-h-[45dvh]"
+                            compact
+                            containerClassName="mt-1.5"
+                          />
                         )}
                       </div>
                       {isSelected && <CheckCircle2 size={18} className="text-primary" />}
@@ -2054,40 +4353,260 @@ export default function CbtUjianSiswa() {
             )}
 
             {/* Jawaban Singkat */}
-            {currentSoal.jenis_soal === 'isian' && (
-              <div className="space-y-2">
-                <label className="block text-xs font-bold text-gray-600">Jawaban Singkat:</label>
+            {currentSoal.jenis_soal === 'isian' && (() => {
+              const activeSoalPolicy = resolveSoalPolicySettings(settingsUjian);
+              const isianWordCount = countPlainWords(currentAnswer);
+              const isAtLimit = isianWordCount >= activeSoalPolicy.maxIsianWords;
+              return (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="cbt-answer-isian"
+                    className="block text-xs font-bold text-gray-700"
+                  >
+                    Jawaban Singkat:
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-extrabold border ${
+                        isAtLimit
+                          ? 'bg-amber-50 text-amber-800 border-amber-300'
+                          : 'bg-gray-100 text-gray-700 border-gray-200'
+                      }`}
+                    >
+                      {isianWordCount} / maks. {activeSoalPolicy.maxIsianWords} kata
+                    </span>
+                    <span
+                      id="cbt-answer-isian-hint"
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border ${
+                        isSecureKeyboardActive
+                          ? 'bg-indigo-50 text-primary border-indigo-200'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      }`}
+                    >
+                      <ShieldCheck size={12} aria-hidden="true" />
+                      <span>
+                        {isSecureKeyboardActive
+                          ? 'Mode Keyboard Aman (Anti-Terjemahan)'
+                          : 'Proteksi Anti-Tempel & Anti-Terjemahan Aktif'}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+
+                {inputSecurityWarning && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-900"
+                  >
+                    <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{inputSecurityWarning}</span>
+                  </div>
+                )}
+
                 <input
+                  ref={answerInputRef}
+                  id="cbt-answer-isian"
+                  name="cbt_answer_isian"
                   type="text"
-                  placeholder="Ketikkan jawaban Anda di sini..."
+                  dir="auto"
+                  translate="no"
+                  aria-describedby="cbt-answer-isian-hint"
+                  inputMode={isSecureKeyboardActive ? 'none' : 'text'}
+                  enterKeyHint="done"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder={
+                    isSecureKeyboardActive
+                      ? 'Ketik jawaban menggunakan Keyboard Aman di bawah...'
+                      : `Ketikkan jawaban singkat (maks. ${activeSoalPolicy.maxIsianWords} kata)...`
+                  }
                   value={currentAnswer}
-                  onChange={(e) => handleSelectAnswer(currentSoal.id, e.target.value)}
-                  className="w-full text-base font-bold border-2 border-gray-300 rounded-2xl p-3.5 focus:border-primary outline-none transition"
+                  onFocus={() => {
+                    if (isSecureKeyboardActive) setSecureKeyboardExpanded(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      if (e.isComposing || e.keyCode === 229) return;
+                      e.preventDefault();
+                    }
+                  }}
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    triggerInputSecurityWarning(
+                      'Aksi tempel (Paste) diblokir demi integritas ujian. Ketikkan jawaban secara langsung.',
+                      'copy_paste'
+                    );
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    triggerInputSecurityWarning(
+                      'Menyeret teks ke kotak jawaban tidak diperbolehkan saat ujian.',
+                      'copy_paste'
+                    );
+                  }}
+                  onCopy={(e) => e.preventDefault()}
+                  onCut={(e) => e.preventDefault()}
+                  onChange={(e) => handleGuardedTextAnswer(currentSoal.id, e.target.value)}
+                  className="notranslate w-full text-base min-h-[48px] font-bold border-2 border-gray-300 rounded-2xl p-3.5 focus:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition"
                 />
+                {isAtLimit && (
+                  <p className="text-[11px] font-semibold text-amber-700">
+                    Batas maksimal Jawaban Singkat ({activeSoalPolicy.maxIsianWords} kata) tercapai.
+                  </p>
+                )}
               </div>
-            )}
+              );
+            })()}
 
             {/* Essay */}
-            {currentSoal.jenis_soal === 'esai' && (
-              <div className="space-y-2">
-                <label className="block text-xs font-bold text-gray-600">Jawaban Uraian Anda:</label>
+            {currentSoal.jenis_soal === 'esai' && (() => {
+              const activeSoalPolicy = resolveSoalPolicySettings(settingsUjian);
+              const reqEsaiWords = activeSoalPolicy.effectiveMinEsaiWords;
+              const esaiWordCount = countPlainWords(currentAnswer);
+              const isEsaiEnough = esaiWordCount >= reqEsaiWords;
+              return (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="cbt-answer-esai"
+                    className="block text-xs font-bold text-gray-700"
+                  >
+                    Jawaban Uraian Kamu:
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-extrabold border ${
+                        isEsaiEnough
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                          : esaiWordCount > 0
+                          ? 'bg-amber-50 text-amber-800 border-amber-300'
+                          : 'bg-gray-100 text-gray-700 border-gray-200'
+                      }`}
+                    >
+                      {esaiWordCount} / min. {reqEsaiWords} kata
+                    </span>
+                    <span
+                      id="cbt-answer-esai-hint"
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border ${
+                        isSecureKeyboardActive
+                          ? 'bg-indigo-50 text-primary border-indigo-200'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      }`}
+                    >
+                      <ShieldCheck size={12} aria-hidden="true" />
+                      <span>
+                        {isSecureKeyboardActive
+                          ? 'Mode Keyboard Aman (Anti-Terjemahan)'
+                          : 'Proteksi Anti-Tempel & Anti-Terjemahan Aktif'}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+
+                {inputSecurityWarning && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-900"
+                  >
+                    <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{inputSecurityWarning}</span>
+                  </div>
+                )}
+
                 <textarea
+                  ref={answerInputRef}
+                  id="cbt-answer-esai"
+                  name="cbt_answer_esai"
                   rows={6}
-                  placeholder="Tuliskan jawaban uraian Anda secara lengkap..."
+                  dir="auto"
+                  translate="no"
+                  aria-describedby="cbt-answer-esai-hint"
+                  inputMode={isSecureKeyboardActive ? 'none' : 'text'}
+                  enterKeyHint="enter"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder={
+                    isSecureKeyboardActive
+                      ? 'Tuliskan uraian jawaban menggunakan Keyboard Aman di bawah...'
+                      : reqEsaiWords <= 1
+                      ? 'Tuliskan jawaban kamu di sini...'
+                      : `Tuliskan jawaban uraian kamu secara lengkap (minimal ${reqEsaiWords} kata)...`
+                  }
                   value={currentAnswer}
-                  onChange={(e) => handleSelectAnswer(currentSoal.id, e.target.value)}
-                  className="w-full text-sm sm:text-base border-2 border-gray-300 rounded-2xl p-4 focus:border-primary outline-none transition leading-relaxed"
+                  onFocus={() => {
+                    if (isSecureKeyboardActive) setSecureKeyboardExpanded(true);
+                  }}
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    triggerInputSecurityWarning(
+                      'Aksi tempel (Paste) diblokir demi integritas ujian. Ketikkan uraian jawaban secara langsung.',
+                      'copy_paste'
+                    );
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    triggerInputSecurityWarning(
+                      'Menyeret teks ke kotak jawaban tidak diperbolehkan saat ujian.',
+                      'copy_paste'
+                    );
+                  }}
+                  onCopy={(e) => e.preventDefault()}
+                  onCut={(e) => e.preventDefault()}
+                  onChange={(e) => handleGuardedTextAnswer(currentSoal.id, e.target.value)}
+                  className="notranslate w-full text-base border-2 border-gray-300 rounded-2xl p-4 focus:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary transition leading-relaxed"
                 />
+                <p
+                  className={`text-[11px] font-semibold ${
+                    isEsaiEnough
+                      ? 'text-emerald-700'
+                      : esaiWordCount > 0
+                      ? 'text-amber-700'
+                      : 'text-gray-500'
+                  }`}
+                >
+                  {isEsaiEnough
+                    ? 'Jawaban uraian memenuhi batas minimal kata.'
+                    : reqEsaiWords <= 1
+                    ? 'Tuliskan jawaban kamu dengan jelas.'
+                    : `Uraikan jawaban secara jelas (minimal ${reqEsaiWords} kata).`}
+                </p>
               </div>
-            )}
+              );
+            })()}
           </div>
+        </div>
         </div>
       </main>
 
-      {/* FLOATING CAMERA PREVIEW (AI DETECTOR) DI SUDUT KANAN BAWAH */}
-      {settingsUjian?.tampilkan_kamera !== false && (
-        <div className="fixed bottom-20 right-4 z-40 bg-white/90 backdrop-blur-md p-1.5 rounded-2xl border border-gray-200 shadow-2xl transition hover:scale-105">
-          <div className="relative w-28 h-20 bg-black rounded-xl overflow-hidden">
+      {/* FLOATING CAMERA PREVIEW (AI DETECTOR) DI SUDUT KANAN BAWAH — OTOMATIS NAIK DI ATAS KEYBOARD AMAN & FOOTER */}
+      {/* Hanya di-mount saat pengaturan kamera aktif; saat di-minimize, <video> tetap aktif di balik badge agar AI & live feed ke pengawas tidak terhenti */}
+      {isCameraProctoringEnabled && (
+        <div
+          style={{
+            bottom: isSecureKeyboardVisibleForCurrentSoal
+              ? secureKeyboardExpanded
+                ? 'calc(18.5rem + env(safe-area-inset-bottom, 0px))'
+                : 'calc(6.75rem + env(safe-area-inset-bottom, 0px))'
+              : 'calc(4.5rem + env(safe-area-inset-bottom, 0px))',
+          }}
+          className={`fixed right-3 sm:right-4 z-40 transition-all ${
+            isCameraMinimized
+              ? ''
+              : 'bg-white/90 backdrop-blur-md p-1.5 rounded-2xl border border-gray-200 shadow-2xl hover:scale-105'
+          }`}
+        >
+          <div
+            className={
+              isCameraMinimized
+                ? 'pointer-events-none absolute right-1 bottom-1 w-10 h-8 opacity-[0.01] overflow-hidden rounded-lg -z-10'
+                : 'relative w-28 h-20 bg-black rounded-xl overflow-hidden'
+            }
+          >
             <video
               ref={videoRef}
               playsInline
@@ -2095,74 +4614,139 @@ export default function CbtUjianSiswa() {
               autoPlay
               className="w-full h-full object-cover -scale-x-100"
             />
-            <div
-              className={`absolute top-1 left-1 px-1.5 py-0.5 rounded-md text-[8px] font-black text-white flex items-center gap-1 ${
-                faceStatus === 'normal' ? 'bg-emerald-600' : 'bg-red-600 animate-pulse'
-              }`}
-            >
-              <Video size={10} />
-              <span>{faceStatus === 'normal' ? 'AI OK' : 'ANOMALI'}</span>
-            </div>
-            {cameraActive && (
-              <div className="absolute bottom-1 right-1 flex items-center gap-1 px-1.5 py-0.5 bg-black/60 rounded text-[7px] text-emerald-400 font-bold">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping"></span>
-                <span>LIVE</span>
-              </div>
+            {!isCameraMinimized && (
+              <>
+                <div
+                  className={`absolute top-1 left-1 px-1.5 py-0.5 rounded-md text-[8px] font-black text-white flex items-center gap-1 ${
+                    faceStatus === 'normal' ? 'bg-emerald-600' : 'bg-red-600 animate-pulse'
+                  }`}
+                >
+                  <Video size={10} />
+                  <span>{faceStatus === 'normal' ? 'AI OK' : getFaceAnomalyMeta(faceStatus).badge}</span>
+                </div>
+                {cameraActive && (
+                  <div className="absolute bottom-1 left-1 flex items-center gap-1 px-1.5 py-0.5 bg-black/60 rounded text-[7px] text-emerald-400 font-bold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping"></span>
+                    <span>LIVE</span>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsCameraMinimized(true)}
+                  title="Minimalkan tampilan kamera (pengawasan AI & live ke pengawas tetap aktif)"
+                  className="absolute bottom-1 right-1 p-1 rounded-md bg-black/65 hover:bg-black/85 text-white transition cursor-pointer"
+                >
+                  <Minimize2 size={11} />
+                </button>
+              </>
             )}
           </div>
-        </div>
-      )}
 
-      {/* BOTTOM NAVIGATION BAR (STICKY): Sebelumnya, Ragu-ragu, Selanjutnya */}
-      <footer className="sticky bottom-0 z-30 bg-white border-t border-gray-200 shadow-lg px-4 py-3">
-        <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
-          {/* Tombol Sebelumnya */}
-          <button
-            disabled={currentIndex === 0}
-            onClick={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
-            className="flex items-center gap-1.5 px-4 py-2.5 bg-gray-100 hover:bg-gray-200 disabled:opacity-30 disabled:cursor-not-allowed text-gray-700 font-bold text-xs rounded-xl transition"
-          >
-            <ChevronLeft size={16} />
-            <span>Sebelumnya</span>
-          </button>
-
-          {/* Checkbox Ragu-Ragu */}
-          <label className="flex items-center gap-2 px-3.5 py-2 bg-amber-50 border border-amber-300 rounded-xl cursor-pointer hover:bg-amber-100 transition">
-            <input
-              type="checkbox"
-              checked={currentIsRagu}
-              onChange={() => handleToggleRagu(currentSoal.id)}
-              className="w-4 h-4 text-amber-600 rounded border-amber-400 focus:ring-amber-500"
-            />
-            <span className="text-xs font-bold text-amber-900">Ragu-ragu</span>
-          </label>
-
-          {/* Tombol Selanjutnya atau Kumpulkan Ujian pada soal terakhir */}
-          {currentIndex < soalList.length - 1 ? (
+          {isCameraMinimized && (
             <button
-              onClick={() => setCurrentIndex((prev) => Math.min(soalList.length - 1, prev + 1))}
-              className="flex items-center gap-1.5 px-5 py-2.5 bg-primary hover:bg-blue-900 text-white font-bold text-xs rounded-xl shadow-md transition"
+              type="button"
+              onClick={() => setIsCameraMinimized(false)}
+              title="Tampilkan pratinjau kamera (pengawasan AI sedang aktif)"
+              className={`relative z-10 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border shadow-lg text-[10px] font-extrabold transition cursor-pointer ${
+                faceStatus !== 'normal'
+                  ? 'bg-red-50 border-red-400 text-red-700 animate-pulse'
+                  : 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-50'
+              }`}
             >
-              <span>Selanjutnya</span>
-              <ChevronRight size={16} />
-            </button>
-          ) : (
-            <button
-              onClick={() => handleSubmitUjian(false)}
-              disabled={isSubmitting}
-              className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md transition animate-in fade-in"
-            >
-              <Send size={15} />
-              <span>{isSubmitting ? 'Mengumpulkan...' : 'Kumpulkan Ujian'}</span>
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  faceStatus !== 'normal' ? 'bg-red-600' : 'bg-emerald-500 animate-pulse'
+                }`}
+              />
+              <Camera size={13} className={faceStatus !== 'normal' ? 'text-red-600' : 'text-emerald-600'} />
+              <span>{faceStatus === 'normal' ? 'AI Aktif' : getFaceAnomalyMeta(faceStatus).badge}</span>
+              <Maximize2 size={11} className="text-gray-500 ml-0.5" />
             </button>
           )}
         </div>
-      </footer>
+      )}
+
+      {/* AREA DOCKED BAWAH: KEYBOARD AMAN MENEMPEL LANGSUNG DI ATAS NAVIGASI BAWAH (SINKRON MOBILE-APP) */}
+      <div className="shrink-0 z-30 w-full">
+        {isSecureKeyboardVisibleForCurrentSoal && (
+          <CbtSecureKeyboard
+            docked
+            onKeyAction={handleSecureKeyboardAction}
+            multiline={currentSoal.jenis_soal === 'esai'}
+            expanded={secureKeyboardExpanded}
+            onToggleExpand={() => setSecureKeyboardExpanded((v) => !v)}
+            defaultLanguage={defaultSecureKeyboardLang}
+          />
+        )}
+
+        {/* BOTTOM NAVIGATION BAR: Sebelumnya, Ragu-ragu, Berikutnya / Kumpulkan */}
+        <footer className="cbt-exam-footer-safe bg-white border-t border-gray-200 shadow-lg pt-2.5 sm:py-3">
+          <div className="max-w-4xl mx-auto grid grid-cols-3 sm:flex sm:items-center sm:justify-between gap-1.5 sm:gap-3">
+            {/* Tombol Sebelumnya */}
+            <button
+              type="button"
+              disabled={currentIndex === 0}
+              onClick={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
+              className="min-w-0 flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-4 py-2 sm:py-2.5 bg-gray-100 hover:bg-gray-200 disabled:opacity-30 disabled:cursor-not-allowed text-gray-700 font-bold text-[11px] sm:text-xs rounded-xl transition cursor-pointer"
+            >
+              <ChevronLeft size={15} className="shrink-0" aria-hidden="true" />
+              <span className="truncate">Sebelumnya</span>
+            </button>
+
+            {/* Checkbox Ragu-Ragu */}
+            <label className="min-w-0 flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-3.5 py-2 bg-amber-50 border border-amber-300 rounded-xl cursor-pointer hover:bg-amber-100 transition">
+              <input
+                type="checkbox"
+                checked={currentIsRagu}
+                onChange={() => handleToggleRagu(currentSoal.id)}
+                className="w-4 h-4 shrink-0 text-amber-600 rounded border-amber-400 focus:ring-amber-500"
+              />
+              <span className="text-[11px] sm:text-xs font-bold text-amber-900 truncate">Ragu-ragu</span>
+            </label>
+
+            {/* Tombol Selanjutnya atau Kumpulkan Ujian pada soal terakhir */}
+            {currentIndex < soalList.length - 1 ? (
+              <button
+                type="button"
+                onClick={() => setCurrentIndex((prev) => Math.min(soalList.length - 1, prev + 1))}
+                className="min-w-0 flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-5 py-2 sm:py-2.5 bg-primary hover:bg-blue-900 text-white font-bold text-[11px] sm:text-xs rounded-xl shadow-md transition cursor-pointer"
+              >
+                <span className="truncate">Selanjutnya</span>
+                <ChevronRight size={15} className="shrink-0" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleSubmitUjian(false)}
+                disabled={isSubmitting}
+                className={`min-w-0 flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-5 py-2 sm:py-2.5 font-bold text-[11px] sm:text-xs rounded-xl shadow-md transition animate-in fade-in cursor-pointer ${
+                  isTombolSelesaiAktif
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-slate-200 hover:bg-slate-300 text-slate-600'
+                }`}
+              >
+                {isTombolSelesaiAktif ? (
+                  <Send size={14} className="shrink-0" aria-hidden="true" />
+                ) : (
+                  <Lock size={13} className="shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate">
+                  {isSubmitting
+                    ? 'Mengumpulkan...'
+                    : isTombolSelesaiAktif
+                    ? 'Kumpulkan'
+                    : `Selesai (${batasMenitTombolSelesai}m)`}
+                </span>
+              </button>
+            )}
+          </div>
+        </footer>
+      </div>
 
       {/* POP-UP DRAWER DAFTAR SOAL (HIJAU = DIISI, ABU-ABU = BELUM) */}
       {isDrawerOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-xs">
-          <div className="w-80 bg-white h-full shadow-2xl p-6 flex flex-col justify-between animate-in slide-in-from-right duration-200">
+          <div className="w-80 max-w-[88vw] bg-white h-full shadow-2xl p-5 sm:p-6 flex flex-col justify-between animate-in slide-in-from-right duration-200">
             <div>
               <div className="flex justify-between items-center mb-4">
                 <h3 className="font-bold text-sm text-primary">Daftar Nomor Soal</h3>
@@ -2187,34 +4771,64 @@ export default function CbtUjianSiswa() {
                 </div>
               </div>
 
-              {/* Grid Nomor Soal */}
-              <div className="grid grid-cols-5 gap-2 max-h-[65vh] overflow-y-auto pr-1">
-                {soalList.map((soal, idx) => {
-                  const state = jawabanState[soal.id];
-                  const hasAnswer = state?.jawaban && state.jawaban.toString().trim().length > 0;
-                  const isRagu = state?.isRagu;
-                  const isCurrent = idx === currentIndex;
-
-                  let bgClass = 'bg-gray-100 text-gray-700 border-gray-200'; // Belum Diisi (Abu-abu)
-                  if (isRagu) {
-                    bgClass = 'bg-amber-400 text-amber-950 font-bold border-amber-500';
-                  } else if (hasAnswer) {
-                    bgClass = 'bg-emerald-600 text-white font-bold border-emerald-700'; // Diisi (Hijau)
-                  }
+              {/* Grid Nomor Soal Dikelompokkan Per Jenis Soal (Nomor Mengulang dari 1) */}
+              <div className="space-y-4 max-h-[65vh] overflow-y-auto pr-1">
+                {buildExamSectionGroups(soalList).map((sec) => {
+                  const answeredInSec = sec.items.filter((item) => {
+                    const st = jawabanState[item.id];
+                    return st?.jawaban && st.jawaban.toString().trim().length > 0;
+                  }).length;
+                  const secHeaderClass =
+                    sec.key === 'pg'
+                      ? 'bg-blue-50 text-blue-800 border-blue-200'
+                      : sec.key === 'isian'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : 'bg-purple-50 text-purple-800 border-purple-200';
 
                   return (
-                    <button
-                      key={soal.id}
-                      onClick={() => {
-                        setCurrentIndex(idx);
-                        setIsDrawerOpen(false);
-                      }}
-                      className={`h-10 rounded-xl border text-xs flex items-center justify-center transition ${bgClass} ${
-                        isCurrent ? 'ring-2 ring-offset-1 ring-primary' : ''
-                      }`}
-                    >
-                      {idx + 1}
-                    </button>
+                    <div key={sec.key} className="space-y-2">
+                      <div
+                        className={`flex items-center justify-between px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold ${secHeaderClass}`}
+                      >
+                        <span>
+                          Bagian {sec.code}: {sec.label}
+                        </span>
+                        <span>
+                          {answeredInSec}/{sec.count}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-5 gap-2">
+                        {sec.items.map((soal) => {
+                          const state = jawabanState[soal.id];
+                          const hasAnswer = state?.jawaban && state.jawaban.toString().trim().length > 0;
+                          const isRagu = state?.isRagu;
+                          const isCurrent = soal.globalIndex === currentIndex;
+
+                          let bgClass = 'bg-gray-100 text-gray-700 border-gray-200'; // Belum Diisi (Abu-abu)
+                          if (isRagu) {
+                            bgClass = 'bg-amber-400 text-amber-950 font-bold border-amber-500';
+                          } else if (hasAnswer) {
+                            bgClass = 'bg-emerald-600 text-white font-bold border-emerald-700'; // Diisi (Hijau)
+                          }
+
+                          return (
+                            <button
+                              key={soal.id}
+                              onClick={() => {
+                                setCurrentIndex(soal.globalIndex);
+                                setIsDrawerOpen(false);
+                              }}
+                              className={`h-10 rounded-xl border text-xs flex items-center justify-center transition cursor-pointer ${bgClass} ${
+                                isCurrent ? 'ring-2 ring-offset-1 ring-primary' : ''
+                              }`}
+                            >
+                              {soal.nomorDalamJenis}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   );
                 })}
               </div>
@@ -2227,10 +4841,18 @@ export default function CbtUjianSiswa() {
                 handleSubmitUjian(false);
               }}
               disabled={isSubmitting}
-              className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-2"
+              className={`w-full py-3 font-bold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-2 ${
+                isTombolSelesaiAktif
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  : 'bg-slate-200 hover:bg-slate-300 text-slate-600'
+              }`}
             >
-              <Send size={15} />
-              <span>Kumpulkan Ujian Sekarang</span>
+              {isTombolSelesaiAktif ? <Send size={15} /> : <Lock size={14} />}
+              <span>
+                {isTombolSelesaiAktif
+                  ? 'Kumpulkan Ujian Sekarang'
+                  : `Aktif ${batasMenitTombolSelesai} Menit Terakhir`}
+              </span>
             </button>
           </div>
         </div>

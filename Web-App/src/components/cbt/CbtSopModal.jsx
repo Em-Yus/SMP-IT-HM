@@ -3,6 +3,7 @@ import { supabase } from '../../services/supabaseClient';
 import Swal from 'sweetalert2';
 import { FileCheck, ShieldCheck, UserCheck, CheckCircle2, AlertTriangle, X } from 'lucide-react';
 import SignatureCanvas from './SignatureCanvas';
+import { getSapaanPegawai } from '../../utils/sapaanHelper';
 
 export default function CbtSopModal({ isOpen, onClose, onApproved, currentRole = 'guru' }) {
   const [loading, setLoading] = useState(false);
@@ -72,7 +73,7 @@ export default function CbtSopModal({ isOpen, onClose, onApproved, currentRole =
       return;
     }
     if (!formData.is_paham_sop) {
-      Swal.fire('Persetujuan Diperlukan', 'Anda harus mencentang persetujuan pemahaman SOP Ujian.', 'warning');
+      Swal.fire('Persetujuan Diperlukan', `${getSapaanPegawai()} harus mencentang persetujuan pemahaman SOP Ujian.`, 'warning');
       return;
     }
 
@@ -284,7 +285,7 @@ export default function CbtSopModal({ isOpen, onClose, onApproved, currentRole =
                 {formData.titimangsa_tempat}, {formattedDate}
               </span>
             </div>
-            <SignatureCanvas onSave={(data) => setSignatureData(data)} height={160} />
+            <SignatureCanvas onChange={(data) => setSignatureData(data || '')} onClear={() => setSignatureData(null)} height={160} />
           </div>
 
           {/* Checkbox Konfirmasi SOP */}

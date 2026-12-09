@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, Image, Switch } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, Image, Switch, RefreshControl } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { supabase } from '../../../services/supabaseClient';
 import { User, Phone, MapPin, Briefcase, Calendar, Save, Shield, CheckCircle, Edit2, X, ChevronDown, HelpCircle, Settings, Bell, Trash2, LogOut, Info } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { getSapaanPegawai, setCachedGuru } from '../../utils/sapaanHelper';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
+import { getAppPreferences, setReminderNotifPreference } from '../../services/appSettingsService';
 
 export default function ProfilGuru() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [guru, setGuru] = useState<any>(null);
   const [jabatan, setJabatan] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -19,13 +23,21 @@ export default function ProfilGuru() {
     fetchProfil();
   
     const listener = DeviceEventEmitter.addListener('globalRefresh', () => {
-      console.log('Global refresh triggered in ' + 'src\app\(guru-tabs)\profil.tsx');
+      console.log('Global refresh triggered in ' + 'src\\app\\(guru-tabs)\\profil.tsx');
       if (Platform.OS === 'android') { ToastAndroid.show('Memperbarui data...', ToastAndroid.SHORT); }
-    fetchProfil();
-  
+      fetchProfil();
     });
 
-    return () => listener.remove();
+    const prefListener = DeviceEventEmitter.addListener('appPreferencesChanged', (changed: any) => {
+      if (typeof changed?.reminderNotif === 'boolean') {
+        setIsPushEnabled(changed.reminderNotif);
+      }
+    });
+
+    return () => {
+      listener.remove();
+      prefListener.remove();
+    };
   }, []);
 
 
@@ -53,7 +65,7 @@ export default function ProfilGuru() {
 
       if (dataGuru?.tanggal_keluar) {
         await AsyncStorage.removeItem('user_guru');
-        Alert.alert('Akun Nonaktif', 'Akun Anda sudah dinonaktifkan oleh administrator.');
+        Alert.alert('Akun Nonaktif', `Akun ${getSapaanPegawai()} sudah dinonaktifkan oleh administrator.`);
         router.replace('/login');
         return;
       }
@@ -71,8 +83,8 @@ export default function ProfilGuru() {
         setJabatan(dataJabatan);
       }
       
-      const pushPref = await AsyncStorage.getItem('pref_push_notif');
-      if (pushPref !== null) setIsPushEnabled(pushPref === 'true');
+      const prefs = await getAppPreferences();
+      setIsPushEnabled(prefs.reminderNotif);
       
     } catch (err: any) {
       console.error(err);
@@ -84,19 +96,30 @@ export default function ProfilGuru() {
 
   const togglePushNotif = async (value: boolean) => {
     setIsPushEnabled(value);
-    await AsyncStorage.setItem('pref_push_notif', value.toString());
+    try {
+      const res = await setReminderNotifPreference(value);
+      if (value && !res.permissionGranted) {
+        Alert.alert(
+          'Izin Notifikasi Diperlukan',
+          'Preferensi disimpan, namun izin notifikasi perangkat belum diaktifkan. Silakan izinkan notifikasi melalui pengaturan perangkat.'
+        );
+      }
+    } catch (err) {
+      console.warn('Gagal mengubah preferensi pengingat:', err);
+    }
   };
 
   const handleLogout = async () => {
     Alert.alert(
       "Konfirmasi Keluar",
-      "Apakah Anda yakin ingin keluar dari aplikasi?",
+      `Apakah ${getSapaanPegawai()} yakin ingin keluar dari aplikasi?`,
       [
         { text: "Batal", style: "cancel" },
         { 
           text: "Keluar", 
           style: "destructive",
           onPress: async () => {
+            setCachedGuru(null);
             await AsyncStorage.removeItem('user_guru');
             router.replace('/login');
           }
@@ -152,7 +175,7 @@ export default function ProfilGuru() {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="#2a2c87" />
-        <Text style={styles.loadingText}>Memuat Profil Anda...</Text>
+        <Text style={styles.loadingText}>Memuat Profil {getSapaanPegawai()}...</Text>
       </View>
     );
   }
@@ -176,7 +199,7 @@ export default function ProfilGuru() {
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
         
         {/* Header Profile */}
         <LinearGradient 

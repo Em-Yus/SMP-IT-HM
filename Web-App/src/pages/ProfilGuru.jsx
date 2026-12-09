@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
 import { User, Phone, MapPin, Briefcase, GraduationCap, Calendar, Save, RefreshCw, Mail, Shield, CheckCircle } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function ProfilGuru() {
   const [guru, setGuru] = useState(null);
@@ -117,7 +118,7 @@ export default function ProfilGuru() {
     return (
       <div className="flex flex-col h-screen items-center justify-center text-primary">
         <RefreshCw size={40} className="animate-spin mb-4" />
-        <p className="font-semibold text-lg animate-pulse">Memuat Profil Anda...</p>
+        <p className="font-semibold text-lg animate-pulse">Memuat Profil {getSapaanPegawai()}...</p>
       </div>
     );
   }

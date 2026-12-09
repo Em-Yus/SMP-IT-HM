@@ -15,6 +15,7 @@ import {
   generateCompletePrintPage, 
   printHtmlViaIframe 
 } from '../utils/slipHonorHelper';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function RekapHonorGuru() {
   const [guruList, setGuruList] = useState([]);
@@ -777,7 +778,7 @@ export default function RekapHonorGuru() {
       <div className="print:hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <div className="bg-gradient-to-br from-[#1E257F] to-[#2E3A99] rounded-2xl p-5 text-white shadow-lg shadow-[#1E257F]/20">
           <p className="text-[#ECEEFF] text-xs font-bold uppercase tracking-wider">
-            {canViewAllHonors ? 'Total Anggaran Honor' : 'Total Honor Anda'}
+            {canViewAllHonors ? 'Total Anggaran Honor' : `Total Honor ${getSapaanPegawai()}`}
           </p>
           <h3 className="text-2xl font-black mt-1">Rp {totalHonorSeluruhGuru.toLocaleString('id-ID')}</h3>
           <p className="text-[#ECEEFF]/80 text-xs mt-1" dangerouslySetInnerHTML={{ __html: `Periode ${periodeBulanDisplay} ${selectedTahun}` }} />
@@ -787,7 +788,7 @@ export default function RekapHonorGuru() {
             {canViewAllHonors ? 'Total Guru Terdaftar' : 'Akun Terdaftar'}
           </p>
           <h3 className="text-2xl font-black text-[#1A1818] mt-1">
-            {canViewAllHonors ? `${filteredGuru.length} Orang` : (currentUser?.nama || 'Akun Anda')}
+            {canViewAllHonors ? `${filteredGuru.length} Orang` : (currentUser?.nama || `Akun ${getSapaanPegawai()}`)}
           </h3>
           <p className="text-[#ADB5BD] text-xs mt-1">Status: Aktif Mengajar</p>
         </div>

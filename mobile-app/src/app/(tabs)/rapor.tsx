@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import {   View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity , DeviceEventEmitter , ToastAndroid, Platform } from 'react-native';
+import {   View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity , DeviceEventEmitter , ToastAndroid, Platform, RefreshControl } from 'react-native';
 import { supabase } from '../../../services/supabaseClient';
 import { FileText, ChevronLeft, Award } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Animatable from 'react-native-animatable';
 import { router } from 'expo-router';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 export default function RaporScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [loading, setLoading] = useState(true);
   const [raporData, setRaporData] = useState<any[]>([]);
   const [rataRata, setRataRata] = useState(0);
@@ -121,7 +123,7 @@ export default function RaporScreen() {
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
         {loading ? (
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color="#6366f1" />

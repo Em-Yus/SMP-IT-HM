@@ -1,15 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../../services/supabaseClient';
 import KopSurat from '../KopSurat';
+import SignatureDisplay, { fetchLatestSignedSop } from './SignatureDisplay';
 import Swal from 'sweetalert2';
 import { Printer, ArrowLeft, Save, CheckCircle2 } from 'lucide-react';
 
 export default function CbtBeritaAcaraPrint() {
   const { jadwalId } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
+  const filterRuangId = searchParams.get('ruangId') || '';
+  const filterKelas = searchParams.get('kelas') || '';
+
   const [jadwal, setJadwal] = useState(null);
+  const [filteredRuangNama, setFilteredRuangNama] = useState('');
+  const [signedPengawas, setSignedPengawas] = useState(null);
   const [dataLembaga, setDataLembaga] = useState(null);
   const [panitiaData, setPanitiaData] = useState(null);
   const [sopData, setSopData] = useState(null);
@@ -26,12 +33,20 @@ export default function CbtBeritaAcaraPrint() {
 
   useEffect(() => {
     fetchBeritaAcaraData();
-  }, [jadwalId]);
+  }, [jadwalId, filterRuangId, filterKelas]);
 
   const fetchBeritaAcaraData = async () => {
     try {
       setLoading(true);
-      const [jRes, lembagaRes, baRes, panitiaRes, sesiRes] = await Promise.all([
+      let baQuery = supabase
+        .from('cbt_berita_acara')
+        .select('*, pengawas:pengawas_guru_id(id, nama, nip)')
+        .eq('jadwal_id', jadwalId);
+      if (filterRuangId && filterRuangId !== 'semua') {
+        baQuery = baQuery.eq('ruang_id', Number(filterRuangId));
+      }
+
+      const [jRes, lembagaRes, baListRes, panitiaRes, sesiRes, ruangRes] = await Promise.all([
         supabase
           .from('cbt_jadwal_ujian')
           .select(`
@@ -44,22 +59,32 @@ export default function CbtBeritaAcaraPrint() {
           .eq('id', jadwalId)
           .single(),
         supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
-        supabase
-          .from('cbt_berita_acara')
-          .select('*')
-          .eq('jadwal_id', jadwalId)
-          .maybeSingle(),
+        baQuery.order('id', { ascending: false }).limit(1),
         supabase
           .from('jabatan_guru')
           .select('guru_id, jabatan_utama, jabatan_lain_1, jabatan_lain_2, jabatan_lain_3, guru:guru_id(id, nama, nip)'),
         supabase
           .from('cbt_sesi_siswa')
-          .select('id, status')
+          .select('id, siswa_id, status')
           .eq('jadwal_id', jadwalId),
+        filterRuangId && filterRuangId !== 'semua'
+          ? supabase.from('data_ruang').select('id, nama_ruang').eq('id', Number(filterRuangId)).maybeSingle()
+          : Promise.resolve({ data: null }),
       ]);
 
       setJadwal(jRes.data);
       setDataLembaga(lembagaRes.data);
+      if (ruangRes?.data?.nama_ruang) {
+        setFilteredRuangNama(ruangRes.data.nama_ruang);
+      }
+
+      // Pilih Berita Acara yang sesuai filter ruangan (prioritaskan yang sudah ada tanda tangan)
+      const baRow = baListRes?.data?.[0] || null;
+      if (baRow?.pengawas) {
+        setSignedPengawas(baRow.pengawas);
+      } else {
+        setSignedPengawas(null);
+      }
 
       const listGuruJabatan = panitiaRes.data || [];
       const foundKetua = listGuruJabatan.find(jg => {
@@ -70,20 +95,16 @@ export default function CbtBeritaAcaraPrint() {
         setPanitiaData({ ketua: foundKetua.guru });
       }
 
-      const { data: sop } = await supabase
-        .from('cbt_sop_persetujuan')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      const sop = await fetchLatestSignedSop(supabase, foundKetua?.guru?.id || null);
       setSopData(sop);
 
-      // Hitung kehadiran dari cbt_peserta_ruang (hanya siswa aktif) atau data_siswa
-      let totalSiswaKelas = 0;
+      // 3a. Hitung kehadiran sesuai filter Ruang & Kelas yang digunakan di halaman Pengawasan
       let { data: prData } = await supabase
         .from('cbt_peserta_ruang')
         .select(`
           id,
+          siswa_id,
+          ruang_id,
           data_siswa:siswa_id(id, status_keaktifan, kelas)
         `)
         .eq('jadwal_id', jadwalId);
@@ -99,6 +120,8 @@ export default function CbtBeritaAcaraPrint() {
             .from('cbt_peserta_ruang')
             .select(`
               id,
+              siswa_id,
+              ruang_id,
               data_siswa:siswa_id(id, status_keaktifan, kelas)
             `)
             .eq('jadwal_id', latestPR[0].jadwal_id);
@@ -106,38 +129,62 @@ export default function CbtBeritaAcaraPrint() {
         }
       }
 
-      const activePesertaCount = (prData || []).filter(
-        p => p.data_siswa && (p.data_siswa.status_keaktifan || '').trim().toLowerCase() === 'aktif' && p.data_siswa.kelas !== 'Calon Siswa'
-      ).length;
+      let filteredSiswaIds = new Set();
+      let totalSiswaFiltered = 0;
 
-      if (activePesertaCount > 0) {
-        totalSiswaKelas = activePesertaCount;
-      } else if (jRes.data?.data_kelas?.nama_kelas) {
-        const { count } = await supabase
+      const activePR = (prData || []).filter((p) => {
+        if (!p.data_siswa) return false;
+        if ((p.data_siswa.status_keaktifan || '').trim().toLowerCase() !== 'aktif') return false;
+        if (p.data_siswa.kelas === 'Calon Siswa') return false;
+        if (filterRuangId && filterRuangId !== 'semua' && String(p.ruang_id) !== String(filterRuangId)) {
+          return false;
+        }
+        if (filterKelas && filterKelas !== 'semua' && String(p.data_siswa.kelas) !== String(filterKelas)) {
+          return false;
+        }
+        return true;
+      });
+
+      if (activePR.length > 0 || (prData && prData.length > 0)) {
+        activePR.forEach((p) => filteredSiswaIds.add(Number(p.siswa_id || p.data_siswa.id)));
+        totalSiswaFiltered = filteredSiswaIds.size;
+      } else {
+        let qSiswa = supabase
           .from('data_siswa')
-          .select('id', { count: 'exact', head: true })
+          .select('id, kelas')
           .eq('status_keaktifan', 'Aktif')
-          .neq('kelas', 'Calon Siswa')
-          .eq('kelas', jRes.data.data_kelas.nama_kelas);
-        totalSiswaKelas = count || 0;
+          .neq('kelas', 'Calon Siswa');
+        if (filterKelas && filterKelas !== 'semua') {
+          qSiswa = qSiswa.eq('kelas', filterKelas);
+        } else if (jRes.data?.data_kelas?.nama_kelas) {
+          qSiswa = qSiswa.eq('kelas', jRes.data.data_kelas.nama_kelas);
+        }
+        const { data: fallbackSiswa } = await qSiswa;
+        (fallbackSiswa || []).forEach((s) => filteredSiswaIds.add(Number(s.id)));
+        totalSiswaFiltered = filteredSiswaIds.size;
       }
 
-      const sesiHadir = (sesiRes.data || []).filter(s => s.status === 'selesai' || s.status === 'mengerjakan').length;
-      const tdkHadir = Math.max(0, totalSiswaKelas - sesiHadir);
+      const sesiHadir = (sesiRes.data || []).filter((s) => {
+        if (!['selesai', 'mengerjakan', 'dijeda'].includes(s.status)) return false;
+        if (filteredSiswaIds.size > 0 && !filteredSiswaIds.has(Number(s.siswa_id))) return false;
+        return true;
+      }).length;
+      const tdkHadir = Math.max(0, totalSiswaFiltered - sesiHadir);
 
-      if (baRes.data) {
-        setBeritaAcara(baRes.data);
+      if (baRow) {
+        setBeritaAcara(baRow);
+        // Selalu gunakan hitungan realtime sesuai filter aktif (Ruang & Kelas)
         setFormData({
-          jumlah_terdaftar: baRes.data.jumlah_terdaftar || totalSiswaKelas,
-          jumlah_hadir: baRes.data.jumlah_hadir || sesiHadir,
-          jumlah_tidak_hadir: baRes.data.jumlah_tidak_hadir || tdkHadir,
-          catatan_pelaksanaan: baRes.data.catatan_pelaksanaan || formData.catatan_pelaksanaan,
-          tanda_tangan_pengawas: baRes.data.tanda_tangan_pengawas || '',
+          jumlah_terdaftar: totalSiswaFiltered,
+          jumlah_hadir: sesiHadir,
+          jumlah_tidak_hadir: tdkHadir,
+          catatan_pelaksanaan: baRow.catatan_pelaksanaan || formData.catatan_pelaksanaan,
+          tanda_tangan_pengawas: baRow.tanda_tangan_pengawas || '',
         });
       } else {
         setFormData((prev) => ({
           ...prev,
-          jumlah_terdaftar: totalSiswaKelas,
+          jumlah_terdaftar: totalSiswaFiltered,
           jumlah_hadir: sesiHadir,
           jumlah_tidak_hadir: tdkHadir,
         }));
@@ -151,26 +198,35 @@ export default function CbtBeritaAcaraPrint() {
 
   const handleSaveBeritaAcara = async () => {
     try {
+      const targetRuangId =
+        filterRuangId && filterRuangId !== 'semua'
+          ? Number(filterRuangId)
+          : jadwal?.ruang_id || null;
       const titimangsa = `${dataLembaga?.kecamatan || 'Compreng'}, ${new Intl.DateTimeFormat(
         'id-ID',
         { day: 'numeric', month: 'long', year: 'numeric' }
       ).format(new Date())}`;
 
-      const { error } = await supabase.from('cbt_berita_acara').upsert(
-        {
-          jadwal_id: jadwalId,
-          ruang_id: jadwal?.ruang_id || null,
-          pengawas_guru_id: jadwal?.pengawas_guru_id || null,
-          jumlah_terdaftar: formData.jumlah_terdaftar,
-          jumlah_hadir: formData.jumlah_hadir,
-          jumlah_tidak_hadir: formData.jumlah_tidak_hadir,
-          catatan_pelaksanaan: formData.catatan_pelaksanaan,
-          titimangsa,
-        },
-        { onConflict: 'jadwal_id, ruang_id' }
-      );
+      const payload = {
+        jadwal_id: Number(jadwalId),
+        ruang_id: targetRuangId,
+        pengawas_guru_id: signedPengawas?.id || beritaAcara?.pengawas_guru_id || jadwal?.pengawas_guru_id || null,
+        jumlah_terdaftar: formData.jumlah_terdaftar,
+        jumlah_hadir: formData.jumlah_hadir,
+        jumlah_tidak_hadir: formData.jumlah_tidak_hadir,
+        catatan_pelaksanaan: formData.catatan_pelaksanaan,
+        tanda_tangan_pengawas: formData.tanda_tangan_pengawas || null,
+        titimangsa,
+      };
 
-      if (error) throw error;
+      if (beritaAcara?.id) {
+        const { error } = await supabase.from('cbt_berita_acara').update(payload).eq('id', beritaAcara.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from('cbt_berita_acara').insert([payload]);
+        if (error) throw error;
+      }
+
       Swal.fire({
         icon: 'success',
         title: 'Berita Acara Tersimpan',
@@ -258,11 +314,11 @@ export default function CbtBeritaAcaraPrint() {
             </div>
             <div className="flex">
               <span className="w-48 font-bold">Kelas / Rombel</span>
-              <span>: {jadwal?.data_kelas?.nama_kelas}</span>
+              <span>: {filterKelas && filterKelas !== 'semua' ? filterKelas : (jadwal?.data_kelas?.nama_kelas || 'Semua Kelas')}</span>
             </div>
             <div className="flex">
               <span className="w-48 font-bold">Ruang Pelaksanaan</span>
-              <span>: {jadwal?.data_ruang?.nama_ruang || 'Lab Komputer CBT'}</span>
+              <span>: {filteredRuangNama || jadwal?.data_ruang?.nama_ruang || 'Semua Ruangan'}</span>
             </div>
             <div className="flex">
               <span className="w-48 font-bold">Alokasi Waktu Ujian</span>
@@ -272,7 +328,7 @@ export default function CbtBeritaAcaraPrint() {
             </div>
             <div className="flex">
               <span className="w-48 font-bold">Pengawas Ruang</span>
-              <span>: {jadwal?.pengawas?.nama || jadwal?.pengawas?.nama_guru || '-'}</span>
+              <span>: {signedPengawas?.nama || jadwal?.pengawas?.nama || jadwal?.pengawas?.nama_guru || '-'}</span>
             </div>
           </div>
 
@@ -324,19 +380,29 @@ export default function CbtBeritaAcaraPrint() {
 
         {/* Titimangsa & Tanda Tangan Resmi */}
         <div className="mt-12 flex justify-between items-start text-xs text-gray-900 font-sans break-inside-avoid">
-          {/* Bawah Kiri: Pengawas Ruang Ujian */}
+          {/* Bawah Kiri: Pengawas Ruang Ujian (3b: Mengikuti siapa yang tanda tangan selesai ujian) */}
           <div className="text-center min-w-[200px]">
             <p className="font-bold">Pengawas Ruang Ujian,</p>
-            <div className="h-20 flex items-center justify-center">
-              <div className="border border-dashed border-gray-200 rounded p-2 text-[10px] text-gray-400">
-                (Tanda Tangan Pengawas)
-              </div>
+            <div className="h-20 flex items-center justify-center my-1">
+              <SignatureDisplay
+                src={formData.tanda_tangan_pengawas}
+                alt="TTD Pengawas Ruang"
+                className="max-h-16 max-w-[170px] object-contain"
+                svgContainerClassName="h-16 max-w-[170px]"
+                fallback={
+                  <div className="border border-dashed border-gray-200 rounded p-2 text-[10px] text-gray-400">
+                    (Tanda Tangan Pengawas)
+                  </div>
+                }
+              />
             </div>
             <p className="font-bold underline uppercase">
-              {jadwal?.pengawas?.nama || jadwal?.pengawas?.nama_guru || '( ............................................ )'}
+              {signedPengawas?.nama || jadwal?.pengawas?.nama || jadwal?.pengawas?.nama_guru || '( ............................................ )'}
             </p>
             <p className="text-[11px] text-gray-600">
-              {jadwal?.pengawas?.nip ? `NIP. ${jadwal.pengawas.nip}` : 'NIP. -'}
+              {(signedPengawas?.nip || jadwal?.pengawas?.nip)
+                ? `NIP. ${signedPengawas?.nip || jadwal?.pengawas?.nip}`
+                : 'NIP. -'}
             </p>
           </div>
 
@@ -349,15 +415,13 @@ export default function CbtBeritaAcaraPrint() {
               Mengetahui,<br />Ketua Panitia Ujian CBT,
             </p>
             <div className="h-20 flex items-center justify-center my-1">
-              {sopData?.tanda_tangan_ketua ? (
-                <img 
-                  src={sopData.tanda_tangan_ketua} 
-                  alt="TTD Ketua Panitia" 
-                  className="max-h-16 max-w-[170px] object-contain"
-                />
-              ) : (
-                <div className="h-16" />
-              )}
+              <SignatureDisplay
+                src={sopData?.tanda_tangan_ketua}
+                alt="TTD Ketua Panitia"
+                className="max-h-16 max-w-[170px] object-contain"
+                svgContainerClassName="h-16 max-w-[170px]"
+                fallback={<div className="h-16" />}
+              />
             </div>
             <p className="font-bold underline uppercase">
               {panitiaData?.ketua?.nama || '( ............................................ )'}

@@ -4,6 +4,7 @@ import { Printer, Search, UserCheck, ArrowRightLeft, FileSignature, GraduationCa
 import Swal from 'sweetalert2';
 import { useLocation, useNavigate } from 'react-router-dom';
 import KopSurat from '../components/KopSurat';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function SuratKesiswaan() {
   const location = useLocation();
@@ -279,7 +280,7 @@ export default function SuratKesiswaan() {
 
     Swal.fire({
       title: 'Konfirmasi Kelulusan',
-      text: `Anda akan meluluskan ${daftarSiswaLulus.length} siswa dan membuatkan ${daftarSiswaLulus.length} Surat Keterangan Lulus (SKL). Lanjutkan?`,
+      text: `${getSapaanPegawai()} akan meluluskan ${daftarSiswaLulus.length} siswa dan membuatkan ${daftarSiswaLulus.length} Surat Keterangan Lulus (SKL). Lanjutkan?`,
       icon: 'question',
       showCancelButton: true,
       confirmButtonText: 'Ya, Luluskan!',

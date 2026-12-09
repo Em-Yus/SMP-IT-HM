@@ -1,18 +1,28 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Award, Printer, Search, FileText, X, Save, RefreshCw } from 'lucide-react';
 import { supabase } from '../services/supabaseClient';
 import Swal from 'sweetalert2';
 import RaporPrintView from '../components/RaporPrintView';
+import {
+  getDefaultTahunPelajaran,
+  getDefaultSemester,
+  getDaftarTahunPelajaran,
+  extractTpIdsFromNilaiRows,
+  buildCapaianKompetensiFromNilaiMapel,
+  groupMapelForRapor,
+  fetchAllNilaiForRapor,
+} from '../utils/nilaiHelper';
 
 export default function RaporGuru() {
   const [dataKelas, setDataKelas] = useState([]);
   const [selectedKelasObj, setSelectedKelasObj] = useState(null);
-  
-  const currentYear = new Date().getFullYear();
-  const defaultTahun = new Date().getMonth() >= 6 ? `${currentYear}/${currentYear + 1}` : `${currentYear - 1}/${currentYear}`;
-  
+
+  const defaultTahun = getDefaultTahunPelajaran();
+  const defaultSemester = getDefaultSemester();
+  const tahunOptions = useMemo(() => getDaftarTahunPelajaran(2023), []);
+
   const [filterTahun, setFilterTahun] = useState(defaultTahun);
-  const [filterSemester, setFilterSemester] = useState('Ganjil');
+  const [filterSemester, setFilterSemester] = useState(defaultSemester);
   
   const [dataSiswa, setDataSiswa] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -79,50 +89,41 @@ export default function RaporGuru() {
 
   const constructPrintData = (siswa, lembagaData, mapelData, nilaiData, tpData, ekskulData, kokuData, presensiData, catatanData) => {
     // Helper untuk merangkai satu object printData
-    const nilaiSiswa = nilaiData?.filter(n => n.nipd === siswa.nipd) || [];
-    const tpIds = [];
-    nilaiSiswa.forEach(n => {
-      if (n.id_tujuan_pembelajaran) {
-        n.id_tujuan_pembelajaran.split(',').forEach(id => tpIds.push(id.trim()));
-      }
-    });
+    const targetNipd = String(siswa.nipd || '').trim();
+    const nilaiSiswa = (nilaiData || []).filter(n => String(n.nipd || '').trim() === targetNipd);
 
     const mapelWithNilai = (mapelData || []).map(m => {
-      const nilaiMapel = nilaiSiswa.filter(n => String(n.id_mapel) === String(m.id));
+      const nilaiMapel = nilaiSiswa.filter(n => String(n.id_mapel || '').trim() === String(m.id));
       let total = 0;
       let count = 0;
-      let tps = [];
 
-      ['Tugas 1', 'Tugas 2', 'Tugas 3', 'Tugas 4', 'Tugas', 'PTS', 'PAS'].forEach(jenis => {
-        const n = nilaiMapel.find(x => x.jenis_nilai === jenis);
-        if (n && n.nilai_siswa !== null) {
+      const slotGroups = [
+        ['Tugas 1'],
+        ['Tugas 2'],
+        ['Tugas 3'],
+        ['Tugas 4'],
+        ['Tugas'],
+        ['PTS', 'PSTS'],
+        ['PAS', 'PAT', 'PSAS', 'PSAT', 'PSAJ'],
+      ];
+
+      slotGroups.forEach(aliases => {
+        const n = nilaiMapel.find(x => aliases.includes(x.jenis_nilai));
+        if (n && n.nilai_siswa !== null && n.nilai_siswa !== undefined && n.nilai_siswa !== '') {
           total += Number(n.nilai_siswa);
           count++;
-        }
-        if (n && n.id_tujuan_pembelajaran) {
-          const ids = n.id_tujuan_pembelajaran.split(',');
-          ids.forEach(id => {
-            const tpObj = tpData?.find(t => String(t.id) === String(id.trim()));
-            if (tpObj && !tps.includes(tpObj.tujuan_pembelajaran)) {
-              tps.push(tpObj.tujuan_pembelajaran);
-            }
-          });
         }
       });
 
       const nilaiAkhir = count > 0 ? Math.round(total / count) : null;
-      let capaian_kompetensi = null;
-      if (tps.length > 0) {
-        capaian_kompetensi = `Mencapai Kompetensi dengan sangat baik dalam hal ${tps.join(', ')}.`;
-      }
+      const capaian_kompetensi = buildCapaianKompetensiFromNilaiMapel(nilaiMapel, tpData);
 
       return { ...m, nilai_akhir: nilaiAkhir, capaian_kompetensi };
     });
 
-    const mapelWajib = mapelWithNilai.filter(m => m.kelompok?.toLowerCase().includes('wajib') || !m.kelompok || m.kelompok === 'A' || m.kelompok === 'B');
-    const mapelPilihan = mapelWithNilai.filter(m => m.kelompok?.toLowerCase().includes('pilihan') || m.kelompok === 'C');
+    const { mapelGroups, mapelWajib, mapelPilihan } = groupMapelForRapor(mapelWithNilai);
 
-    const ekskulSiswa = ekskulData?.filter(e => e.siswa_id === siswa.id) || [];
+    const ekskulSiswa = ekskulData?.filter(e => Number(e.siswa_id) === Number(siswa.id)) || [];
     const formatEkskul = ekskulSiswa.map(e => {
       let desc = e.deskripsi || '';
       let predikatText = e.predikat ? `[Predikat: ${e.predikat}] ` : '';
@@ -133,20 +134,22 @@ export default function RaporGuru() {
       };
     });
 
-    const kokuSiswa = kokuData?.filter(k => k.siswa_id === siswa.id) || [];
+    const kokuSiswa = kokuData?.filter(k => Number(k.siswa_id) === Number(siswa.id)) || [];
     const formatKoku = kokuSiswa.map(k => ({
       nama_kegiatan: k.data_kokurikuler?.nama_projek || 'Kokurikuler'
     }));
 
-    const presensiSiswa = presensiData?.filter(p => p.siswa_id === siswa.id) || [];
+    // presensi_siswa menggunakan kolom nipd (bukan siswa_id)
+    const presensiSiswa = (presensiData || []).filter(p => String(p.nipd || '').trim() === targetNipd);
     const presensi = { sakit: 0, izin: 0, alpha: 0 };
     presensiSiswa.forEach(p => {
-      if (p.status === 'Sakit') presensi.sakit++;
-      if (p.status === 'Izin') presensi.izin++;
-      if (p.status === 'Alpha') presensi.alpha++;
+      const st = String(p.status || '').trim().toLowerCase();
+      if (st === 'sakit') presensi.sakit++;
+      if (st === 'izin') presensi.izin++;
+      if (st === 'alpha' || st === 'alpa') presensi.alpha++;
     });
 
-    const catatanSiswa = catatanData?.find(c => c.nipd === siswa.nipd);
+    const catatanSiswa = (catatanData || []).find(c => String(c.nipd || '').trim() === targetNipd);
 
     return {
       siswa,
@@ -156,6 +159,7 @@ export default function RaporGuru() {
       kepalaSekolah: { nama: lembagaData?.kepala_sekolah, nip: lembagaData?.nip_kepsek },
       tahunAjaran: filterTahun,
       semester: filterSemester,
+      mapelGroups,
       mapelWajib,
       mapelPilihan,
       ekskul: formatEkskul,
@@ -166,44 +170,67 @@ export default function RaporGuru() {
   };
 
   const fetchGlobalDataForPrint = async (targetNipds, targetSiswaIds) => {
-    // 1. Fetch Lembaga
-    const { data: lembagaData } = await supabase.from('data_lembaga').select('*').limit(1).single();
-    // 2. Fetch Mapel
-    const { data: mapelData } = await supabase.from('data_mapel').select('*').order('urutan', { ascending: true });
-    // 3. Fetch Nilai
-    const { data: nilaiData } = await supabase.from('nilai_siswa').select('*')
-      .in('nipd', targetNipds).eq('tahun_ajaran', filterTahun).eq('semester', filterSemester);
-    // 4. Fetch TP
-    const tpIds = [];
-    nilaiData?.forEach(n => {
-      if (n.id_tujuan_pembelajaran) n.id_tujuan_pembelajaran.split(',').forEach(id => tpIds.push(id.trim()));
-    });
-    let tpData = [];
-    if (tpIds.length > 0) {
-      const { data } = await supabase.from('tujuan_pembelajaran').select('id, tujuan_pembelajaran').in('id', [...new Set(tpIds)]);
-      tpData = data || [];
-    }
-    // 5. Fetch Ekskul & Kokurikuler
-    const { data: ekskulData } = await supabase.from('anggota_ekskul')
-      .select(`siswa_id, predikat, deskripsi, data_ekskul!inner ( nama_ekskul, tahun_ajaran, semester )`)
-      .in('siswa_id', targetSiswaIds)
-      .eq('data_ekskul.tahun_ajaran', filterTahun)
-      .eq('data_ekskul.semester', filterSemester);
-    const { data: kokuData } = await supabase.from('anggota_kokurikuler')
-      .select(`siswa_id, predikat, deskripsi, data_kokurikuler!inner ( nama_projek, tahun_ajaran, semester )`)
-      .in('siswa_id', targetSiswaIds)
-      .eq('data_kokurikuler.tahun_ajaran', filterTahun)
-      .eq('data_kokurikuler.semester', filterSemester);
-    // 6. Fetch Presensi
-    const { data: presensiData } = await supabase.from('presensi_siswa')
-      .select('siswa_id, status')
-      .in('siswa_id', targetSiswaIds).eq('tahun_ajaran', filterTahun).eq('semester', filterSemester);
-    // 7. Fetch Catatan Wali
-    const { data: catatanData } = await supabase.from('catatan_wali')
-      .select('*')
-      .in('nipd', targetNipds).eq('tahun_ajaran', filterTahun).eq('semester', filterSemester);
+    const cleanNipds = [...new Set((targetNipds || []).map(n => String(n || '').trim()).filter(Boolean))];
+    const cleanSiswaIds = [...new Set((targetSiswaIds || []).filter(Boolean))];
 
-    return { lembagaData, mapelData, nilaiData, tpData, ekskulData, kokuData, presensiData, catatanData };
+    // 1. Fetch Lembaga, Mapel, dan seluruh Nilai (paginated agar cetak massal tidak terpotong 1000 baris)
+    const [lembagaRes, mapelRes, nilaiData] = await Promise.all([
+      supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
+      supabase.from('data_mapel').select('*').order('urutan', { ascending: true }),
+      fetchAllNilaiForRapor(supabase, { nipds: cleanNipds, tahunAjaran: filterTahun, semester: filterSemester }),
+    ]);
+
+    const lembagaData = lembagaRes.data || null;
+    const mapelData = mapelRes.data || [];
+
+    // 2. Fetch TP (membaca kolom `id_tujuan_pemb` format JSON { optimal, peningkatan } maupun fallback lama)
+    const tpIds = extractTpIdsFromNilaiRows(nilaiData);
+
+    // 3. Fetch TP, Ekskul, Kokurikuler, Presensi (via nipd), dan Catatan Wali secara paralel
+    const [tpRes, ekskulRes, kokuRes, presensiRes, catatanRes] = await Promise.all([
+      tpIds.length > 0
+        ? supabase.from('tujuan_pembelajaran').select('id, tujuan_pembelajaran').in('id', tpIds)
+        : Promise.resolve({ data: [] }),
+      cleanSiswaIds.length > 0
+        ? supabase.from('anggota_ekskul')
+            .select(`siswa_id, predikat, deskripsi, data_ekskul!inner ( nama_ekskul, tahun_ajaran, semester )`)
+            .in('siswa_id', cleanSiswaIds)
+            .eq('data_ekskul.tahun_ajaran', filterTahun)
+            .eq('data_ekskul.semester', filterSemester)
+        : Promise.resolve({ data: [] }),
+      cleanSiswaIds.length > 0
+        ? supabase.from('anggota_kokurikuler')
+            .select(`siswa_id, predikat, deskripsi, data_kokurikuler!inner ( nama_projek, tahun_ajaran, semester )`)
+            .in('siswa_id', cleanSiswaIds)
+            .eq('data_kokurikuler.tahun_ajaran', filterTahun)
+            .eq('data_kokurikuler.semester', filterSemester)
+        : Promise.resolve({ data: [] }),
+      cleanNipds.length > 0
+        ? supabase.from('presensi_siswa')
+            .select('nipd, status')
+            .in('nipd', cleanNipds)
+            .eq('tahun_ajaran', filterTahun)
+            .eq('semester', filterSemester)
+        : Promise.resolve({ data: [] }),
+      cleanNipds.length > 0
+        ? supabase.from('catatan_wali')
+            .select('*')
+            .in('nipd', cleanNipds)
+            .eq('tahun_ajaran', filterTahun)
+            .eq('semester', filterSemester)
+        : Promise.resolve({ data: [] }),
+    ]);
+
+    return {
+      lembagaData,
+      mapelData,
+      nilaiData,
+      tpData: tpRes.data || [],
+      ekskulData: ekskulRes.data || [],
+      kokuData: kokuRes.data || [],
+      presensiData: presensiRes.data || [],
+      catatanData: catatanRes.data || [],
+    };
   };
 
   const handleCetakRapor = async (siswa) => {
@@ -277,8 +304,9 @@ export default function RaporGuru() {
             value={filterTahun}
             onChange={(e) => setFilterTahun(e.target.value)}
           >
-            <option value={`${currentYear-1}/${currentYear}`}>{`${currentYear-1}/${currentYear}`}</option>
-            <option value={`${currentYear}/${currentYear+1}`}>{`${currentYear}/${currentYear+1}`}</option>
+            {tahunOptions.map((tp) => (
+              <option key={tp} value={tp}>{tp}</option>
+            ))}
           </select>
           
           <select 
@@ -354,7 +382,7 @@ export default function RaporGuru() {
       </div>
 
       {/* Hidden container for print view, visible only when printing */}
-      <div className="hidden print:block absolute inset-0 bg-white z-[200]">
+      <div className="hidden print:block bg-white w-full">
         {printDataList.map((data, idx) => (
           <div key={idx} style={{ pageBreakBefore: idx > 0 ? 'always' : 'auto' }}>
             <RaporPrintView data={data} />

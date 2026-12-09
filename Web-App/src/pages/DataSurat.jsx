@@ -111,6 +111,7 @@ export default function DataSurat() {
             <Filter size={16} className="text-gray-400" />
             <select value={filterJenis} onChange={e => setFilterJenis(e.target.value)} className="w-full bg-transparent outline-none text-sm font-medium text-gray-600">
               <option value="">Semua Jenis</option>
+              <option value="TAGIHAN">Tagihan Siswa</option>
               <option value="PENERIMAAN">Penerimaan</option>
               <option value="PINDAH">Pindah</option>
               <option value="KELULUSAN">Kelulusan</option>
@@ -159,7 +160,17 @@ export default function DataSurat() {
                 processedData.map((item, idx) => (
                   <tr key={idx} className="hover:bg-gray-50 transition">
                     <td className="px-6 py-4 font-semibold text-gray-800">{item.meta_data?.no_surat || '-'}</td>
-                    <td className="px-6 py-4 font-bold text-primary">{item.jenis_surat}</td>
+                    <td className="px-6 py-4">
+                      <span className={`px-2.5 py-1 rounded text-xs font-bold ${
+                        item.jenis_surat === 'TAGIHAN'
+                          ? 'bg-red-100 text-red-700'
+                          : item.jenis_surat === 'KELULUSAN'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-blue-100 text-primary'
+                      }`}>
+                        {item.jenis_surat}
+                      </span>
+                    </td>
                     <td className="px-6 py-4 text-gray-600 font-medium text-center">{item.tahun}</td>
                     <td className="px-6 py-4 text-gray-600 font-medium text-center">{item.nomor_urut}</td>
                     <td className="px-6 py-4 text-gray-600">{item.nama_siswa}</td>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, ActivityIndicator, DeviceEventEmitter, ToastAndroid, Platform, Modal, KeyboardAvoidingView, TextInput, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, ActivityIndicator, DeviceEventEmitter, ToastAndroid, Platform, Modal, KeyboardAvoidingView, TextInput, Alert, RefreshControl } from 'react-native';
 import { supabase } from '../../../services/supabaseClient';
 import { router } from 'expo-router';
 import { User, LogOut, MapPin, Calendar, BookOpen, GraduationCap, Users, Edit, X, Save, Map, Phone } from 'lucide-react-native';
@@ -7,8 +7,10 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Animatable from 'react-native-animatable';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import CustomDatePicker from '../../components/CustomDatePicker';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 export default function ProfilScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [userData, setUserData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
@@ -117,7 +119,7 @@ export default function ProfilScreen() {
 
   return (
     <View style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} showsVerticalScrollIndicator={false}>
         {/* Header Profile */}
         <Animatable.View animation="fadeInDown" duration={800} style={styles.headerContainer}>
           <LinearGradient

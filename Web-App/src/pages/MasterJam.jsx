@@ -3,6 +3,7 @@ import { supabase } from '../services/supabaseClient';
 import { Clock, Plus, RefreshCw, Trash2, Edit } from 'lucide-react';
 import Swal from 'sweetalert2';
 import MasterJamFormModal from '../components/MasterJamFormModal';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function MasterJam() {
   const [dataJam, setDataJam] = useState([]);
@@ -45,7 +46,7 @@ export default function MasterJam() {
   const handleDelete = async (item) => {
     const result = await Swal.fire({
       title: 'Hapus Jam?',
-      text: `Anda yakin ingin menghapus jam "${item.nama_jam}"? Jadwal yang menggunakan jam ini akan ikut terhapus.`,
+      text: `${getSapaanPegawai()} yakin ingin menghapus jam "${item.nama_jam}"? Jadwal yang menggunakan jam ini akan ikut terhapus.`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonColor: '#d33',

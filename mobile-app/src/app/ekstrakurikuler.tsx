@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { 
   View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, 
-  Alert, TextInput, Modal, KeyboardAvoidingView, Platform, Switch 
+  Alert, TextInput, Modal, KeyboardAvoidingView, Platform, Switch,
+  RefreshControl,
 } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Picker } from '@react-native-picker/picker';
@@ -13,6 +14,7 @@ import { router } from 'expo-router';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as Print from 'expo-print';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 const EXPORT_COLUMNS = [
   { id: 'nama', label: 'Nama Lengkap', default: true },
@@ -45,6 +47,7 @@ const EXPORT_COLUMNS = [
 ];
 
 export default function Ekstrakurikuler() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh(() => fetchEkskul());
   const [dataEkskul, setDataEkskul] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -703,7 +706,7 @@ export default function Ekstrakurikuler() {
         </TouchableOpacity>
       </View>
 
-      <ScrollView style={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content} keyboardShouldPersistTaps="handled">
         {isLoading ? (
           <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
         ) : dataEkskul.length === 0 ? (

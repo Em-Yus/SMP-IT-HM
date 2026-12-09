@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
 import { DoorOpen, Plus, RefreshCw, Edit, Trash2 } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function DataRuang() {
   const [dataRuang, setDataRuang] = useState([]);
@@ -134,7 +135,7 @@ export default function DataRuang() {
 
   const handleDelete = (id) => {
     Swal.fire({
-      title: 'Apakah Anda yakin?',
+      title: `Apakah ${getSapaanPegawai()} yakin?`,
       text: "Data ruang ini akan dihapus permanen!",
       icon: 'warning',
       showCancelButton: true,

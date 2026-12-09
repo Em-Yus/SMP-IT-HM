@@ -1,15 +1,17 @@
 import * as Notifications from 'expo-notifications';
+import * as Device from 'expo-device';
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 
-export const JADWAL_CHANNEL_ID = 'jadwal-kbm-channel';
-export const PENGUMUMAN_CHANNEL_ID = 'pengumuman-channel';
+export const JADWAL_CHANNEL_ID = 'jadwal-kbm-channel-v2';
+export const PENGUMUMAN_CHANNEL_ID = 'pengumuman-channel-v2';
 
 const HARI_LIST = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as const;
 
 /**
  * Konfigurasi Notification Handler agar notifikasi selalu muncul
- * dalam bentuk banner/alert dan bersuara meskipun aplikasi sedang aktif (foreground).
+ * dalam bentuk banner/alert (heads-up) dan bersuara meskipun aplikasi sedang aktif (foreground).
  */
 export const configureForegroundNotificationHandler = () => {
   try {
@@ -19,7 +21,7 @@ export const configureForegroundNotificationHandler = () => {
         shouldShowBanner: true,
         shouldShowList: true,
         shouldPlaySound: true,
-        shouldSetBadge: false,
+        shouldSetBadge: true,
       }),
     });
   } catch (e) {
@@ -29,33 +31,62 @@ export const configureForegroundNotificationHandler = () => {
 
 /**
  * Inisialisasi Android Notification Channel untuk pengingat jadwal KBM, Istirahat, dan Pengumuman.
- * Wajib diset di Android 8.0+ (API 26+) dengan importance MAX agar banner & suara muncul.
+ * Menggunakan channel ID v2 dengan importance: MAX (properti `sound` tidak diisi agar Android otomatis
+ * memakai suara notifikasi default sistem tanpa memicu error validasi custom sound di expo-notifications)
+ * supaya Android 8+ (termasuk MIUI/HyperOS) menampilkan banner pop-up (heads-up) di bagian atas layar serta suara notifikasi.
  */
 export const initNotificationChannel = async (): Promise<void> => {
   if (Platform.OS === 'android') {
     try {
-      // 1. Channel Pengingat Jadwal
+      // 1. Channel Default (untuk fallback OS)
+      await Notifications.setNotificationChannelAsync('default', {
+        name: 'Notifikasi Umum',
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: '#1E257F',
+        enableVibrate: true,
+        enableLights: true,
+        showBadge: true,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      });
+
+      // 2. Channel Pengingat Jadwal (v2 - suara default sistem & heads-up)
       await Notifications.setNotificationChannelAsync(JADWAL_CHANNEL_ID, {
         name: 'Pengingat Jadwal KBM & Istirahat',
         description: 'Notifikasi otomatis 5 menit sebelum masuk kelas, 10 menit sebelum keluar, dan pengingat waktu istirahat.',
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 300, 200, 300],
-        lightColor: '#2a2c87',
-        sound: null,
+        lightColor: '#1E257F',
         enableVibrate: true,
         enableLights: true,
+        showBadge: true,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
       });
 
-      // 2. Channel Pengumuman Sekolah
+      // 3. Channel Pengumuman Sekolah (v2 - channel baru agar cache silent lama di Android terlewati)
       await Notifications.setNotificationChannelAsync(PENGUMUMAN_CHANNEL_ID, {
         name: 'Pengumuman Sekolah',
         description: 'Broadcast pengumuman resmi dan informasi penting dari sekolah.',
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
-        lightColor: '#85c226',
-        sound: null,
+        lightColor: '#84D43F',
         enableVibrate: true,
         enableLights: true,
+        showBadge: true,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      });
+
+      // 4. Pertahankan juga channel lama dengan suara default sistem untuk kompatibilitas mundur
+      await Notifications.setNotificationChannelAsync('pengumuman-channel', {
+        name: 'Pengumuman Sekolah (Lama)',
+        description: 'Channel kompatibilitas pengumuman sekolah.',
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: '#84D43F',
+        enableVibrate: true,
+        enableLights: true,
+        showBadge: true,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
       });
 
       console.log('✅ Android Notification Channels initialized:', JADWAL_CHANNEL_ID, PENGUMUMAN_CHANNEL_ID);
@@ -83,6 +114,55 @@ export const requestNotificationPermissions = async (): Promise<boolean> => {
   } catch (err) {
     console.warn('Error saat meminta izin notifikasi:', err);
     return false;
+  }
+};
+
+/**
+ * Mendaftarkan / memperbarui Expo Push Token perangkat aktif ke tabel `user_push_tokens`.
+ * Dipanggil saat login DAN otomatis saat aplikasi dibuka agar token perangkat selalu mutakhir
+ * (termasuk memperbarui token lama dari build/project sebelumnya).
+ */
+export const syncUserPushToken = async (id: string | number, isGuru: boolean): Promise<string | null> => {
+  try {
+    if (!id) return null;
+    const hasPermission = await requestNotificationPermissions();
+    if (!hasPermission) return null;
+    if (!Device.isDevice) return null;
+
+    const projectId = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+    if (!projectId) return null;
+
+    const tokenRes = await Notifications.getExpoPushTokenAsync({ projectId });
+    const token = tokenRes?.data;
+    if (!token) return null;
+
+    const pseudoNipd = isGuru ? `GURU_${id}` : String(id).trim();
+    const { data: existing } = await supabase
+      .from('user_push_tokens')
+      .select('id, expo_push_token')
+      .eq('nipd', pseudoNipd)
+      .maybeSingle();
+
+    if (existing) {
+      if (existing.expo_push_token !== token) {
+        await supabase
+          .from('user_push_tokens')
+          .update({ expo_push_token: token })
+          .eq('id', existing.id);
+      }
+    } else {
+      const { error } = await supabase
+        .from('user_push_tokens')
+        .insert({ nipd: pseudoNipd, expo_push_token: token });
+      if (error) {
+        console.log('Gagal menyimpan token push:', error.message);
+      }
+    }
+
+    return token;
+  } catch (e) {
+    console.warn('Gagal sinkronisasi push token:', e);
+    return null;
   }
 };
 
@@ -487,7 +567,7 @@ export const scheduleSiswaReminders = async (kelasId: number | string): Promise<
           await Notifications.scheduleNotificationAsync({
             content: {
               title: `🔔 Pelajaran Dimulai: ${mapelLabel}`,
-              body: `Mata pelajaran ${mapelLabel} akan dimulai dalam 5 menit (pukul ${block.startStr}). Siapkan buku & perlengkapan Anda.`,
+              body: `Mata pelajaran ${mapelLabel} akan dimulai dalam 5 menit (pukul ${block.startStr}). Siapkan buku & perlengkapan kamu.`,
               sound: 'default',
               priority: Notifications.AndroidNotificationPriority.MAX,
               data: { type: 'jadwal_reminder', route: '/(tabs)/jadwal', blockType: 'masuk' },

@@ -1,8 +1,9 @@
-import { useEffect, useState, useRef } from 'react';
+import '../utils/installGlobalArabicTypography';
+import { useEffect, useRef, useState } from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
+import { useFonts } from 'expo-font';
 import { supabase } from '../../services/supabaseClient';
-import { View, ActivityIndicator, TouchableOpacity, DeviceEventEmitter, Alert, Animated, Easing, ToastAndroid, Platform } from 'react-native';
-import { RefreshCw } from 'lucide-react-native';
+import { View, ActivityIndicator, DeviceEventEmitter, Alert, Platform, AppState } from 'react-native';
 import * as Updates from 'expo-updates';
 import * as SplashScreen from 'expo-splash-screen';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -12,9 +13,18 @@ import {
   configureForegroundNotificationHandler, 
   scheduleGuruReminders, 
   scheduleSiswaReminders,
+  cancelExistingScheduleNotifications,
+  syncUserPushToken,
   PENGUMUMAN_CHANNEL_ID 
 } from '../services/scheduleNotificationHelper';
+import {
+  getAppPreferences,
+  PREF_LAST_SYNC_AT_KEY,
+  syncAppDataNow,
+} from '../services/appSettingsService';
 import { isPengumumanVisibleForSiswa } from '../utils/pengumumanHelper';
+import { setCachedGuru } from '../utils/sapaanHelper';
+import { resolveFreshSiswaSession } from '../utils/resolveFreshSiswaSession';
 
 // Cegah splash screen hilang otomatis sebelum aplikasi siap
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -28,10 +38,16 @@ type AppSession = {
 };
 
 export default function RootLayout() {
+  const [amiriLoaded, amiriError] = useFonts({
+    'Amiri-Regular': require('../../assets/fonts/Amiri-Regular.ttf'),
+    'Amiri-Bold': require('../../assets/fonts/Amiri-Bold.ttf'),
+  });
   const [session, setSession] = useState<AppSession | undefined>(undefined);
   const [isInitialized, setIsInitialized] = useState(false);
   const segments = useSegments();
   const router = useRouter();
+  const appStateRef = useRef(AppState.currentState);
+  const lastAutoResumeSyncRef = useRef<number>(Date.now());
 
   useEffect(() => {
     let isMounted = true;
@@ -47,8 +63,11 @@ export default function RootLayout() {
     // Mengecek sesi login awal
     const checkSession = async () => {
       try {
-        const localUserSiswa = await AsyncStorage.getItem('user_siswa');
-        const localUserGuru = await AsyncStorage.getItem('user_guru');
+        const [localUserSiswa, localUserGuru, prefs] = await Promise.all([
+          AsyncStorage.getItem('user_siswa'),
+          AsyncStorage.getItem('user_guru'),
+          getAppPreferences(),
+        ]);
         const { data: { session: authSession } } = await supabase.auth.getSession();
         
         clearTimeout(fallbackTimeout);
@@ -56,14 +75,43 @@ export default function RootLayout() {
         if (!isMounted) return;
 
         let validGuru = !!localUserGuru;
+        let freshGuruData: any = null;
         if (localUserGuru) {
           try {
             const u = JSON.parse(localUserGuru);
+            freshGuruData = u;
+            setCachedGuru(u);
             if (u?.id) {
-              const { data: gCheck } = await supabase.from('data_guru').select('tanggal_keluar').eq('id', u.id).maybeSingle();
+              const { data: gCheck } = await supabase.from('data_guru').select('*').eq('id', u.id).maybeSingle();
               if (gCheck && gCheck.tanggal_keluar) {
                 await AsyncStorage.removeItem('user_guru');
+                setCachedGuru(null);
                 validGuru = false;
+                freshGuruData = null;
+              } else if (gCheck && prefs.autoSync) {
+                const mergedGuru = { ...u, ...gCheck };
+                freshGuruData = mergedGuru;
+                setCachedGuru(mergedGuru);
+                await AsyncStorage.setItem('user_guru', JSON.stringify(mergedGuru));
+              }
+            }
+          } catch (e) {}
+        } else {
+          setCachedGuru(null);
+        }
+
+        let freshSiswaData: any = null;
+        if (!validGuru && localUserSiswa) {
+          try {
+            const s = JSON.parse(localUserSiswa);
+            freshSiswaData = s;
+            if (s?.id || s?.nisn || s?.nipd) {
+              const res = await resolveFreshSiswaSession(s, {
+                selectColumns: prefs.autoSync ? '*' : 'id, nama, nipd, nisn, kelas, status_keaktifan',
+                persist: true,
+              });
+              if (res?.dbSiswa) {
+                freshSiswaData = res.siswa;
               }
             }
           } catch (e) {}
@@ -72,19 +120,32 @@ export default function RootLayout() {
         if (localUserSiswa || validGuru || authSession) {
           setSession({ hasSession: true, isGuru: validGuru });
           
-          // Jadwalkan pengingat KBM & Istirahat secara otomatis
-          if (validGuru && localUserGuru) {
+          // Kelola pengingat KBM & Istirahat serta sinkronisasi push token sesuai preferensi tersimpan
+          if (validGuru && freshGuruData?.id) {
             try {
-              const u = JSON.parse(localUserGuru);
-              if (u?.id) scheduleGuruReminders(u.id);
+              if (prefs.reminderNotif) {
+                scheduleGuruReminders(freshGuruData.id);
+              } else {
+                cancelExistingScheduleNotifications();
+              }
+              if (prefs.autoSync) {
+                syncUserPushToken(freshGuruData.id, true);
+                AsyncStorage.setItem(PREF_LAST_SYNC_AT_KEY, new Date().toISOString()).catch(() => {});
+              }
             } catch (e) {}
-          } else if (localUserSiswa) {
+          } else if (freshSiswaData) {
             try {
-              const s = JSON.parse(localUserSiswa);
-              if (s?.kelas) {
-                supabase.from('data_kelas').select('id').eq('nama_kelas', s.kelas).maybeSingle().then(({ data }) => {
+              const siswaKey = freshSiswaData?.nipd || freshSiswaData?.nisn || freshSiswaData?.nis;
+              if (prefs.autoSync && siswaKey) {
+                syncUserPushToken(siswaKey, false);
+                AsyncStorage.setItem(PREF_LAST_SYNC_AT_KEY, new Date().toISOString()).catch(() => {});
+              }
+              if (prefs.reminderNotif && freshSiswaData?.kelas) {
+                supabase.from('data_kelas').select('id').ilike('nama_kelas', String(freshSiswaData.kelas).trim()).maybeSingle().then(({ data }) => {
                   if (data?.id) scheduleSiswaReminders(data.id);
                 });
+              } else if (!prefs.reminderNotif) {
+                cancelExistingScheduleNotifications();
               }
             } catch (e) {}
           }
@@ -105,6 +166,16 @@ export default function RootLayout() {
     };
 
     initNotificationChannel();
+    const recentlyReceivedTitles = new Map<string, number>();
+
+    // Catat notifikasi push yang sudah diterima agar realtime fallback tidak menduplikasi banner
+    const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
+      const title = String(notification?.request?.content?.title || '').trim();
+      if (title) {
+        recentlyReceivedTitles.set(title, Date.now());
+      }
+    });
+
     const notifSub = Notifications.addNotificationResponseReceivedListener(response => {
       const route = response.notification.request.content.data?.route;
       if (route) {
@@ -144,7 +215,7 @@ export default function RootLayout() {
           const isSiswa = !!localUserSiswa && !isGuru;
 
           let matchTarget = false;
-          if (newRow.target === 'Semua') {
+          if (newRow.target === 'Semua' || newRow.target === 'Publik') {
             matchTarget = true;
           } else if (newRow.target === 'Guru') {
             matchTarget = isGuru;
@@ -158,25 +229,41 @@ export default function RootLayout() {
           }
 
           if (matchTarget) {
-            try {
-              await Notifications.scheduleNotificationAsync({
-                content: {
-                  title: '📢 ' + newRow.judul,
-                  body: newRow.isi && newRow.isi.length > 120 ? newRow.isi.substring(0, 120) + '...' : newRow.isi,
-                  sound: 'default',
-                  priority: Notifications.AndroidNotificationPriority.MAX,
-                  data: {
-                    route: isGuru ? '/pengumuman' : '/(tabs)/pengumuman',
-                    type: 'pengumuman',
+            const notifTitle = '📢 ' + newRow.judul;
+            // Tunggu singkat (1.5 detik) agar jika Push FCM sudah lebih dulu tiba, tidak muncul 2 banner ganda
+            setTimeout(async () => {
+              const lastShown = recentlyReceivedTitles.get(notifTitle) || 0;
+              if (Date.now() - lastShown < 10000) return;
+
+              try {
+                await initNotificationChannel();
+                recentlyReceivedTitles.set(notifTitle, Date.now());
+                await Notifications.scheduleNotificationAsync({
+                  content: {
+                    title: notifTitle,
+                    body: newRow.isi && newRow.isi.length > 120 ? newRow.isi.substring(0, 120) + '...' : newRow.isi,
+                    sound: 'default',
+                    priority: Notifications.AndroidNotificationPriority.MAX,
+                    data: {
+                      route: isGuru ? '/pengumuman' : '/(tabs)/pengumuman',
+                      type: 'pengumuman',
+                      pengumumanId: newRow.id,
+                    },
                   },
-                },
-                trigger: {
-                  channelId: PENGUMUMAN_CHANNEL_ID,
-                } as any,
-              });
-            } catch (err) {
-              console.warn('Gagal memicu notifikasi realtime foreground:', err);
-            }
+                  trigger:
+                    Platform.OS === 'android'
+                      ? ({
+                          type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+                          seconds: 1,
+                          repeats: false,
+                          channelId: PENGUMUMAN_CHANNEL_ID,
+                        } as any)
+                      : null,
+                });
+              } catch (err) {
+                console.warn('Gagal memicu notifikasi realtime foreground:', err);
+              }
+            }, 1500);
           }
         }
       )
@@ -189,11 +276,30 @@ export default function RootLayout() {
       )
       .subscribe();
 
+    // Sinkronisasi otomatis saat aplikasi kembali aktif dari background (jika preferensi autoSync aktif, minimal jeda 5 menit)
+    const appStateSub = AppState.addEventListener('change', async (nextState) => {
+      const prevState = appStateRef.current;
+      appStateRef.current = nextState;
+      if ((prevState === 'background' || prevState === 'inactive') && nextState === 'active') {
+        const elapsedMs = Date.now() - lastAutoResumeSyncRef.current;
+        if (elapsedMs < 5 * 60 * 1000) return;
+        try {
+          const prefs = await getAppPreferences();
+          if (prefs.autoSync) {
+            lastAutoResumeSyncRef.current = Date.now();
+            await syncAppDataNow();
+          }
+        } catch (_e) {}
+      }
+    });
+
     return () => {
       isMounted = false;
       clearTimeout(fallbackTimeout);
       subscription.unsubscribe();
+      receivedSub.remove();
       notifSub.remove();
+      appStateSub.remove();
       supabase.removeChannel(pengumumanChannel);
     };
   }, []);
@@ -259,67 +365,7 @@ export default function RootLayout() {
     return () => clearTimeout(timer);
   }, [session, isInitialized, segments]);
 
-  const spinValue = useRef(new Animated.Value(0)).current;
-
-  const handleGlobalRefresh = async () => {
-    // Beri tanda visual (animasi putar)
-    spinValue.setValue(0);
-    Animated.timing(spinValue, {
-      toValue: 1,
-      duration: 1000,
-      easing: Easing.linear,
-      useNativeDriver: true,
-    }).start();
-
-    if (Platform.OS === 'android') {
-      ToastAndroid.show('Memperbarui data & mengecek update...', ToastAndroid.SHORT);
-    }
-
-    // 1. Sinkronisasi Data (Kirim event ke seluruh halaman)
-    DeviceEventEmitter.emit('globalRefresh');
-    
-    // 2. Cek update aplikasi OTA secara aman
-    try {
-      if (!Updates.isEnabled) {
-        if (Platform.OS === 'android') {
-          ToastAndroid.show('Data berhasil diperbarui', ToastAndroid.SHORT);
-        }
-        return;
-      }
-
-      const update = await Updates.checkForUpdateAsync();
-      if (update.isAvailable) {
-        if (Platform.OS === 'android') {
-          ToastAndroid.show('Mengunduh pembaruan...', ToastAndroid.SHORT);
-        }
-        await Updates.fetchUpdateAsync();
-        Alert.alert(
-          'Pembaruan Tersedia', 
-          'Pembaruan aplikasi telah selesai diunduh. Mulai ulang sekarang untuk menerapkan pembaruan?',
-          [
-            { text: 'Nanti', style: 'cancel' },
-            { text: 'Mulai Ulang', onPress: () => Updates.reloadAsync().catch(() => {}) }
-          ]
-        );
-      } else {
-        if (Platform.OS === 'android') {
-          ToastAndroid.show('Aplikasi sudah versi terbaru & data terupdate', ToastAndroid.SHORT);
-        }
-      }
-    } catch (e: any) {
-      console.warn('Error checking OTA update:', e);
-      if (Platform.OS === 'android') {
-        ToastAndroid.show('Data berhasil diperbarui', ToastAndroid.SHORT);
-      }
-    }
-  };
-
-  const spin = spinValue.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg']
-  });
-
-  if (!isInitialized) {
+  if (!isInitialized || (!amiriLoaded && !amiriError)) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#ffffff' }}>
         <ActivityIndicator size="large" color="#2a2c87" />
@@ -336,32 +382,6 @@ export default function RootLayout() {
         <Stack.Screen name="(guru-tabs)" />
         <Stack.Screen name="verval-daposis" />
       </Stack>
-      
-      {/* Tombol Refresh Global */}
-      <TouchableOpacity 
-        style={{
-          position: 'absolute',
-          top: 45, 
-          right: 16,
-          backgroundColor: '#ffffff',
-          borderRadius: 24,
-          padding: 10,
-          shadowColor: '#000',
-          shadowOffset: { width: 0, height: 2 },
-          shadowOpacity: 0.15,
-          shadowRadius: 4,
-          elevation: 4,
-          zIndex: 9999,
-          borderWidth: 1,
-          borderColor: '#f3f4f6'
-        }}
-        onPress={handleGlobalRefresh}
-        activeOpacity={0.7}
-      >
-        <Animated.View style={{ transform: [{ rotate: spin }] }}>
-          <RefreshCw size={20} color="#4b5563" />
-        </Animated.View>
-      </TouchableOpacity>
     </View>
   );
 }

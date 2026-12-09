@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Menu, Megaphone } from 'lucide-react';
 import { supabase } from '../services/supabaseClient';
+import { isBosItem } from '../utils/biayaMutuHelper';
 
 export default function LandingPage() {
   const [isScrolled, setIsScrolled] = useState(false);
@@ -122,17 +123,23 @@ export default function LandingPage() {
           const latestYear = data[0].tahun_pelajaran;
           setTahunPPM(latestYear);
 
-          let k7 = 1000000, k8 = 500000, k9 = 1000000;
           const latestData = data.filter(d => d.tahun_pelajaran === latestYear);
+          const siswaBaruConf = latestData.find(d => d.tipe_siswa === 'Siswa Baru') || latestData[0];
+          const items = Array.isArray(siswaBaruConf?.data_anggaran) ? siswaBaruConf.data_anggaran : [];
 
-          latestData.forEach(item => {
-            const total = (item.data_anggaran || []).reduce((sum, curr) => sum + Number(curr.biaya || 0), 0);
-            if (item.tipe_siswa === 'Siswa Baru') k7 = total;
-            else if (item.tipe_siswa === 'Pindahan Kelas 8') k8 = total;
-            else if (item.tipe_siswa === 'Pindahan Kelas 9') k9 = total;
+          let k7 = 0, k8 = 0, k9 = 0;
+          items.forEach(curr => {
+            if (isBosItem(curr)) return;
+            k7 += Number(curr.tingkat7 ?? curr.kelas7 ?? 0) || 0;
+            k8 += Number(curr.tingkat8 ?? curr.kelas8 ?? 0) || 0;
+            k9 += Number(curr.tingkat9 ?? curr.kelas9 ?? 0) || 0;
           });
 
-          setBiayaPPM({ k7, k8, k9 });
+          setBiayaPPM({
+            k7: k7 || 1100000,
+            k8: k8 || 600000,
+            k9: k9 || 1100000,
+          });
         }
       } catch (err) {
         console.error('Failed to fetch Biaya PPM', err);

@@ -19,7 +19,26 @@ export default function TujuanPembelajaran() {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingData, setEditingData] = useState(null);
-  const [formValues, setFormValues] = useState({ tujuan_pembelajaran: '' });
+  const [formValues, setFormValues] = useState({
+    id_kelas: '',
+    semester: '',
+    tujuan_pembelajaran: '',
+  });
+
+  const normalizeTingkat = (val) => {
+    const s = String(val || '').trim().toUpperCase();
+    if (s === '7' || s === 'VII') return '7';
+    if (s === '8' || s === 'VIII') return '8';
+    if (s === '9' || s === 'IX') return '9';
+    return s;
+  };
+
+  const normalizeSemester = (val) => {
+    const s = String(val || '').trim().toLowerCase();
+    if (s === 'ganjil') return 'Ganjil';
+    if (s === 'genap') return 'Genap';
+    return val ? String(val).trim() : '';
+  };
 
   useEffect(() => {
     fetchMapel();
@@ -51,6 +70,11 @@ export default function TujuanPembelajaran() {
 
     setIsLoading(true);
     try {
+      const kelasValues =
+        filterKelas === '7' ? ['7', 'VII'] :
+        filterKelas === '8' ? ['8', 'VIII'] :
+        filterKelas === '9' ? ['9', 'IX'] : [filterKelas];
+
       const { data, error } = await supabase
         .from('tujuan_pembelajaran')
         .select(`
@@ -60,7 +84,7 @@ export default function TujuanPembelajaran() {
           )
         `)
         .eq('id_mapel', filterMapel)
-        .eq('id_kelas', filterKelas)
+        .in('id_kelas', kelasValues)
         .eq('semester', filterSemester)
         .eq('tahun_pelajaran', filterTahun)
         .order('created_at', { ascending: true });
@@ -106,17 +130,31 @@ export default function TujuanPembelajaran() {
       return;
     }
     setEditingData(null);
-    setFormValues({ tujuan_pembelajaran: '' });
+    setFormValues({
+      id_kelas: filterKelas,
+      semester: filterSemester,
+      tujuan_pembelajaran: '',
+    });
     setIsModalOpen(true);
   };
 
   const openEditModal = (item) => {
     setEditingData(item);
-    setFormValues({ tujuan_pembelajaran: item.tujuan_pembelajaran });
+    setFormValues({
+      id_kelas: normalizeTingkat(item.id_kelas) || filterKelas,
+      semester: normalizeSemester(item.semester) || filterSemester,
+      tujuan_pembelajaran: item.tujuan_pembelajaran || '',
+    });
     setIsModalOpen(true);
   };
 
   const saveTP = async () => {
+    if (!formValues.id_kelas) {
+      return Swal.fire('Peringatan', 'Tingkat kelas wajib dipilih', 'warning');
+    }
+    if (!formValues.semester) {
+      return Swal.fire('Peringatan', 'Semester wajib dipilih', 'warning');
+    }
     if (!formValues.tujuan_pembelajaran.trim()) {
       return Swal.fire('Peringatan', 'Tujuan pembelajaran tidak boleh kosong', 'warning');
     }
@@ -126,10 +164,10 @@ export default function TujuanPembelajaran() {
 
       const payload = {
         id_mapel: filterMapel,
-        id_kelas: filterKelas,
-        semester: filterSemester,
+        id_kelas: formValues.id_kelas,
+        semester: formValues.semester,
         tahun_pelajaran: filterTahun,
-        tujuan_pembelajaran: formValues.tujuan_pembelajaran.trim()
+        tujuan_pembelajaran: formValues.tujuan_pembelajaran.trim(),
       };
 
       if (editingData) {
@@ -140,8 +178,19 @@ export default function TujuanPembelajaran() {
         if (error) throw error;
       }
 
+      const movedTarget =
+        editingData &&
+        (String(formValues.id_kelas) !== String(filterKelas) ||
+          String(formValues.semester) !== String(filterSemester));
+
       setIsModalOpen(false);
-      Swal.fire('Berhasil', 'Tujuan pembelajaran berhasil disimpan', 'success');
+      Swal.fire(
+        'Berhasil',
+        movedTarget
+          ? `Tujuan pembelajaran berhasil diperbarui dan dipindahkan ke Tingkat ${formValues.id_kelas} Semester ${formValues.semester}.`
+          : 'Tujuan pembelajaran berhasil disimpan',
+        'success'
+      );
       fetchTP();
     } catch (e) {
       console.error(e);
@@ -305,41 +354,106 @@ export default function TujuanPembelajaran() {
       </div>
 
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tp-modal-title"
+        >
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
-              <h3 className="font-bold text-gray-800 flex items-center gap-2">
-                <Target size={18} className="text-primary"/> 
+              <h3 id="tp-modal-title" className="font-bold text-gray-800 flex items-center gap-2">
+                <Target size={18} className="text-primary" aria-hidden="true" />
                 {editingData ? 'Edit Tujuan Pembelajaran' : 'Tambah Tujuan Pembelajaran'}
               </h3>
-              <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-red-500 transition">
-                <XCircle size={20}/>
+              <button
+                type="button"
+                aria-label="Tutup modal"
+                onClick={() => setIsModalOpen(false)}
+                className="text-gray-400 hover:text-red-500 transition cursor-pointer"
+              >
+                <XCircle size={20} aria-hidden="true" />
               </button>
             </div>
             
-            <div className="p-6">
-              <div className="bg-blue-50 text-blue-800 text-xs p-3 rounded-lg border border-blue-100 mb-4 font-medium flex flex-wrap gap-x-4 gap-y-1">
+            <div className="p-6 space-y-4">
+              <div className="bg-blue-50 text-blue-800 text-xs p-3 rounded-lg border border-blue-100 font-medium flex flex-wrap gap-x-4 gap-y-1">
                 <span>Mapel: <b>{dataMapel.find(m => m.id == filterMapel)?.nama_mapel || '-'}</b></span>
-                <span>Tingkat: <b>{filterKelas}</b></span>
-                <span>Semester: <b>{filterSemester}</b></span>
+                <span>Tahun Pelajaran: <b>{filterTahun}</b></span>
               </div>
-              
-              <label className="block text-sm font-bold text-gray-700 mb-2">Teks Tujuan Pembelajaran</label>
-              <textarea 
-                rows="4" 
-                value={formValues.tujuan_pembelajaran}
-                onChange={e => setFormValues({ ...formValues, tujuan_pembelajaran: e.target.value })}
-                className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-sm resize-none"
-                placeholder="Contoh: Peserta didik mampu mengidentifikasi ciri-ciri makhluk hidup..."
-              ></textarea>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="tp-tingkat-input" className="block text-xs font-bold text-gray-700 mb-1.5">
+                    Tingkat Kelas
+                  </label>
+                  <select
+                    id="tp-tingkat-input"
+                    value={formValues.id_kelas}
+                    onChange={e => setFormValues(prev => ({ ...prev, id_kelas: e.target.value }))}
+                    className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary focus:bg-white outline-none text-sm font-semibold text-gray-800"
+                  >
+                    <option value="">-- Pilih Tingkat --</option>
+                    <option value="7">Tingkat 7</option>
+                    <option value="8">Tingkat 8</option>
+                    <option value="9">Tingkat 9</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="tp-semester-input" className="block text-xs font-bold text-gray-700 mb-1.5">
+                    Semester
+                  </label>
+                  <select
+                    id="tp-semester-input"
+                    value={formValues.semester}
+                    onChange={e => setFormValues(prev => ({ ...prev, semester: e.target.value }))}
+                    className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary focus:bg-white outline-none text-sm font-semibold text-gray-800"
+                  >
+                    <option value="">-- Pilih Semester --</option>
+                    <option value="Ganjil">Ganjil</option>
+                    <option value="Genap">Genap</option>
+                  </select>
+                </div>
+              </div>
+
+              {editingData &&
+                (String(formValues.id_kelas) !== String(filterKelas) ||
+                  String(formValues.semester) !== String(filterSemester)) && (
+                  <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs px-3 py-2 rounded-lg font-medium">
+                    Data TP ini akan dipindahkan ke <b>Tingkat {formValues.id_kelas || '-'}</b> • <b>Semester {formValues.semester || '-'}</b> setelah disimpan.
+                  </div>
+                )}
+
+              <div>
+                <label htmlFor="tp-teks-input" className="block text-sm font-bold text-gray-700 mb-2">
+                  Teks Tujuan Pembelajaran
+                </label>
+                <textarea 
+                  id="tp-teks-input"
+                  rows="4" 
+                  value={formValues.tujuan_pembelajaran}
+                  onChange={e => setFormValues(prev => ({ ...prev, tujuan_pembelajaran: e.target.value }))}
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-sm resize-none"
+                  placeholder="Contoh: Peserta didik mampu mengidentifikasi ciri-ciri makhluk hidup..."
+                ></textarea>
+              </div>
             </div>
 
             <div className="px-6 py-4 bg-gray-50 border-t border-gray-100 flex justify-end gap-3">
-              <button onClick={() => setIsModalOpen(false)} className="px-4 py-2 font-bold text-gray-600 bg-gray-200 hover:bg-gray-300 rounded-lg text-sm transition">
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="px-4 py-2 font-bold text-gray-600 bg-gray-200 hover:bg-gray-300 rounded-lg text-sm transition cursor-pointer"
+              >
                 Batal
               </button>
-              <button onClick={saveTP} className="px-6 py-2 font-bold text-white bg-primary hover:bg-blue-800 rounded-lg text-sm shadow-md transition flex items-center gap-2">
-                <CheckCircle2 size={16} /> Simpan
+              <button
+                type="button"
+                onClick={saveTP}
+                className="px-6 py-2 font-bold text-white bg-primary hover:bg-blue-800 rounded-lg text-sm shadow-md transition flex items-center gap-2 cursor-pointer"
+              >
+                <CheckCircle2 size={16} aria-hidden="true" /> Simpan
               </button>
             </div>
           </div>

@@ -7,7 +7,10 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Poppins', 'sans-serif'],
+        sans: ['AmiriArabic', 'Poppins', 'sans-serif'],
+        serif: ['AmiriArabic', 'Georgia', 'Cambria', '"Times New Roman"', 'Times', 'serif'],
+        mono: ['AmiriArabic', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+        arabic: ['AmiriArabic', 'Amiri', 'serif'],
       },
       colors: {
         // Brand Colors (warna.json)

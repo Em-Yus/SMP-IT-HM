@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
 import { Image as ImageIcon, Trash2, Upload, RefreshCw, Folder, Calendar } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function CmsGaleri() {
   const [albums, setAlbums] = useState({});
@@ -230,7 +231,7 @@ export default function CmsGaleri() {
             <div className="text-center py-20 bg-white rounded-2xl border border-gray-100">
                <Folder size={64} className="mx-auto mb-4 text-gray-300" />
                <p className="text-lg font-bold text-gray-600">Belum ada album kegiatan.</p>
-               <p className="text-sm text-gray-400 mt-1">Ketikkan nama album di atas beserta tanggalnya, lalu unggah foto pertama Anda.</p>
+               <p className="text-sm text-gray-400 mt-1">Ketikkan nama album di atas beserta tanggalnya, lalu unggah foto pertama {getSapaanPegawai()}.</p>
             </div>
          ) : (
             // Urutkan album berdasarkan tanggal (terbaru dulu)

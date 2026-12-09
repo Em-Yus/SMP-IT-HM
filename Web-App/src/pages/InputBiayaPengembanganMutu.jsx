@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
 import { Save, RefreshCw, AlertCircle } from 'lucide-react';
+import { isBosItem, BOS_PINDAHAN_NOMINAL, BOS_PINDAHAN_MIN_YEAR } from '../utils/biayaMutuHelper';
 
 const defaultItems = [
   { id: 1, uraian: 'PPDB', tingkat7: 0, tingkat8: 0, tingkat9: 0 },
@@ -23,11 +24,21 @@ const defaultItems = [
   { id: 16, uraian: 'Ijazah', tingkat7: 0, tingkat8: 0, tingkat9: 0 },
   { id: 17, uraian: 'Ujian Kelulusan', tingkat7: 0, tingkat8: 0, tingkat9: 0 },
   { id: 18, uraian: 'Zarkasi', tingkat7: 0, tingkat8: 0, tingkat9: 0 },
-  { id: 19, uraian: 'TKA', tingkat7: 0, tingkat8: 0, tingkat9: 0 }
+  { id: 19, uraian: 'TKA', tingkat7: 0, tingkat8: 0, tingkat9: 0 },
+  { id: 22, uraian: 'Dana BOS', tingkat7: 0, tingkat8: 0, tingkat9: 0 }
 ];
 
 export default function InputBiayaPengembanganMutu() {
-  const [tahunPelajaran, setTahunPelajaran] = useState('2025/2026');
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const defaultTahun =
+    now.getMonth() >= 6 ? `${currentYear}/${currentYear + 1}` : `${currentYear - 1}/${currentYear}`;
+  const tahunOptions = Array.from({ length: currentYear + 1 - 2023 + 1 }, (_, i) => {
+    const y = 2023 + i;
+    return `${y}/${y + 1}`;
+  });
+
+  const [tahunPelajaran, setTahunPelajaran] = useState(defaultTahun);
   const [semester, setSemester] = useState('Tahunan');
   const [tipeSiswa, setTipeSiswa] = useState('Siswa Baru');
   const [anggaran, setAnggaran] = useState(defaultItems);
@@ -176,10 +187,25 @@ export default function InputBiayaPengembanganMutu() {
     }).format(number);
   };
 
-  const totalTingkat7 = anggaran.reduce((sum, item) => sum + (item.tingkat7 || item.kelas7 || 0), 0);
-  const totalTingkat8 = anggaran.reduce((sum, item) => sum + (item.tingkat8 || item.kelas8 || 0), 0);
-  const totalTingkat9 = anggaran.reduce((sum, item) => sum + (item.tingkat9 || item.kelas9 || 0), 0);
+  const selectedStartYear = parseInt(String(tahunPelajaran || '').split('/')[0], 10) || 0;
+  const isBosRuleYear = selectedStartYear >= BOS_PINDAHAN_MIN_YEAR;
+  const entryGradeForTipe =
+    tipeSiswa === 'Pindahan Kelas 8' ? 8 : tipeSiswa === 'Pindahan Kelas 9' ? 9 : 7;
+
+  const nonBosItems = anggaran.filter((item) => !isBosItem(item));
+  const bosItems = anggaran.filter((item) => isBosItem(item));
+
+  const totalTingkat7 = nonBosItems.reduce((sum, item) => sum + (item.tingkat7 || item.kelas7 || 0), 0);
+  const totalTingkat8 = nonBosItems.reduce((sum, item) => sum + (item.tingkat8 || item.kelas8 || 0), 0);
+  const totalTingkat9 = nonBosItems.reduce((sum, item) => sum + (item.tingkat9 || item.kelas9 || 0), 0);
   const grandTotal = totalTingkat7 + totalTingkat8 + totalTingkat9;
+
+  const rawBos7 = bosItems.reduce((sum, item) => sum + (item.tingkat7 || item.kelas7 || 0), 0);
+  const rawBos8 = bosItems.reduce((sum, item) => sum + (item.tingkat8 || item.kelas8 || 0), 0);
+  const rawBos9 = bosItems.reduce((sum, item) => sum + (item.tingkat9 || item.kelas9 || 0), 0);
+  const effBos7 = entryGradeForTipe === 7 && isBosRuleYear ? (rawBos7 > 0 ? rawBos7 : BOS_PINDAHAN_NOMINAL) : 0;
+  const effBos8 = entryGradeForTipe === 8 && isBosRuleYear ? (rawBos8 > 0 ? rawBos8 : BOS_PINDAHAN_NOMINAL) : 0;
+  const effBos9 = entryGradeForTipe === 9 && isBosRuleYear ? (rawBos9 > 0 ? rawBos9 : BOS_PINDAHAN_NOMINAL) : 0;
 
   return (
     <div className="flex flex-col h-full bg-bgSoft text-gray-800">
@@ -206,19 +232,20 @@ export default function InputBiayaPengembanganMutu() {
       )}
 
       {/* Filters Card */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 md:p-5 mb-6">
+      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 md:p-5 mb-4">
         <div className="grid grid-cols-2 gap-4 md:gap-6">
           <div className="w-full">
-            <label className="block text-sm font-bold text-gray-700 mb-2">Tahun Pelajaran</label>
+            <label className="block text-sm font-bold text-gray-700 mb-2">Tahun Pelajaran (Angkatan Masuk)</label>
             <select 
               value={tahunPelajaran} 
               onChange={(e) => setTahunPelajaran(e.target.value)} 
               className="w-full bg-white border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-primary focus:border-primary block p-2.5 shadow-sm outline-none"
             >
-              <option value="2023/2024">2023/2024</option>
-              <option value="2024/2025">2024/2025</option>
-              <option value="2025/2026">2025/2026</option>
-              <option value="2026/2027">2026/2027</option>
+              {tahunOptions.map((tp) => (
+                <option key={tp} value={tp}>
+                  {tp}
+                </option>
+              ))}
             </select>
           </div>
           <div className="w-full">
@@ -234,6 +261,25 @@ export default function InputBiayaPengembanganMutu() {
             </select>
           </div>
         </div>
+      </div>
+
+      {/* Info Ketentuan Pindahan & Dana BOS */}
+      <div className="bg-indigo-50/80 border border-indigo-200 rounded-xl p-4 mb-6 text-xs md:text-sm text-indigo-950 space-y-1.5">
+        <div className="font-bold text-[#1E257F] flex items-center gap-2">
+          <AlertCircle size={16} className="shrink-0" />
+          <span>Ketentuan Otomatis Tagihan Siswa Baru, Pindahan &amp; Dana BOS</span>
+        </div>
+        <ul className="list-disc pl-5 space-y-1 text-indigo-900/90">
+          <li>
+            <strong>Pindahan Kelas 7</strong> tidak terkategori Pindahan terpisah, melainkan otomatis mengikuti rincian tarif <strong>Siswa Baru</strong> sesuai angkatannya.
+          </li>
+          <li>
+            Mulai <strong>Angkatan 2026/2027 dst.</strong>, <strong>semua siswa</strong> (baik <strong>Siswa Baru Kelas 7</strong> maupun <strong>Pindahan Kelas 7, 8, atau 9</strong>) dengan <strong>Tanggal Masuk setelah 31 Agustus</strong> pada tahun masuknya otomatis dikenakan tambahan <strong>Pengganti Dana BOS Rp 1.160.000</strong> (khusus di tingkat tahun masuk). Jika daftar/masuk <strong>s/d 31 Agustus</strong>, komponen Dana BOS otomatis bernilai <strong>Rp 0</strong>.
+          </li>
+          <li>
+            <strong>Cara input nominal Pengganti Dana BOS:</strong> cukup isi pada baris <strong>Dana BOS</strong> (ditandai kuning di bawah) di kolom tingkat masuknya (misal <strong>Tingkat 7</strong> untuk Siswa Baru, <strong>Tingkat 8</strong> untuk Pindahan Kls 8, <strong>Tingkat 9</strong> untuk Pindahan Kls 9). Jika dikosongkan/0, sistem otomatis memakai standar <strong>Rp 1.160.000</strong>.
+          </li>
+        </ul>
       </div>
 
       {/* Table Card */}
@@ -260,8 +306,10 @@ export default function InputBiayaPengembanganMutu() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {anggaran.map((item, index) => (
-                <tr key={item.id} className="hover:bg-gray-50/50 transition-colors">
+              {anggaran.map((item, index) => {
+                const itemIsBos = isBosItem(item);
+                return (
+                <tr key={item.id} className={itemIsBos ? 'bg-amber-50/70 hover:bg-amber-50 transition-colors' : 'hover:bg-gray-50/50 transition-colors'}>
                   <td className="px-4 py-2.5 border-r border-gray-100 text-center text-gray-500 font-medium">
                     {index + 1}
                   </td>
@@ -271,8 +319,13 @@ export default function InputBiayaPengembanganMutu() {
                       value={item.uraian}
                       onChange={(e) => handleUraianChange(item.id, e.target.value)}
                       placeholder="Nama Uraian"
-                      className="w-full px-3 py-1.5 border border-transparent hover:border-gray-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded transition-all outline-none bg-transparent hover:bg-white focus:bg-white"
+                      className="w-full px-3 py-1.5 border border-transparent hover:border-gray-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 rounded transition-all outline-none bg-transparent hover:bg-white focus:bg-white font-semibold"
                     />
+                    {itemIsBos && (
+                      <div className="px-3 pb-1 text-[11px] font-semibold text-amber-800">
+                        Kondisional: khusus masuk &gt; 31 Agu (masuk ≤ 31 Agu otomatis Rp 0)
+                      </div>
+                    )}
                   </td>
                   {['tingkat7', 'tingkat8', 'tingkat9'].map((tingkatField) => (
                     <td key={tingkatField} className={`p-1.5 border-r border-gray-100`}>
@@ -298,24 +351,69 @@ export default function InputBiayaPengembanganMutu() {
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
             <tfoot className="bg-gray-100 font-bold border-t-2 border-gray-200">
               <tr>
-                <td colSpan={2} className="px-4 py-3.5 border-r border-gray-200 text-center text-gray-700 tracking-wide">
-                  JUMLAH
+                <td colSpan={2} className="px-4 py-3 border-r border-gray-200 text-right text-gray-700 tracking-wide">
+                  JUMLAH TARIF NORMAL (Masuk ≤ 31 Agu)
                 </td>
-                <td className="px-4 py-3.5 border-r border-gray-200 text-right text-blue-700 whitespace-nowrap">
+                <td className="px-4 py-3 border-r border-gray-200 text-right text-blue-700 whitespace-nowrap">
                   {formatRupiah(totalTingkat7)}
                 </td>
-                <td className="px-4 py-3.5 border-r border-gray-200 text-right text-blue-700 whitespace-nowrap">
+                <td className="px-4 py-3 border-r border-gray-200 text-right text-blue-700 whitespace-nowrap">
                   {formatRupiah(totalTingkat8)}
                 </td>
-                <td className="px-4 py-3.5 border-r border-gray-200 text-right text-blue-700 whitespace-nowrap">
+                <td className="px-4 py-3 border-r border-gray-200 text-right text-blue-700 whitespace-nowrap">
                   {formatRupiah(totalTingkat9)}
                 </td>
                 <td className="bg-gray-100"></td>
               </tr>
+              {isBosRuleYear && (
+                <tr className="bg-amber-50 border-t border-amber-200 text-amber-900">
+                  <td colSpan={2} className="px-4 py-2.5 border-r border-amber-200 text-right text-xs uppercase tracking-wide">
+                    TOTAL JIKA DAFTAR / PINDAH &gt; 31 AGU (+ Dana BOS)
+                  </td>
+                  <td className="px-4 py-2.5 border-r border-amber-200 text-right whitespace-nowrap">
+                    {effBos7 > 0 ? (
+                      <div>
+                        <div>{formatRupiah(totalTingkat7 + effBos7)}</div>
+                        <div className="text-[10px] font-semibold text-amber-700">
+                          (+{formatRupiah(effBos7)} BOS)
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="text-gray-400 font-normal">-</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 border-r border-amber-200 text-right whitespace-nowrap">
+                    {effBos8 > 0 ? (
+                      <div>
+                        <div>{formatRupiah(totalTingkat8 + effBos8)}</div>
+                        <div className="text-[10px] font-semibold text-amber-700">
+                          (+{formatRupiah(effBos8)} BOS)
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="text-gray-400 font-normal">-</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 border-r border-amber-200 text-right whitespace-nowrap">
+                    {effBos9 > 0 ? (
+                      <div>
+                        <div>{formatRupiah(totalTingkat9 + effBos9)}</div>
+                        <div className="text-[10px] font-semibold text-amber-700">
+                          (+{formatRupiah(effBos9)} BOS)
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="text-gray-400 font-normal">-</span>
+                    )}
+                  </td>
+                  <td className="bg-amber-50"></td>
+                </tr>
+              )}
             </tfoot>
           </table>
         </div>

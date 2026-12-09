@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { X, FileDown } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function ExportModal({ isOpen, onClose, dataToExport, selectedClass }) {
   const [exportTitle, setExportTitle] = useState('');
@@ -85,7 +86,7 @@ export default function ExportModal({ isOpen, onClose, dataToExport, selectedCla
     const startRowData = Math.max(3, judulLines.length + 2);
 
     if (typeof window.XLSX === 'undefined') {
-      Swal.fire('Error', 'Library Excel (XLSX) gagal dimuat. Pastikan Anda terhubung ke internet.', 'error');
+      Swal.fire('Error', `Library Excel (XLSX) gagal dimuat. Pastikan ${getSapaanPegawai()} terhubung ke internet.`, 'error');
       return;
     }
 

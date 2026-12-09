@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../services/supabaseClient';
 import KopSurat from '../../components/KopSurat';
+import SignatureDisplay from '../../components/cbt/SignatureDisplay';
 import { 
   FileText, 
   ArrowRight, 
@@ -122,7 +123,7 @@ export default function CbtTataTertibGuru() {
           <div>
             <h4 className="font-bold text-gray-900 mb-1">A. KETENTUAN UMUM GURU MAPEL & PENGAWAS</h4>
             <ol className="list-decimal pl-5 space-y-1.5">
-              <li>Guru Pengampu Mata Pelajaran wajib memastikan Bank Soal telah diverifikasi dan siap sebelum jadwal ujian dimulai.</li>
+              <li>Guru Pengampu Mata Pelajaran wajib memastikan Paket Soal telah diverifikasi dan siap sebelum jadwal ujian dimulai.</li>
               <li>Pengawas ruang wajib mengaktifkan sistem CBT dan memantau jalannya pengawasan real-time melalui Edge AI Proctoring.</li>
               <li>Pengawas wajib memastikan seluruh peserta memindai kartu ujian atau melakukan autentikasi wajah sebelum mengerjakan soal.</li>
               <li>Dilarang memberikan bantuan dalam bentuk jawaban soal kepada peserta ujian selama waktu ujian berlangsung.</li>
@@ -134,7 +135,7 @@ export default function CbtTataTertibGuru() {
             <ol className="list-decimal pl-5 space-y-1.5">
               <li>Peserta hadir di ruang ujian tepat waktu sesuai jadwal yang telah ditentukan.</li>
               <li>Peserta wajib menjaga posisi wajah tetap terdeteksi oleh kamera depan (AI Face Tracking).</li>
-              <li>Sistem AI akan mendeteksi pelanggaran berupa gerakan menengok (yaw &gt; 25°), menunduk/menengadah berlebih (pitch), atau berpindah aplikasi/tab.</li>
+              <li>Sistem AI akan mendeteksi pelanggaran berupa gerakan menoleh ke samping (&gt; 34°), posisi wajah terlalu menunduk/mendongak, wajah tidak terdeteksi, lebih dari satu wajah, atau berpindah aplikasi/tab.</li>
               <li>Pelanggaran berturut-turut akan memicu pembekuan atau pemblokiran sesi ujian oleh pengawas.</li>
             </ol>
           </div>
@@ -160,17 +161,17 @@ export default function CbtTataTertibGuru() {
             </p>
 
             <div className="h-28 flex items-center justify-center my-1">
-              {sopData?.tanda_tangan_ketua ? (
-                <img 
-                  src={sopData.tanda_tangan_ketua} 
-                  alt="Tanda Tangan Ketua Panitia" 
-                  className="max-h-24 max-w-[200px] object-contain"
-                />
-              ) : (
-                <div className="border border-dashed border-gray-300 rounded-lg p-3 text-[11px] text-gray-400">
-                  Tanda Tangan Digital Disahkan
-                </div>
-              )}
+              <SignatureDisplay
+                src={sopData?.tanda_tangan_ketua}
+                alt="Tanda Tangan Ketua Panitia"
+                className="max-h-24 max-w-[200px] object-contain"
+                svgContainerClassName="h-24 max-w-[200px]"
+                fallback={
+                  <div className="border border-dashed border-gray-300 rounded-lg p-3 text-[11px] text-gray-400">
+                    Tanda Tangan Digital Disahkan
+                  </div>
+                }
+              />
             </div>
 
             <p className="text-xs font-bold text-gray-900 underline uppercase tracking-wide">

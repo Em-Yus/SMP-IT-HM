@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabaseClient';
 import { Clock, Plus, RefreshCw, Trash2, Edit, CheckCircle, AlertCircle, X, Check, DollarSign, ShieldAlert } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function MasterJamGuru() {
   const navigate = useNavigate();
@@ -169,7 +170,7 @@ export default function MasterJamGuru() {
   const handleDelete = (item) => {
     Swal.fire({
       title: 'Hapus Opsi Jadwal?',
-      text: `Apakah Anda yakin ingin menghapus "${item.tipe_hari}"?`,
+      text: `Apakah ${getSapaanPegawai()} yakin ingin menghapus "${item.tipe_hari}"?`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonColor: '#ef4444',

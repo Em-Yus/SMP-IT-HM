@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Search, ArrowLeft, UserCircle, X, Plus, Edit, UserMinus, Save, Filter, CheckSquare, Square, ShieldCheck } from 'lucide-react-native';
 import { router } from 'expo-router';
@@ -7,6 +7,8 @@ import CustomDatePicker from '../components/CustomDatePicker';
 import { Picker } from '@react-native-picker/picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export type Siswa = {
   id?: number;
@@ -73,6 +75,7 @@ const DEFAULT_FORM: Siswa = {
 };
 
 export default function DataSiswaAktif() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [dataSiswa, setDataSiswa] = useState<Array<Siswa>>([]);
   const [filteredData, setFilteredData] = useState<Array<Siswa>>([]);
   const [loading, setLoading] = useState(true);
@@ -447,7 +450,13 @@ export default function DataSiswaAktif() {
                 <TextInput style={styles.inputField} value={formData.kelas} onChangeText={(t) => setFormData({...formData, kelas: t})} placeholder="Cth: 7A" />
 
                 <Text style={styles.inputLabel}>Tahun Ajaran Masuk</Text>
-                <TextInput style={styles.inputField} value={formData.tahun_ajaran} onChangeText={(t) => setFormData({...formData, tahun_ajaran: t})} placeholder="Cth: 2024/2025" />
+                <TextInput style={styles.inputField} value={formData.tahun_ajaran} onChangeText={(t) => setFormData({...formData, tahun_ajaran: t})} placeholder="Cth: 2026/2027" />
+
+                <CustomDatePicker 
+                  label="Tanggal Masuk (Acuan Cut-off Dana BOS 31 Agu)" 
+                  value={formData.tanggal_masuk || ''} 
+                  onChange={(t) => setFormData({...formData, tanggal_masuk: t})} 
+                />
 
                 <Text style={styles.inputLabel}>Status Siswa</Text>
                 <TextInput style={styles.inputField} value={formData.status_siswa} onChangeText={(t) => setFormData({...formData, status_siswa: t})} placeholder="Baru / Pindahan" />
@@ -517,6 +526,10 @@ export default function DataSiswaAktif() {
                 <View style={styles.detailRow}>
                   <Text style={styles.detailLabel}>Kelas</Text>
                   <Text style={styles.detailValue}>{selectedSiswa.kelas || '-'}</Text>
+                </View>
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Status / Tgl Masuk</Text>
+                  <Text style={styles.detailValue}>{selectedSiswa.status_siswa || 'Baru'} • {selectedSiswa.tanggal_masuk || '-'}</Text>
                 </View>
                 <View style={styles.detailRow}>
                   <Text style={styles.detailLabel}>Jenis Kelamin</Text>
@@ -593,7 +606,7 @@ export default function DataSiswaAktif() {
               <ActivityIndicator size="large" color="#2a2c87" />
             </View>
           ) : (
-            <FlatList
+            <FlatList refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
               data={filteredData}
               keyExtractor={(item, index) => item.id ? item.id.toString() : index.toString()}
               renderItem={renderItem}
@@ -614,7 +627,7 @@ export default function DataSiswaAktif() {
           </TouchableOpacity>
         </>
       ) : (
-        <ScrollView contentContainerStyle={styles.ringkasanContainer}>
+        <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.ringkasanContainer}>
           <View style={styles.ringkasanCardTotal}>
             <Text style={styles.ringkasanLabelTotal}>Total Siswa Aktif</Text>
             <Text style={styles.ringkasanValueTotal}>{dataSiswa.length}</Text>
@@ -703,7 +716,7 @@ export default function DataSiswaAktif() {
               </TouchableOpacity>
             </View>
             <Text style={{ fontSize: 14, color: '#6b7280', marginBottom: 16 }}>
-              Pilih kolom mana saja yang ingin Anda sertakan di dalam file CSV.
+              Pilih kolom mana saja yang ingin {getSapaanPegawai()} sertakan di dalam file CSV.
             </Text>
             
             <View style={{ flexDirection: 'row', gap: 12, marginBottom: 16 }}>

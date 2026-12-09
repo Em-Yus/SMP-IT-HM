@@ -1,17 +1,26 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../../services/supabaseClient';
 import KopSurat from '../KopSurat';
-import { Printer, ArrowLeft, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import SignatureDisplay, { fetchLatestSignedSop } from './SignatureDisplay';
+import { Printer, ArrowLeft, ShieldAlert, CheckCircle2, AlertTriangle } from 'lucide-react';
 import Swal from 'sweetalert2';
 
 export default function CbtDaftarHadirPrint({ type = 'peserta' }) {
   const { jadwalId } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
+  const filterRuangId = searchParams.get('ruangId') || '';
+  const filterKelas = searchParams.get('kelas') || '';
+
   const [jadwal, setJadwal] = useState(null);
+  const [filteredRuangNama, setFilteredRuangNama] = useState('');
+  const [signedPengawas, setSignedPengawas] = useState(null);
+  const [signedTtdPengawas, setSignedTtdPengawas] = useState('');
   const [allJadwalList, setAllJadwalList] = useState([]);
   const [siswaList, setSiswaList] = useState([]);
+  const [studentSignatureMap, setStudentSignatureMap] = useState({});
   const [dataLembaga, setDataLembaga] = useState(null);
   const [panitiaData, setPanitiaData] = useState(null);
   const [sopData, setSopData] = useState(null);
@@ -20,12 +29,20 @@ export default function CbtDaftarHadirPrint({ type = 'peserta' }) {
 
   useEffect(() => {
     fetchPrintData();
-  }, [jadwalId, type]);
+  }, [jadwalId, type, filterRuangId, filterKelas]);
 
   const fetchPrintData = async () => {
     try {
       setLoading(true);
-      const [jRes, lembagaRes, panitiaRes, allJadwalRes] = await Promise.all([
+      let baQuery = supabase
+        .from('cbt_berita_acara')
+        .select('id, ruang_id, pengawas_guru_id, tanda_tangan_pengawas, pengawas:pengawas_guru_id(id, nama, nip)')
+        .eq('jadwal_id', jadwalId);
+      if (filterRuangId && filterRuangId !== 'semua') {
+        baQuery = baQuery.eq('ruang_id', Number(filterRuangId));
+      }
+
+      const [jRes, lembagaRes, panitiaRes, allJadwalRes, baRes, ruangRes] = await Promise.all([
         supabase
           .from('cbt_jadwal_ujian')
           .select(`
@@ -52,12 +69,26 @@ export default function CbtDaftarHadirPrint({ type = 'peserta' }) {
             pengawas:data_guru!cbt_jadwal_ujian_pengawas_guru_id_fkey(id, nama, nip)
           `)
           .order('tanggal_ujian', { ascending: true })
-          .order('jam_mulai', { ascending: true })
+          .order('jam_mulai', { ascending: true }),
+        baQuery.order('id', { ascending: false }).limit(1),
+        filterRuangId && filterRuangId !== 'semua'
+          ? supabase.from('data_ruang').select('id, nama_ruang').eq('id', Number(filterRuangId)).maybeSingle()
+          : Promise.resolve({ data: null }),
       ]);
 
       setJadwal(jRes.data);
       setDataLembaga(lembagaRes.data);
       setAllJadwalList(allJadwalRes.data || []);
+      if (ruangRes?.data?.nama_ruang) {
+        setFilteredRuangNama(ruangRes.data.nama_ruang);
+      }
+      const baRow = baRes?.data?.[0] || null;
+      if (baRow?.pengawas) {
+        setSignedPengawas(baRow.pengawas);
+      } else {
+        setSignedPengawas(null);
+      }
+      setSignedTtdPengawas(baRow?.tanda_tangan_pengawas || '');
 
       const listGuruJabatan = panitiaRes.data || [];
       const foundKetua = listGuruJabatan.find(jg => {
@@ -68,13 +99,8 @@ export default function CbtDaftarHadirPrint({ type = 'peserta' }) {
         setPanitiaData({ ketua: foundKetua.guru });
       }
 
-      // Ambil SOP & TTD Ketua Panitia
-      const { data: sop } = await supabase
-        .from('cbt_sop_persetujuan')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      // Ambil SOP & TTD Ketua Panitia (prioritaskan baris terbaru yang memiliki tanda_tangan_ketua)
+      const sop = await fetchLatestSignedSop(supabase, foundKetua?.guru?.id || null);
       setSopData(sop);
 
       // Ambil Data Kepala Sekolah
@@ -127,7 +153,18 @@ export default function CbtDaftarHadirPrint({ type = 'peserta' }) {
 
       if (pRuangData && pRuangData.length > 0) {
         const mapped = pRuangData
-          .filter((p) => p.data_siswa && (p.data_siswa.status_keaktifan || '').trim().toLowerCase() === 'aktif' && p.data_siswa.kelas !== 'Calon Siswa')
+          .filter((p) => {
+            if (!p.data_siswa) return false;
+            if ((p.data_siswa.status_keaktifan || '').trim().toLowerCase() !== 'aktif') return false;
+            if (p.data_siswa.kelas === 'Calon Siswa') return false;
+            if (filterRuangId && filterRuangId !== 'semua' && String(p.ruang_id) !== String(filterRuangId)) {
+              return false;
+            }
+            if (filterKelas && filterKelas !== 'semua' && String(p.data_siswa.kelas) !== String(filterKelas)) {
+              return false;
+            }
+            return true;
+          })
           .map((p) => ({
             ...p.data_siswa,
             ruang_nama: p.data_ruang?.nama_ruang || jRes.data?.data_ruang?.nama_ruang || 'Lab CBT',
@@ -135,24 +172,60 @@ export default function CbtDaftarHadirPrint({ type = 'peserta' }) {
           }));
         setSiswaList(mapped);
       } else {
-        // Fallback berdasarkan kelas jadwal
+        // Fallback berdasarkan filter kelas atau kelas jadwal
         let query = supabase
           .from('data_siswa')
           .select('id, nama, nisn, nipd, kelas, status_keaktifan')
           .eq('status_keaktifan', 'Aktif')
           .neq('kelas', 'Calon Siswa')
           .order('nama');
-        if (jRes.data?.data_kelas?.nama_kelas) {
+        if (filterKelas && filterKelas !== 'semua') {
+          query = query.eq('kelas', filterKelas);
+        } else if (jRes.data?.data_kelas?.nama_kelas) {
           query = query.eq('kelas', jRes.data.data_kelas.nama_kelas);
         }
         const { data: sData } = await query;
         setSiswaList(
           (sData || []).map((s) => ({
             ...s,
-            ruang_nama: jRes.data?.data_ruang?.nama_ruang || 'Lab CBT',
+            ruang_nama: filteredRuangNama || jRes.data?.data_ruang?.nama_ruang || 'Lab CBT',
             nomor_meja: null,
           }))
         );
+      }
+
+      // Ambil Tanda Tangan Daftar Hadir Siswa untuk jadwal ujian ini
+      try {
+        const { data: sesiRows } = await supabase
+          .from('cbt_sesi_siswa')
+          .select('id, siswa_id')
+          .eq('jadwal_id', jadwalId);
+        if (sesiRows && sesiRows.length > 0) {
+          const sesiToSiswa = {};
+          const sesiIds = [];
+          sesiRows.forEach((sr) => {
+            sesiToSiswa[String(sr.id)] = String(sr.siswa_id);
+            sesiIds.push(sr.id);
+          });
+          const { data: sigLogs } = await supabase
+            .from('cbt_log_pelanggaran')
+            .select('sesi_id, keterangan')
+            .in('sesi_id', sesiIds)
+            .eq('jenis_pelanggaran', 'tanda_tangan_hadir_siswa')
+            .order('id', { ascending: false });
+          const sigMap = {};
+          (sigLogs || []).forEach((lg) => {
+            const sId = sesiToSiswa[String(lg.sesi_id)];
+            if (sId && lg.keterangan && !sigMap[sId]) {
+              sigMap[sId] = lg.keterangan;
+            }
+          });
+          setStudentSignatureMap(sigMap);
+        } else {
+          setStudentSignatureMap({});
+        }
+      } catch (_sigErr) {
+        setStudentSignatureMap({});
       }
     } catch (err) {
       console.error('Error fetching print data:', err);
@@ -268,39 +341,77 @@ export default function CbtDaftarHadirPrint({ type = 'peserta' }) {
                 </tr>
               </thead>
               <tbody>
-                {siswaList.map((siswa, idx) => (
-                  <tr key={siswa.id} className="h-9">
-                    <td className="border border-black text-center font-bold">{idx + 1}</td>
-                    <td className="border border-black text-center font-mono">{siswa.nipd || '-'}</td>
-                    <td className="border border-black text-center font-mono">{siswa.nisn || '-'}</td>
-                    <td className="border border-black px-3 font-semibold">{siswa.nama || siswa.nama_lengkap}</td>
-                    <td className="border border-black text-center">{siswa.ruang_nama || jadwal?.data_ruang?.nama_ruang || 'Lab CBT'}</td>
-                    <td className="border border-black px-2 w-20 text-left align-top text-[10px] text-gray-500">
-                      {idx % 2 === 0 ? `${idx + 1}. .........` : ''}
-                    </td>
-                    <td className="border border-black px-2 w-20 text-left align-top text-[10px] text-gray-500">
-                      {idx % 2 !== 0 ? `${idx + 1}. .........` : ''}
-                    </td>
-                  </tr>
-                ))}
+                {siswaList.map((siswa, idx) => {
+                  const sig = studentSignatureMap[String(siswa.id)];
+                  const renderSigContent = () => {
+                    if (!sig) return `${idx + 1}. .........`;
+                    if (String(sig).trim().startsWith('<svg')) {
+                      return (
+                        <div className="flex items-center gap-1 py-0.5">
+                          <span className="text-[9px] text-gray-500">{idx + 1}.</span>
+                          <div
+                            className="h-7 w-16 flex items-center justify-center overflow-hidden [&_svg]:max-h-7 [&_svg]:max-w-[64px] [&_svg]:w-auto [&_svg]:h-auto"
+                            dangerouslySetInnerHTML={{ __html: sig }}
+                          />
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="flex items-center gap-1 py-0.5">
+                        <span className="text-[9px] text-gray-500">{idx + 1}.</span>
+                        <img
+                          src={sig}
+                          alt={`TTD ${siswa.nama || siswa.nama_lengkap}`}
+                          className="max-h-7 max-w-[68px] object-contain"
+                        />
+                      </div>
+                    );
+                  };
+
+                  return (
+                    <tr key={siswa.id} className="h-10">
+                      <td className="border border-black text-center font-bold">{idx + 1}</td>
+                      <td className="border border-black text-center font-mono">{siswa.nipd || '-'}</td>
+                      <td className="border border-black text-center font-mono">{siswa.nisn || '-'}</td>
+                      <td className="border border-black px-3 font-semibold">{siswa.nama || siswa.nama_lengkap}</td>
+                      <td className="border border-black text-center">{siswa.ruang_nama || jadwal?.data_ruang?.nama_ruang || 'Lab CBT'}</td>
+                      <td className="border border-black px-1.5 w-24 text-left align-middle text-[10px] text-gray-500">
+                        {idx % 2 === 0 ? renderSigContent() : ''}
+                      </td>
+                      <td className="border border-black px-1.5 w-24 text-left align-middle text-[10px] text-gray-500">
+                        {idx % 2 !== 0 ? renderSigContent() : ''}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
 
             {/* Pengesahan: Bawah Kiri TTD Pengawas; Bawah Kanan Titimangsa + TTD Ketua Panitia */}
             <div className="mt-10 flex justify-between items-start text-xs text-gray-900 font-sans break-inside-avoid">
-              {/* Bawah Kiri: Pengawas Ruang */}
+              {/* Bawah Kiri: Pengawas Ruang (4b: Mengikuti siapa yang tanda tangan selesai ujian) */}
               <div className="text-center min-w-[200px]">
                 <p className="font-bold">Pengawas Ruang Ujian,</p>
-                <div className="h-20 flex items-center justify-center">
-                  <div className="border border-dashed border-gray-200 rounded p-2 text-[10px] text-gray-400">
-                    (Tanda Tangan Basah Pengawas)
-                  </div>
+                <div className="h-20 flex items-center justify-center my-1">
+                  <SignatureDisplay
+                    src={signedTtdPengawas}
+                    alt="TTD Pengawas Ruang"
+                    className="max-h-16 max-w-[170px] object-contain"
+                    svgContainerClassName="h-16 max-w-[170px]"
+                    fallback={
+                      <div className="border border-dashed border-gray-200 rounded p-2 text-[10px] text-gray-400">
+                        (Tanda Tangan Basah Pengawas)
+                      </div>
+                    }
+                  />
                 </div>
                 <p className="font-bold underline uppercase">
-                  {jadwal?.pengawas?.nama || jadwal?.pengawas?.nama_guru || '( ........................................... )'}
+                  {signedPengawas?.nama || jadwal?.pengawas?.nama || jadwal?.pengawas?.nama_guru || '( ........................................... )'}
                 </p>
                 <p className="text-[11px] text-gray-600">
-                  {jadwal?.pengawas?.nip ? `NIP. ${jadwal.pengawas.nip}` : 'NIP. -'}
+                  {(signedPengawas?.nip || jadwal?.pengawas?.nip)
+                    ? `NIP. ${signedPengawas?.nip || jadwal?.pengawas?.nip}`
+                    : 'NIP. -'}
                 </p>
               </div>
 
@@ -313,15 +424,13 @@ export default function CbtDaftarHadirPrint({ type = 'peserta' }) {
                   Ketua Panitia {jenisUjianStr},
                 </p>
                 <div className="h-20 flex items-center justify-center my-1">
-                  {sopData?.tanda_tangan_ketua ? (
-                    <img 
-                      src={sopData.tanda_tangan_ketua} 
-                      alt="TTD Ketua Panitia" 
-                      className="max-h-16 max-w-[170px] object-contain"
-                    />
-                  ) : (
-                    <div className="h-16" />
-                  )}
+                  <SignatureDisplay
+                    src={sopData?.tanda_tangan_ketua}
+                    alt="TTD Ketua Panitia"
+                    className="max-h-16 max-w-[170px] object-contain"
+                    svgContainerClassName="h-16 max-w-[170px]"
+                    fallback={<div className="h-16" />}
+                  />
                 </div>
                 <p className="font-bold underline uppercase">
                   {panitiaData?.ketua?.nama || '( ........................................... )'}
@@ -400,15 +509,13 @@ export default function CbtDaftarHadirPrint({ type = 'peserta' }) {
               <div className="text-center min-w-[220px]">
                 <p className="font-bold">Ketua Panitia {jenisUjianStr},</p>
                 <div className="h-20 flex items-center justify-center my-1">
-                  {sopData?.tanda_tangan_ketua ? (
-                    <img 
-                      src={sopData.tanda_tangan_ketua} 
-                      alt="TTD Ketua Panitia" 
-                      className="max-h-16 max-w-[170px] object-contain"
-                    />
-                  ) : (
-                    <div className="h-16" />
-                  )}
+                  <SignatureDisplay
+                    src={sopData?.tanda_tangan_ketua}
+                    alt="TTD Ketua Panitia"
+                    className="max-h-16 max-w-[170px] object-contain"
+                    svgContainerClassName="h-16 max-w-[170px]"
+                    fallback={<div className="h-16" />}
+                  />
                 </div>
                 <p className="font-bold underline uppercase">
                   {panitiaData?.ketua?.nama || '( ........................................... )'}

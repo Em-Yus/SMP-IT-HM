@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Modal } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Modal, RefreshControl } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Picker } from '@react-native-picker/picker';
 import { supabase } from '../../services/supabaseClient';
@@ -17,8 +17,11 @@ import {
   generateCompletePrintPage, 
   SingleSlipData 
 } from '../utils/slipHonorHelper';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export default function RekapHonorGuruScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh(() => fetchData());
   const [guruList, setGuruList] = useState<any[]>([]);
   const [jabatanGuruMap, setJabatanGuruMap] = useState<Record<number, any>>({});
   const [dataJabatanList, setDataJabatanList] = useState<any[]>([]);
@@ -789,11 +792,11 @@ export default function RekapHonorGuruScreen() {
         )}
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.content}>
         {/* Total Budget Card */}
         <View style={styles.summaryCard}>
           <Text style={styles.summaryLabel}>
-            {canViewAll ? `Total Anggaran Honor (${getBulanFilterSummary()} ${selectedTahun})` : `Total Honor Anda (${getBulanFilterSummary()} ${selectedTahun})`}
+            {canViewAll ? `Total Anggaran Honor (${getBulanFilterSummary()} ${selectedTahun})` : `Total Honor ${getSapaanPegawai()} (${getBulanFilterSummary()} ${selectedTahun})`}
           </Text>
           <Text style={styles.summaryValue}>Rp {totalHonorSeluruh.toLocaleString('id-ID')}</Text>
           <View style={styles.summaryMetaRow}>

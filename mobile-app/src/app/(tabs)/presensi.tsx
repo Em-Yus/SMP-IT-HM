@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, ActivityIndicator,
-  TouchableOpacity, DeviceEventEmitter, ToastAndroid, Platform, Modal
+  TouchableOpacity, DeviceEventEmitter, ToastAndroid, Platform, Modal,
+  RefreshControl,
 } from 'react-native';
 import { supabase } from '../../../services/supabaseClient';
 import {
@@ -13,8 +14,10 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Animatable from 'react-native-animatable';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 export default function PresensiScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const insets = useSafeAreaInsets();
   const topPadding = Math.max(insets.top, Platform.OS === 'android' ? 24 : 44);
 
@@ -264,14 +267,6 @@ export default function PresensiScreen() {
                 Periode: <Text style={{ color: '#84D43F', fontWeight: 'bold' }}>{dateRange.label}</Text>
               </Text>
             </View>
-            <TouchableOpacity
-              style={styles.refreshBtn}
-              onPress={() => loadUserAndFetch()}
-              disabled={loading}
-              activeOpacity={0.7}
-            >
-              <RefreshCw size={18} color="#FFFFFF" />
-            </TouchableOpacity>
           </View>
 
           {/* BAGIAN BAWAH HEADER: FILTER [HARIAN, MINGGUAN, BULANAN] & STATUS DROPDOWN */}
@@ -376,7 +371,7 @@ export default function PresensiScreen() {
       </LinearGradient>
 
       {/* KONTEN UTAMA */}
-      <ScrollView
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
         contentContainerStyle={styles.contentContainer}
         showsVerticalScrollIndicator={false}
       >

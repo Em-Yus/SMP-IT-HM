@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Search, ArrowLeft, Activity, X, Save, Edit3 } from 'lucide-react-native';
 import { router } from 'expo-router';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export default function DataPeriodikSiswa() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   // Filters
   const [kelasOptions, setKelasOptions] = useState<string[]>([]);
   const [activeKelas, setActiveKelas] = useState('');
@@ -391,7 +393,7 @@ export default function DataPeriodikSiswa() {
           <ActivityIndicator size="large" color="#1E257F" />
         </View>
       ) : (
-        <FlatList
+        <FlatList refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
           data={filteredData}
           keyExtractor={(item) => item.id.toString()}
           renderItem={renderItem}

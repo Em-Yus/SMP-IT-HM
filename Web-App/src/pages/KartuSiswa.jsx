@@ -1,245 +1,407 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { supabase } from '../services/supabaseClient';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import CryptoJS from 'crypto-js';
-import { 
-  Users, Search, Printer, Palette, Image as ImageIcon, 
-  Trash2, X, Plus, Minus, Save, ArrowLeft, Sun, Moon,
-  CheckSquare, Square, LayoutTemplate
-} from 'lucide-react';
 import Swal from 'sweetalert2';
+import {
+  Printer,
+  Users,
+  Search,
+  CheckSquare,
+  RotateCcw,
+  Palette,
+  Type,
+  Check,
+  Minus,
+  Plus,
+  QrCode,
+  Save,
+  AlertTriangle,
+  Image as ImageIcon,
+  Trash2,
+  LayoutTemplate,
+  FlipHorizontal,
+} from 'lucide-react';
+import { supabase } from '../services/supabaseClient';
+import ModalDialog from '../components/ModalDialog';
+import {
+  DEFAULT_PRIMARY_COLOR,
+  FONT_SIZE_MIN,
+  FONT_SIZE_MAX,
+  FONT_SIZE_STEP,
+  QR_SIZE_MIN,
+  QR_SIZE_MAX,
+  QR_SIZE_DEFAULT,
+  QR_SIZE_STEP,
+  COLOR_PRESETS,
+  CARD_ELEMENTS,
+  CARD_ELEMENT_META,
+  clampFontSize,
+  clampQrSize,
+  isValidHex,
+  normalizeHex,
+  getContrastRatio,
+  getCardPalette,
+  createDefaultCardDesign,
+  hasSavedDesignData,
+  parseCardDesign,
+  loadLocalCardDesign,
+  saveLocalCardDesign,
+  sortKelasList,
+  formatTanggalLahirId,
+} from '../utils/kartuSiswaHelper';
+
+const DEFAULT_CARD_OPTIONS = {
+  orientation: 'portrait',
+  mirrorPVC: false,
+  showFields: {
+    photo: true,
+    qrcode: true,
+    schoolLogo: true,
+    signature: true,
+  },
+  bgImage: null,
+  bgImageBack: null,
+  bgDepanPath: null,
+  bgBelakangPath: null,
+  savedDesignId: null,
+};
+
+const DESIGN_TABS = [
+  { id: 'warna', label: 'Warna & Tampilan', icon: Palette },
+  { id: 'depan', label: 'Font Sisi Depan', icon: Type },
+  { id: 'belakang', label: 'Sisi Belakang (QR & Font)', icon: QrCode },
+];
 
 export default function KartuSiswa() {
   const location = useLocation();
-  const navigate = useNavigate();
   const preselectId = location.state?.preselectId;
+  const SECRET_KEY = import.meta.env.VITE_KARTU_SISWA_SECRET || 'KARTU_SISWA_SECRET';
 
   const [allSiswa, setAllSiswa] = useState([]);
-  const [selectedSiswaIds, setSelectedSiswaIds] = useState([]);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedKelas, setSelectedKelas] = useState('');
-  
-  const [isLoading, setIsLoading] = useState(true);
-
-  // Settings State
-  const [settings, setSettings] = useState({
-    orientation: 'landscape',
-    themeColor: '#2a2c87',
-    warnaNama: '#000000',
-    warnaIdentitas: '#374151',
-    warnaTtd: '#000000',
-    warnaJudul: '#2a2c87',
-    mirrorPVC: false,
-    cardTheme: 'light',
-    scale: 1,
-    showFields: {
-      photo: true,
-      qrcode: true,
-      schoolLogo: true,
-      signature: true
-    },
-    bgImage: null,
-    bgImageBack: null,
-    bgDepanPath: null,
-    bgBelakangPath: null,
-    savedDesignId: null
-  });
-
-  const [isGalleryOpen, setIsGalleryOpen] = useState(false);
-  const [galleryList, setGalleryList] = useState([]);
-  
-  const [isModalOpen, setIsModalOpen] = useState(false);
   const [dataLembaga, setDataLembaga] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [selectedKelas, setSelectedKelas] = useState('');
 
-  const SECRET_KEY = import.meta.env.VITE_KARTU_SISWA_SECRET || "KARTU_SISWA_SECRET";
+  // State popup pilih siswa (ceklis lintas kelas)
+  const [customSelectedIds, setCustomSelectedIds] = useState(null); // null = semua di selectedKelas
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [draftIds, setDraftIds] = useState(new Set());
+  const [pickerKelas, setPickerKelas] = useState('SEMUA');
+  const [pickerSearch, setPickerSearch] = useState('');
+
+  // State pengaturan global kartu (orientasi, mirror PVC, BG depan/belakang, elemen tampil)
+  const [cardOptions, setCardOptions] = useState(DEFAULT_CARD_OPTIONS);
+
+  // State desain kartu (warna utama per rombel + ukuran QR + font/Bold/Italic per elemen)
+  const [cardDesign, setCardDesign] = useState(loadLocalCardDesign);
+  const [dbHasDesainKartu, setDbHasDesainKartu] = useState(false);
+
+  // State modal Pengaturan Desain + Live Preview
+  const [designOpen, setDesignOpen] = useState(false);
+  const [designTab, setDesignTab] = useState('warna'); // 'warna' | 'depan' | 'belakang'
+  const [previewSide, setPreviewSide] = useState('depan'); // 'depan' | 'belakang'
+  const [colorTargetKelas, setColorTargetKelas] = useState('');
+  const [hexInput, setHexInput] = useState(DEFAULT_PRIMARY_COLOR);
+  const [savingDesign, setSavingDesign] = useState(false);
+  const [hasUnsavedDbChanges, setHasUnsavedDbChanges] = useState(false);
+  const dirtyDbRef = useRef(false);
+  const tabRefs = useRef({});
+
+  // Draft input angka agar bisa dihapus total & diketik bebas seperti Canva
+  const [fontSizeDrafts, setFontSizeDrafts] = useState({});
+  const [qrSizeDraft, setQrSizeDraft] = useState(null);
+  const [rangeAlert, setRangeAlert] = useState(null);
+  const cancelBlurRef = useRef(false);
 
   useEffect(() => {
-    fetchSiswa();
-    loadSavedBackgrounds();
-    fetchLembaga();
+    fetchInitialData();
   }, []);
 
-  const fetchLembaga = async () => {
+  const fetchInitialData = async () => {
+    setIsLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('data_lembaga')
-        .select('*')
-        .limit(1)
-        .maybeSingle();
-      if (error) throw error;
-      if (data) {
-        setDataLembaga(data);
-      }
-    } catch (error) {
-      console.error("Error fetching lembaga:", error);
-    }
-  };
+      const [siswaRes, lembagaRes, settingsRes] = await Promise.all([
+        supabase
+          .from('data_siswa')
+          .select(
+            'id, nama, nisn, nipd, foto_url, kelas, tempat_lahir, tanggal_lahir, alamat_detail, desa, kecamatan, kabupaten'
+          )
+          .neq('kelas', 'Calon Siswa')
+          .eq('status_keaktifan', 'Aktif')
+          .order('nama', { ascending: true }),
+        supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
+        supabase
+          .from('id_card_settings')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      ]);
 
-  useEffect(() => {
-    if (preselectId && allSiswa.length > 0) {
-      if (!selectedSiswaIds.includes(preselectId)) {
-        setSelectedSiswaIds(prev => [...prev, preselectId]);
-      }
-    }
-  }, [preselectId, allSiswa]);
+      if (siswaRes.error) throw siswaRes.error;
 
-  const fetchSiswa = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('data_siswa')
-        .select('id, nama, nisn, nipd, foto_url, kelas, tempat_lahir, tanggal_lahir, alamat_detail, desa, kecamatan, kabupaten')
-        .neq('kelas', 'Calon Siswa')
-        .eq('status_keaktifan', 'Aktif')
-        .order('nama', { ascending: true });
-
-      if (error) throw error;
-      
-      const processedData = (data || []).map(s => ({
+      const processedSiswa = (siswaRes.data || []).map((s) => ({
         ...s,
-        encryptedNipd: CryptoJS.AES.encrypt(s.nipd || "NO-DATA", SECRET_KEY).toString()
+        encryptedNipd: CryptoJS.AES.encrypt(s.nipd || 'NO-DATA', SECRET_KEY).toString(),
       }));
-      setAllSiswa(processedData);
+      setAllSiswa(processedSiswa);
+
+      const kList = sortKelasList(processedSiswa.map((s) => s.kelas));
+      if (kList.length > 0) {
+        setSelectedKelas((prev) => prev || kList[0]);
+      }
+
+      if (lembagaRes.data) {
+        setDataLembaga(lembagaRes.data);
+      }
+
+      if (settingsRes.data) {
+        const d = settingsRes.data;
+        setCardOptions({
+          savedDesignId: d.id,
+          orientation: d.orientasi === 'landscape' ? 'landscape' : 'portrait',
+          mirrorPVC: d.mirror_pvc ?? false,
+          showFields: {
+            photo: d.tampil_foto ?? true,
+            qrcode: d.tampil_qr ?? true,
+            schoolLogo: d.tampil_logo ?? true,
+            signature: d.tampil_ttd ?? true,
+          },
+          bgImage: d.bg_depan || null,
+          bgImageBack: d.bg_belakang || null,
+          bgDepanPath: d.bg_depan_path || null,
+          bgBelakangPath: d.bg_belakang_path || null,
+        });
+
+        if (!dirtyDbRef.current && hasSavedDesignData(d.desain_kartu)) {
+          const parsed = parseCardDesign(d.desain_kartu);
+          setCardDesign(parsed);
+          saveLocalCardDesign(parsed);
+          setDbHasDesainKartu(true);
+        }
+      }
     } catch (err) {
-      console.error("Error fetching siswa:", err);
-      Swal.fire('Gagal', 'Gagal memuat data siswa', 'error');
+      console.error('Error loading KartuSiswa data:', err);
+      Swal.fire('Gagal', 'Gagal memuat data kartu siswa.', 'error');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const loadSavedBackgrounds = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('id_card_settings')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+  // Jika navigasi datang dari tombol cetak 1 siswa di halaman DataSiswa
+  useEffect(() => {
+    if (preselectId && allSiswa.length > 0) {
+      const target = allSiswa.find((s) => String(s.id) === String(preselectId));
+      if (target) {
+        setCustomSelectedIds(new Set([target.id]));
+      }
+    }
+  }, [preselectId, allSiswa]);
 
-      if (error || !data) return;
+  // Persistensi otomatis desain kartu ke localStorage
+  useEffect(() => {
+    saveLocalCardDesign(cardDesign);
+  }, [cardDesign]);
 
-      setSettings(prev => ({
-        ...prev,
-        savedDesignId: data.id,
-        orientation: data.orientasi || 'landscape',
-        themeColor: data.warna_tema || '#2a2c87',
-        warnaNama: data.warna_nama || '#000000',
-        warnaIdentitas: data.warna_identitas || '#374151',
-        warnaTtd: data.warna_ttd || '#000000',
-        warnaJudul: data.warna_judul || data.warna_tema || '#2a2c87',
-        mirrorPVC: data.mirror_pvc ?? false,
-        cardTheme: data.tema_kartu || 'light',
-        scale: parseFloat(data.zoom_scale) || 1.0,
-        showFields: {
-          photo: data.tampil_foto ?? true,
-          qrcode: data.tampil_qr ?? true,
-          schoolLogo: data.tampil_logo ?? true,
-          signature: data.tampil_ttd ?? true
-        },
-        bgImage: data.bg_depan || null,
-        bgImageBack: data.bg_belakang || null,
-        bgDepanPath: data.bg_depan_path || null,
-        bgBelakangPath: data.bg_belakang_path || null
-      }));
-    } catch (e) {
-      console.warn('Gagal load saved settings:', e);
+  const kelasList = useMemo(() => sortKelasList(allSiswa.map((s) => s.kelas)), [allSiswa]);
+
+  useEffect(() => {
+    if (kelasList.length > 0 && (!colorTargetKelas || !kelasList.includes(colorTargetKelas))) {
+      setColorTargetKelas(kelasList[0]);
+    }
+  }, [kelasList, colorTargetKelas]);
+
+  const activeColorTarget = colorTargetKelas || kelasList[0] || 'VII-A';
+  const activeClassColor = activeColorTarget
+    ? cardDesign.classColors[activeColorTarget] || DEFAULT_PRIMARY_COLOR
+    : DEFAULT_PRIMARY_COLOR;
+
+  useEffect(() => {
+    setHexInput(activeClassColor);
+  }, [activeClassColor, activeColorTarget]);
+
+  const sortedAll = useMemo(() => {
+    const rankMap = new Map(kelasList.map((k, idx) => [k, idx]));
+    return [...allSiswa].sort((a, b) => {
+      const rA = rankMap.get(a.kelas) ?? 999;
+      const rB = rankMap.get(b.kelas) ?? 999;
+      if (rA !== rB) return rA - rB;
+      return (a.nama || '').localeCompare(b.nama || '', 'id');
+    });
+  }, [allSiswa, kelasList]);
+
+  const cards = useMemo(() => {
+    if (customSelectedIds !== null) {
+      return sortedAll.filter((s) => customSelectedIds.has(s.id));
+    }
+    if (!selectedKelas) return [];
+    return selectedKelas === 'SEMUA'
+      ? sortedAll
+      : sortedAll.filter((s) => s.kelas === selectedKelas);
+  }, [sortedAll, selectedKelas, customSelectedIds]);
+
+  const pickerFilteredList = useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    return sortedAll.filter((s) => {
+      if (pickerKelas !== 'SEMUA' && s.kelas !== pickerKelas) return false;
+      if (q) {
+        return (
+          (s.nama && s.nama.toLowerCase().includes(q)) ||
+          (s.nipd && s.nipd.toLowerCase().includes(q)) ||
+          (s.nisn && s.nisn.toLowerCase().includes(q)) ||
+          (s.kelas && s.kelas.toLowerCase().includes(q))
+        );
+      }
+      return true;
+    });
+  }, [sortedAll, pickerKelas, pickerSearch]);
+
+  const previewStudent = useMemo(
+    () => ({
+      id: 'dummy-preview',
+      nama: 'MUHAMMAD FAIZ ABDULLAH',
+      kelas: activeColorTarget || 'VII-A',
+      nipd: '252607001',
+      nisn: '0124829105',
+      tempat_lahir: 'Subang',
+      tanggal_lahir: '2012-08-17',
+      alamat_detail: 'Dsn. Sukaseneng RT 02/01',
+      desa: 'Compreng',
+      kecamatan: 'Compreng',
+      kabupaten: 'Subang',
+      foto_url: '',
+      encryptedNipd: 'PREVIEW-SMPITHM-252607001',
+    }),
+    [activeColorTarget]
+  );
+
+  // 5 siswa per lembar A4 (depan & belakang = 10 sisi kartu PVC)
+  const pages = useMemo(() => {
+    const result = [];
+    for (let i = 0; i < cards.length; i += 5) {
+      result.push(cards.slice(i, i + 5));
+    }
+    return result;
+  }, [cards]);
+
+  const frontElements = useMemo(() => CARD_ELEMENTS.filter((el) => el.side === 'depan'), []);
+  const backElements = useMemo(() => CARD_ELEMENTS.filter((el) => el.side === 'belakang'), []);
+
+  // Handlers Popup Pilih Siswa
+  const openPicker = () => {
+    setDraftIds(new Set(cards.map((s) => s.id)));
+    setPickerKelas(customSelectedIds !== null ? 'SEMUA' : selectedKelas || 'SEMUA');
+    setPickerSearch('');
+    setPickerOpen(true);
+  };
+
+  const toggleDraftStudent = (id) => {
+    setDraftIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectAllVisibleInPicker = () => {
+    setDraftIds((prev) => {
+      const next = new Set(prev);
+      pickerFilteredList.forEach((s) => next.add(s.id));
+      return next;
+    });
+  };
+
+  const deselectVisibleInPicker = () => {
+    setDraftIds((prev) => {
+      const next = new Set(prev);
+      pickerFilteredList.forEach((s) => next.delete(s.id));
+      return next;
+    });
+  };
+
+  const applyPickerSelection = () => {
+    setCustomSelectedIds(new Set(draftIds));
+    setPickerOpen(false);
+  };
+
+  // Helper mutasi state desain & opsi global
+  const mutateCardDesign = (updater) => {
+    dirtyDbRef.current = true;
+    setHasUnsavedDbChanges(true);
+    setCardDesign(updater);
+  };
+
+  const mutateCardOptions = (updater) => {
+    dirtyDbRef.current = true;
+    setHasUnsavedDbChanges(true);
+    setCardOptions(updater);
+  };
+
+  // Handlers Warna Utama per Rombel
+  const setClassColor = (kelasName, hex) => {
+    if (!kelasName || !isValidHex(hex)) return;
+    const normalized = normalizeHex(hex);
+    mutateCardDesign((prev) => ({
+      ...prev,
+      classColors: {
+        ...prev.classColors,
+        [kelasName]: normalized,
+      },
+    }));
+  };
+
+  const applyColorToAllClasses = (hex) => {
+    if (!isValidHex(hex) || kelasList.length === 0) return;
+    const normalized = normalizeHex(hex);
+    mutateCardDesign((prev) => {
+      const nextColors = { ...prev.classColors };
+      kelasList.forEach((k) => {
+        nextColors[k] = normalized;
+      });
+      return { ...prev, classColors: nextColors };
+    });
+  };
+
+  const resetClassColor = (kelasName) => {
+    if (!kelasName) return;
+    mutateCardDesign((prev) => {
+      const nextColors = { ...prev.classColors };
+      delete nextColors[kelasName];
+      return { ...prev, classColors: nextColors };
+    });
+  };
+
+  const handleHexInputChange = (rawValue) => {
+    let val = rawValue.toUpperCase();
+    if (val && !val.startsWith('#')) val = `#${val}`;
+    setHexInput(val);
+    if (/^#[0-9A-F]{6}$/.test(val) && activeColorTarget) {
+      setClassColor(activeColorTarget, val);
     }
   };
 
-  const saveCurrentSettings = async () => {
-    Swal.fire({ title: 'Menyimpan...', text: 'Menyimpan pengaturan...', allowOutsideClick: false, didOpen: () => { Swal.showLoading(); } });
-
-    try {
-      const timestamp = Date.now();
-      let bgDepanUrl = settings.bgImage;
-      let bgDepanPath = settings.bgDepanPath;
-      let bgBelakangUrl = settings.bgImageBack;
-      let bgBelakangPath = settings.bgBelakangPath;
-
-      // Handle Base64 uploads (omitted full logic for brevity, assuming standard supabase storage upload logic)
-      if (settings.bgImage && settings.bgImage.startsWith('data:')) {
-        const file = dataURLtoFile(settings.bgImage, `bg_depan_${timestamp}.jpg`);
-        if (settings.bgDepanPath) await supabase.storage.from('id-card-backgrounds').remove([settings.bgDepanPath]);
-        const { error } = await supabase.storage.from('id-card-backgrounds').upload(file.name, file, { upsert: true });
-        if (error) throw error;
-        const { data: urlData } = supabase.storage.from('id-card-backgrounds').getPublicUrl(file.name);
-        bgDepanUrl = urlData.publicUrl;
-        bgDepanPath = file.name;
-      }
-
-      if (settings.bgImageBack && settings.bgImageBack.startsWith('data:')) {
-        const file = dataURLtoFile(settings.bgImageBack, `bg_belakang_${timestamp}.jpg`);
-        if (settings.bgBelakangPath) await supabase.storage.from('id-card-backgrounds').remove([settings.bgBelakangPath]);
-        const { error } = await supabase.storage.from('id-card-backgrounds').upload(file.name, file, { upsert: true });
-        if (error) throw error;
-        const { data: urlData } = supabase.storage.from('id-card-backgrounds').getPublicUrl(file.name);
-        bgBelakangUrl = urlData.publicUrl;
-        bgBelakangPath = file.name;
-      }
-
-      const payload = {
-        orientasi: settings.orientation,
-        warna_tema: settings.themeColor,
-        warna_nama: settings.warnaNama,
-        warna_identitas: settings.warnaIdentitas,
-        warna_ttd: settings.warnaTtd,
-        warna_judul: settings.warnaJudul,
-        bg_depan: bgDepanUrl,
-        bg_depan_path: bgDepanPath,
-        bg_belakang: bgBelakangUrl,
-        bg_belakang_path: bgBelakangPath,
-        mirror_pvc: settings.mirrorPVC,
-        tema_kartu: settings.cardTheme,
-        tampil_foto: settings.showFields.photo,
-        tampil_qr: settings.showFields.qrcode,
-        tampil_logo: settings.showFields.schoolLogo,
-        tampil_ttd: settings.showFields.signature,
-        zoom_scale: settings.scale
-      };
-
-      let newDesignId = settings.savedDesignId;
-      if (settings.savedDesignId) {
-        const { error } = await supabase.from('id_card_settings').update(payload).eq('id', settings.savedDesignId);
-        if (error) throw error;
-      } else {
-        const { data, error } = await supabase.from('id_card_settings').insert([payload]).select().single();
-        if (error) throw error;
-        newDesignId = data.id;
-      }
-
-      setSettings(prev => ({
-        ...prev,
-        bgImage: bgDepanUrl,
-        bgDepanPath: bgDepanPath,
-        bgImageBack: bgBelakangUrl,
-        bgBelakangPath: bgBelakangPath,
-        savedDesignId: newDesignId
-      }));
-
-      Swal.fire({ title: 'Tersimpan!', icon: 'success', timer: 1500, showConfirmButton: false });
-    } catch (error) {
-      console.error(error);
-      Swal.fire('Gagal!', 'Gagal menyimpan pengaturan', 'error');
+  const handleHexInputBlur = () => {
+    if (isValidHex(hexInput) && activeColorTarget) {
+      const normalized = normalizeHex(hexInput);
+      setClassColor(activeColorTarget, normalized);
+      setHexInput(normalized);
+    } else {
+      setHexInput(activeClassColor);
     }
   };
 
-  const dataURLtoFile = (dataurl, filename) => {
-    let arr = dataurl.split(','), mime = arr[0].match(/:(.*?);/)[1],
-        bstr = atob(arr[1]), n = bstr.length, u8arr = new Uint8Array(n);
-    while(n--){ u8arr[n] = bstr.charCodeAt(n); }
-    return new File([u8arr], filename, {type:mime});
-  }
-
-  const handleBgUpload = (e, type) => {
-    const file = e.target.files[0];
+  // Handlers Upload / Hapus Background Kustom
+  const handleBgUpload = (e, side) => {
+    const file = e.target.files?.[0];
     if (file) {
       const reader = new FileReader();
       reader.onload = (event) => {
-        if (type === 'front') {
-          setSettings(prev => ({ ...prev, bgImage: event.target.result }));
+        if (side === 'front') {
+          mutateCardOptions((prev) => ({ ...prev, bgImage: event.target.result }));
         } else {
-          setSettings(prev => ({ ...prev, bgImageBack: event.target.result }));
+          mutateCardOptions((prev) => ({ ...prev, bgImageBack: event.target.result }));
         }
       };
       reader.readAsDataURL(file);
@@ -247,225 +409,1080 @@ export default function KartuSiswa() {
     e.target.value = '';
   };
 
-  const removeBgImage = (type) => {
-    if (type === 'front') setSettings(prev => ({ ...prev, bgImage: null }));
-    else setSettings(prev => ({ ...prev, bgImageBack: null }));
-  };
-
-  const toggleSiswa = (id) => {
-    setSelectedSiswaIds(prev => 
-      prev.includes(id) ? prev.filter(sid => sid !== id) : [...prev, id]
-    );
-  };
-
-  const uniqueKelas = [...new Set(allSiswa.map(s => s.kelas).filter(Boolean))].sort();
-
-  const filteredSiswa = allSiswa.filter(s => 
-    (s.nama.toLowerCase().includes(searchQuery.toLowerCase()) || 
-    (s.nipd || '').toLowerCase().includes(searchQuery.toLowerCase())) &&
-    (selectedKelas ? s.kelas === selectedKelas : true)
-  );
-
-  const toggleAllSiswa = (check) => {
-    if (check) {
-      // Pilih hanya siswa yang saat ini sedang tampil pada filter
-      setSelectedSiswaIds(filteredSiswa.map(s => s.id));
+  const removeBgImage = (side) => {
+    if (side === 'front') {
+      mutateCardOptions((prev) => ({ ...prev, bgImage: null }));
     } else {
-      // Kosongkan siswa yang ada pada filter yang sedang aktif
-      setSelectedSiswaIds(prev => prev.filter(id => !filteredSiswa.some(s => s.id === id)));
+      mutateCardOptions((prev) => ({ ...prev, bgImageBack: null }));
     }
   };
 
-  const selectedStudents = allSiswa.filter(s => selectedSiswaIds.includes(s.id));
-  const studentsPerPage = 5; // 5 students per A4 (front and back = 10 cards total)
-  
-  const pages = [];
-  for (let i = 0; i < selectedStudents.length; i += studentsPerPage) {
-    pages.push(selectedStudents.slice(i, i + studentsPerPage));
-  }
+  const dataURLtoFile = (dataurl, filename) => {
+    const arr = dataurl.split(',');
+    const mime = arr[0].match(/:(.*?);/)[1];
+    const bstr = atob(arr[1]);
+    let n = bstr.length;
+    const u8arr = new Uint8Array(n);
+    while (n--) {
+      u8arr[n] = bstr.charCodeAt(n);
+    }
+    return new File([u8arr], filename, { type: mime });
+  };
 
-  const renderCard = (siswa, isBack = false) => {
-    const isPortrait = settings.orientation === 'portrait';
-    const isDark = settings.cardTheme === 'dark';
-    const bgColor = settings.themeColor;
-    const bgUrl = isBack ? settings.bgImageBack : settings.bgImage;
-    const encryptedNIPD = siswa.encryptedNipd;
-    const addressDetails = [siswa.alamat_detail, siswa.desa, siswa.kecamatan, siswa.kabupaten].filter(Boolean).join(' - ').toLowerCase();
-    const formatDate = (dateStr) => {
-      if (!dateStr) return '-';
-      const d = new Date(dateStr);
-      return isNaN(d) ? dateStr : d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+  // Handlers Ukuran QR Code (px)
+  const updateQrSize = (nextSize) => {
+    setQrSizeDraft(null);
+    mutateCardDesign((prev) => ({
+      ...prev,
+      qrSize: clampQrSize(nextSize),
+    }));
+  };
+
+  const handleQrSizeInputChange = (raw) => {
+    if (!/^[0-9]*$/.test(raw)) return;
+    setQrSizeDraft(raw);
+    if (raw !== '') {
+      const num = parseInt(raw, 10);
+      if (Number.isFinite(num) && num >= QR_SIZE_MIN && num <= QR_SIZE_MAX) {
+        mutateCardDesign((prev) => ({ ...prev, qrSize: num }));
+      }
+    }
+  };
+
+  const commitQrSizeDraft = () => {
+    if (cancelBlurRef.current) {
+      cancelBlurRef.current = false;
+      setQrSizeDraft(null);
+      return;
+    }
+    if (qrSizeDraft === null) return;
+    const trimmed = qrSizeDraft.trim();
+    setQrSizeDraft(null);
+    if (!trimmed) return;
+
+    const num = parseInt(trimmed, 10);
+    if (!Number.isFinite(num)) return;
+
+    if (num < QR_SIZE_MIN || num > QR_SIZE_MAX) {
+      setRangeAlert({
+        title: 'Ukuran QR Code Di Luar Batas',
+        label: 'QR Code',
+        entered: num,
+        min: QR_SIZE_MIN,
+        max: QR_SIZE_MAX,
+        unit: 'px',
+      });
+      return;
+    }
+    mutateCardDesign((prev) => ({ ...prev, qrSize: num }));
+  };
+
+  // Handlers Tipografi per Elemen
+  const clearFontSizeDraft = (key) => {
+    setFontSizeDrafts((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const updateElementStyle = (key, patch) => {
+    mutateCardDesign((prev) => {
+      const meta = CARD_ELEMENT_META[key];
+      const current = prev.elements[key] || {
+        size: meta.defaultSize,
+        bold: meta.defaultBold,
+        italic: meta.defaultItalic,
+      };
+      return {
+        ...prev,
+        elements: {
+          ...prev.elements,
+          [key]: {
+            ...current,
+            ...patch,
+            size: patch.size !== undefined ? clampFontSize(patch.size) : current.size,
+          },
+        },
+      };
+    });
+  };
+
+  const handleFontSizeInputChange = (key, raw) => {
+    if (!/^[0-9.,]*$/.test(raw)) return;
+    setFontSizeDrafts((prev) => ({ ...prev, [key]: raw }));
+    const normalized = raw.replace(',', '.');
+    if (normalized !== '' && !normalized.endsWith('.')) {
+      const num = parseFloat(normalized);
+      if (Number.isFinite(num) && num >= FONT_SIZE_MIN && num <= FONT_SIZE_MAX) {
+        updateElementStyle(key, { size: num });
+      }
+    }
+  };
+
+  const commitFontSizeDraft = (meta) => {
+    if (cancelBlurRef.current) {
+      cancelBlurRef.current = false;
+      clearFontSizeDraft(meta.key);
+      return;
+    }
+    const raw = fontSizeDrafts[meta.key];
+    if (raw === undefined) return;
+    clearFontSizeDraft(meta.key);
+
+    const trimmed = raw.trim().replace(',', '.');
+    if (!trimmed) return;
+
+    const num = parseFloat(trimmed);
+    if (!Number.isFinite(num)) return;
+
+    if (num < FONT_SIZE_MIN || num > FONT_SIZE_MAX) {
+      setRangeAlert({
+        title: 'Ukuran Font Di Luar Batas',
+        label: meta.label,
+        entered: num,
+        min: FONT_SIZE_MIN,
+        max: FONT_SIZE_MAX,
+        unit: 'pt',
+      });
+      return;
+    }
+    updateElementStyle(meta.key, { size: num });
+  };
+
+  const stepElementSize = (key, delta) => {
+    clearFontSizeDraft(key);
+    const meta = CARD_ELEMENT_META[key];
+    const current = cardDesign.elements[key]?.size ?? meta.defaultSize;
+    updateElementStyle(key, { size: clampFontSize(current + delta) });
+  };
+
+  const resetSideElements = (side) => {
+    setFontSizeDrafts({});
+    if (side === 'belakang') setQrSizeDraft(null);
+    mutateCardDesign((prev) => {
+      const nextElements = { ...prev.elements };
+      CARD_ELEMENTS.filter((el) => el.side === side).forEach((el) => {
+        nextElements[el.key] = {
+          size: el.defaultSize,
+          bold: el.defaultBold,
+          italic: el.defaultItalic,
+        };
+      });
+      return {
+        ...prev,
+        elements: nextElements,
+        ...(side === 'belakang' ? { qrSize: QR_SIZE_DEFAULT } : {}),
+      };
+    });
+  };
+
+  const resetAllDesign = () => {
+    setFontSizeDrafts({});
+    setQrSizeDraft(null);
+    mutateCardDesign(createDefaultCardDesign());
+    mutateCardOptions((prev) => ({
+      ...prev,
+      orientation: 'portrait',
+      mirrorPVC: false,
+      showFields: {
+        photo: true,
+        qrcode: true,
+        schoolLogo: true,
+        signature: true,
+      },
+    }));
+  };
+
+  const handleSaveDesignToDb = async () => {
+    saveLocalCardDesign(cardDesign);
+
+    if (!navigator.onLine) {
+      setDesignOpen(false);
+      Swal.fire({
+        icon: 'info',
+        title: 'Tersimpan di Browser Lokal',
+        text: 'Perangkat sedang offline. Pengaturan tersimpan di browser ini dan dapat disimpan ke database saat online.',
+        timer: 2600,
+        showConfirmButton: false,
+      });
+      return;
+    }
+
+    setSavingDesign(true);
+    try {
+      const timestamp = Date.now();
+      let bgDepanUrl = cardOptions.bgImage;
+      let bgDepanPath = cardOptions.bgDepanPath;
+      let bgBelakangUrl = cardOptions.bgImageBack;
+      let bgBelakangPath = cardOptions.bgBelakangPath;
+
+      if (cardOptions.bgImage && cardOptions.bgImage.startsWith('data:')) {
+        const file = dataURLtoFile(cardOptions.bgImage, `bg_depan_${timestamp}.jpg`);
+        if (cardOptions.bgDepanPath) {
+          await supabase.storage.from('id-card-backgrounds').remove([cardOptions.bgDepanPath]);
+        }
+        const { error } = await supabase.storage
+          .from('id-card-backgrounds')
+          .upload(file.name, file, { upsert: true });
+        if (error) throw error;
+        const { data: urlData } = supabase.storage
+          .from('id-card-backgrounds')
+          .getPublicUrl(file.name);
+        bgDepanUrl = urlData.publicUrl;
+        bgDepanPath = file.name;
+      }
+
+      if (cardOptions.bgImageBack && cardOptions.bgImageBack.startsWith('data:')) {
+        const file = dataURLtoFile(cardOptions.bgImageBack, `bg_belakang_${timestamp}.jpg`);
+        if (cardOptions.bgBelakangPath) {
+          await supabase.storage.from('id-card-backgrounds').remove([cardOptions.bgBelakangPath]);
+        }
+        const { error } = await supabase.storage
+          .from('id-card-backgrounds')
+          .upload(file.name, file, { upsert: true });
+        if (error) throw error;
+        const { data: urlData } = supabase.storage
+          .from('id-card-backgrounds')
+          .getPublicUrl(file.name);
+        bgBelakangUrl = urlData.publicUrl;
+        bgBelakangPath = file.name;
+      }
+
+      const fallbackThemeColor =
+        cardDesign.classColors[kelasList[0]] || activeClassColor || DEFAULT_PRIMARY_COLOR;
+
+      const basePayload = {
+        orientasi: cardOptions.orientation,
+        warna_tema: fallbackThemeColor,
+        warna_judul: fallbackThemeColor,
+        warna_nama: '#0F172A',
+        warna_identitas: '#334155',
+        warna_ttd: '#0F172A',
+        bg_depan: bgDepanUrl,
+        bg_depan_path: bgDepanPath,
+        bg_belakang: bgBelakangUrl,
+        bg_belakang_path: bgBelakangPath,
+        mirror_pvc: cardOptions.mirrorPVC,
+        tema_kartu: 'light',
+        tampil_foto: cardOptions.showFields.photo,
+        tampil_qr: cardOptions.showFields.qrcode,
+        tampil_logo: cardOptions.showFields.schoolLogo,
+        tampil_ttd: cardOptions.showFields.signature,
+        zoom_scale: 1,
+      };
+
+      const fullPayload = { ...basePayload, desain_kartu: cardDesign };
+
+      const saveRow = async (payloadObj) => {
+        if (cardOptions.savedDesignId) {
+          const { error } = await supabase
+            .from('id_card_settings')
+            .update(payloadObj)
+            .eq('id', cardOptions.savedDesignId);
+          return { id: cardOptions.savedDesignId, error };
+        }
+        const { data, error } = await supabase
+          .from('id_card_settings')
+          .insert([payloadObj])
+          .select('id')
+          .single();
+        return { id: data?.id || null, error };
+      };
+
+      let result = await saveRow(fullPayload);
+      let missingDesainCol = false;
+
+      if (result.error) {
+        const isMissingCol =
+          /desain_kartu/i.test(result.error.message || '') ||
+          result.error.code === 'PGRST204' ||
+          result.error.code === '42703';
+
+        if (isMissingCol) {
+          missingDesainCol = true;
+          result = await saveRow(basePayload);
+        }
+      }
+
+      if (result.error) throw result.error;
+
+      setCardOptions((prev) => ({
+        ...prev,
+        bgImage: bgDepanUrl,
+        bgDepanPath,
+        bgImageBack: bgBelakangUrl,
+        bgBelakangPath,
+        savedDesignId: result.id || prev.savedDesignId,
+      }));
+
+      dirtyDbRef.current = false;
+      setHasUnsavedDbChanges(false);
+      if (!missingDesainCol) setDbHasDesainKartu(true);
+      setDesignOpen(false);
+
+      if (missingDesainCol) {
+        Swal.fire({
+          icon: 'warning',
+          title: 'Tersimpan Sebagian — Jalankan SQL Migrasi',
+          text: 'Pengaturan dasar & BG sudah tersimpan ke database, sedangkan warna per kelas, ukuran QR, dan font tersimpan di browser ini. Jalankan file Backend/setup_desain_kartu.sql di Supabase SQL Editor agar sinkron penuh lintas perangkat (Web & Mobile).',
+        });
+      } else {
+        Swal.fire({
+          icon: 'success',
+          title: 'Pengaturan Kartu Tersimpan',
+          text: 'Warna per kelas, orientasi, BG, ukuran QR code, dan tipografi telah disimpan ke database.',
+          timer: 2000,
+          showConfirmButton: false,
+        });
+      }
+    } catch (error) {
+      console.error('Error saving card settings:', error);
+      Swal.fire('Gagal', error?.message || 'Gagal menyimpan pengaturan kartu.', 'error');
+    } finally {
+      setSavingDesign(false);
+    }
+  };
+
+  const getElementStyle = (key, extra = {}) => {
+    const meta = CARD_ELEMENT_META[key];
+    const cfg = cardDesign.elements[key] || {
+      size: meta.defaultSize,
+      bold: meta.defaultBold,
+      italic: meta.defaultItalic,
     };
-    
-    // Dynamic styles based on theme
-    const containerClasses = `relative overflow-hidden border border-gray-100 shadow-sm ${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white'}`;
-    const textColorMain = isDark ? 'text-gray-100' : 'text-gray-800';
-    const textColorSub = isDark ? 'text-gray-300' : 'text-gray-600';
-    const textColorMuted = isDark ? 'text-gray-400' : 'text-gray-500';
+    return {
+      fontSize: `${cfg.size}pt`,
+      fontWeight: cfg.bold ? meta.boldWeight : 400,
+      fontStyle: cfg.italic ? 'italic' : 'normal',
+      ...extra,
+    };
+  };
+
+  const handleTabKeyDown = (e, currentIdx) => {
+    let nextIdx = null;
+    if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % DESIGN_TABS.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + DESIGN_TABS.length) % DESIGN_TABS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = DESIGN_TABS.length - 1;
+
+    if (nextIdx !== null) {
+      e.preventDefault();
+      const targetTab = DESIGN_TABS[nextIdx];
+      setDesignTab(targetTab.id);
+      if (targetTab.id === 'depan') setPreviewSide('depan');
+      else if (targetTab.id === 'belakang') setPreviewSide('belakang');
+      tabRefs.current[targetTab.id]?.focus();
+    }
+  };
+
+  const schoolName = dataLembaga?.nama_lembaga || 'SMP IT HIDAYATUL MUBTADI-IEN';
+  const schoolAddress = dataLembaga?.alamat || 'Sukaseneng - Compreng - Subang';
+  const logoSrc = dataLembaga?.logo_url || 'https://www.e-ujian.com/smpithm/logo';
+  const kepalaSekolah = dataLembaga?.kepala_sekolah || 'Kepala Sekolah';
+
+  const renderElementControls = (elements, side) => (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[11px] text-slate-500">
+          Atur <strong>ukuran font (pt)</strong>, <strong>Bold (B)</strong>, dan{' '}
+          <strong>Italic (I)</strong> secara terpisah untuk tiap elemen{' '}
+          {side === 'depan' ? 'sisi depan' : 'sisi belakang'} kartu.
+        </p>
+        <button
+          type="button"
+          onClick={() => resetSideElements(side)}
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-100"
+        >
+          <RotateCcw className="h-3 w-3" />
+          <span>{side === 'depan' ? 'Reset Font Depan' : 'Reset Belakang & QR'}</span>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+        {elements.map((meta) => {
+          const cfg = cardDesign.elements[meta.key] || {
+            size: meta.defaultSize,
+            bold: meta.defaultBold,
+            italic: meta.defaultItalic,
+          };
+          const isModified =
+            cfg.size !== meta.defaultSize ||
+            cfg.bold !== meta.defaultBold ||
+            cfg.italic !== meta.defaultItalic;
+
+          return (
+            <div
+              key={meta.key}
+              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition ${
+                isModified
+                  ? 'border-primary/40 bg-primaryContainer/50'
+                  : 'border-slate-200 bg-slate-50/70'
+              }`}
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-bold text-slate-800">{meta.label}</p>
+                <p className="text-[10px] text-slate-500">
+                  Default: {meta.defaultSize}pt
+                  {meta.defaultBold ? ' • Bold' : ''}
+                  {meta.defaultItalic ? ' • Italic' : ''}
+                </p>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex items-center rounded-lg border border-slate-200 bg-white">
+                  <button
+                    type="button"
+                    onClick={() => stepElementSize(meta.key, -FONT_SIZE_STEP)}
+                    disabled={cfg.size <= FONT_SIZE_MIN}
+                    aria-label={`Perkecil ukuran font ${meta.label}`}
+                    className="flex h-7 w-6 items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-35"
+                  >
+                    <Minus className="h-3 w-3" />
+                  </button>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={
+                      fontSizeDrafts[meta.key] !== undefined
+                        ? fontSizeDrafts[meta.key]
+                        : String(cfg.size)
+                    }
+                    onFocus={(e) => {
+                      setFontSizeDrafts((prev) => ({ ...prev, [meta.key]: String(cfg.size) }));
+                      e.target.select();
+                    }}
+                    onChange={(e) => handleFontSizeInputChange(meta.key, e.target.value)}
+                    onBlur={() => commitFontSizeDraft(meta)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        cancelBlurRef.current = true;
+                        clearFontSizeDraft(meta.key);
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    aria-label={`Ukuran font ${meta.label} dalam pt`}
+                    className="h-7 w-11 border-x border-slate-200 bg-transparent text-center text-[11px] font-bold text-slate-800 outline-none focus:bg-primaryContainer/60"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => stepElementSize(meta.key, FONT_SIZE_STEP)}
+                    disabled={cfg.size >= FONT_SIZE_MAX}
+                    aria-label={`Perbesar ukuran font ${meta.label}`}
+                    className="flex h-7 w-6 items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-35"
+                  >
+                    <Plus className="h-3 w-3" />
+                  </button>
+                </div>
+                <span className="w-4 text-[10px] font-bold text-slate-400">pt</span>
+
+                <button
+                  type="button"
+                  onClick={() => updateElementStyle(meta.key, { bold: !cfg.bold })}
+                  aria-pressed={cfg.bold}
+                  aria-label={`Bold untuk ${meta.label}`}
+                  title="Tebal (Bold)"
+                  className={`flex h-7 w-7 items-center justify-center rounded-lg border text-xs font-extrabold transition ${
+                    cfg.bold
+                      ? 'border-primary bg-primary text-white shadow-sm'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  B
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => updateElementStyle(meta.key, { italic: !cfg.italic })}
+                  aria-pressed={cfg.italic}
+                  aria-label={`Italic untuk ${meta.label}`}
+                  title="Miring (Italic)"
+                  className={`flex h-7 w-7 items-center justify-center rounded-lg border font-serif text-xs font-bold italic transition ${
+                    cfg.italic
+                      ? 'border-primary bg-primary text-white shadow-sm'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  I
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const renderCard = (siswa, isBack = false, { rotated = true, applyMirror = true } = {}) => {
+    const isPortrait = cardOptions.orientation === 'portrait';
+    const palette = getCardPalette(cardDesign.classColors[siswa.kelas] || DEFAULT_PRIMARY_COLOR);
+    const bgUrl = isBack ? cardOptions.bgImageBack : cardOptions.bgImage;
+    const encryptedNIPD = siswa.encryptedNipd || siswa.nipd || 'NO-DATA';
+    const addressDetails = [siswa.alamat_detail, siswa.desa, siswa.kecamatan, siswa.kabupaten]
+      .filter(Boolean)
+      .join(' - ')
+      .toLowerCase();
+    const ttlText = `${(siswa.tempat_lahir || '-').toLowerCase()}, ${formatTanggalLahirId(
+      siswa.tanggal_lahir
+    )}`;
+    const qrSize = clampQrSize(cardDesign.qrSize ?? QR_SIZE_DEFAULT);
+
+    // Layer BG menggunakan <img> agar selalu ikut tercetak tanpa perlu centang "Background graphics"
+    const backgroundLayer = (
+      <>
+        <div
+          className="pointer-events-none absolute inset-0 z-0"
+          style={{
+            backgroundColor: bgUrl ? '#FFFFFF' : palette.softBg,
+            WebkitPrintColorAdjust: 'exact',
+            printColorAdjust: 'exact',
+          }}
+        />
+        {bgUrl && (
+          <img
+            src={bgUrl}
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover"
+          />
+        )}
+      </>
+    );
 
     const cardContent = isPortrait ? (
-      <div className={`${containerClasses} ${isBack ? 'print-rotate-minus-90' : 'print-rotate-90'}`} style={{ transform: isBack ? 'rotate(-90deg)' : 'rotate(90deg)', width: '56mm', height: '87.6mm', transformOrigin: 'center', flexShrink: 0 }}>
-         <div className="absolute inset-0 z-0 print:hidden" style={{ backgroundImage: bgUrl ? `url(${bgUrl})` : 'none', backgroundSize: '56mm 87.6mm', backgroundPosition: 'center', backgroundRepeat: 'no-repeat', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact', backgroundColor: `${bgColor}10` }}></div>
-         <div className="absolute top-0 left-0 w-full h-1.5 z-10" style={{ backgroundColor: bgColor }}></div>
-         
-         {!isBack ? (
-            <div className="flex flex-col h-full w-full p-3 pt-4 z-0 relative">
-                <div className="flex items-center justify-start gap-1.5 w-full mb-2 shrink-0">
-                   {settings.showFields.schoolLogo && (
-                     <img 
-                       src={dataLembaga?.logo_url || "https://www.e-ujian.com/smpithm/logo"} 
-                       className="w-7 h-7 object-contain shrink-0" 
-                       onError={(e) => { e.target.style.display = 'none'; }}
-                     />
-                   )}
-                   <div className="flex flex-col text-left border-b-[1.5px] pb-0.5 w-full" style={{ borderColor: bgColor }}>
-                      <span className="text-[7.5px] font-extrabold uppercase leading-tight" style={{ color: settings.warnaJudul }}>
-                        {dataLembaga?.nama_lembaga || 'SMP IT HIDAYATUL MUBTADI-IEN'}
-                      </span>
-                      <span className={`text-[5px] font-medium leading-tight mt-[1px]`} style={{ color: settings.warnaIdentitas }}>
-                        {dataLembaga?.alamat || 'Sukaseneng - Compreng - Subang'}
-                      </span>
-                   </div>
-                </div>
-               
-               <div className="flex flex-col items-center flex-1 w-full">
-                  <div className={`w-[23mm] h-[29mm] rounded-lg border-2 ${isDark ? 'border-gray-600' : 'border-white'} shadow-md overflow-hidden bg-gray-100 flex items-center justify-center mb-1.5 shrink-0 mx-auto`}>
-                     {settings.showFields.photo && siswa.foto_url ? <img src={siswa.foto_url} className="w-full h-full object-cover" /> : <div className="text-gray-400 text-[8px]">No Photo</div>}
-                  </div>
-                  <h3 className={`text-[11.5px] font-bold text-center uppercase leading-snug line-clamp-2 w-full px-1`} style={{ color: settings.warnaNama }}>{siswa.nama}</h3>
-                  <p className={`text-[7px] font-bold tracking-wider mt-0.5 border-b ${isDark ? 'border-gray-600' : 'border-gray-200'} pb-0.5 mb-1 text-center mx-auto w-2/3`} style={{ color: settings.warnaIdentitas }}>PESERTA DIDIK</p>
-                  
-                  <table className={`text-[6.5px] w-full leading-tight mt-1`} style={{ color: settings.warnaIdentitas }}>
-                     <tbody>
-                     <tr><td className="w-[12mm] font-bold align-top">NIPD</td><td className="w-[2mm] align-top">:</td><td className="align-top font-bold" style={{ color: settings.warnaIdentitas }}>{siswa.nipd || '-'}</td></tr>
-                     <tr><td className="font-bold align-top">NISN</td><td className="align-top">:</td><td className="align-top">{siswa.nisn || '-'}</td></tr>
-                      <tr><td className="font-bold align-top">Kelas</td><td className="align-top">:</td><td className="align-top font-bold">{siswa.kelas || '-'}</td></tr>
-                     <tr><td className="font-bold align-top">TTL</td><td className="align-top">:</td><td className="align-top capitalize">{`${(siswa.tempat_lahir || '-').toLowerCase()}, ${formatDate(siswa.tanggal_lahir)}`}</td></tr>
-                     <tr><td className="font-bold align-top">Alamat</td><td className="align-top">:</td><td className="align-top capitalize line-clamp-2">{addressDetails || '-'}</td></tr>
-                     </tbody>
-                  </table>
+      <div
+        className={`relative flex shrink-0 flex-col overflow-hidden border bg-white ${
+          rotated
+            ? isBack
+              ? 'print-rotate-minus-90'
+              : 'print-rotate-90'
+            : 'rounded-[2.5mm] shadow-md'
+        }`}
+        style={{
+          width: '56mm',
+          height: '87.6mm',
+          borderColor: palette.softBorder,
+          ...(rotated
+            ? {
+                transform: isBack ? 'rotate(-90deg)' : 'rotate(90deg)',
+                transformOrigin: 'center',
+              }
+            : {}),
+          boxSizing: 'border-box',
+        }}
+      >
+        {backgroundLayer}
+        <div
+          className="absolute left-0 top-0 z-10 h-1.5 w-full"
+          style={{ backgroundColor: palette.primary }}
+        />
 
-                  {settings.showFields.signature && (
-                    <div className="mt-auto w-full flex justify-end items-end mb-1 shrink-0 px-2">
-                        <div className="flex flex-col items-center text-center">
-                            <p className={`text-[5.5px]`} style={{ color: settings.warnaTtd }}>Kepala Sekolah,</p>
-                            <div className="w-[24mm] h-[10mm] flex items-center justify-center my-0.5 relative opacity-80">
-                                <div className="italic text-[6px] font-serif border-b border-gray-400" style={{ color: settings.warnaTtd }}>{dataLembaga?.kepala_sekolah || 'Kepala Sekolah'}</div>
-                            </div>
-                        </div>
-                    </div>
-                  )}
-               </div>
+        {!isBack ? (
+          <div className="relative z-10 flex h-full w-full flex-col p-2.5 pt-3.5">
+            {/* Header Sekolah */}
+            <div className="mb-1.5 flex w-full shrink-0 items-center justify-start gap-1.5">
+              {cardOptions.showFields.schoolLogo && (
+                <img
+                  src={logoSrc}
+                  alt="Logo Sekolah"
+                  className="h-7 w-7 shrink-0 object-contain"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
+                />
+              )}
+              <div
+                className="flex w-full min-w-0 flex-col border-b-[1.5px] pb-0.5 text-left"
+                style={{ borderColor: palette.primary }}
+              >
+                <span
+                  className="uppercase leading-tight"
+                  style={getElementStyle('front_school_name', { color: palette.titleOnLight })}
+                >
+                  {schoolName}
+                </span>
+                <span
+                  className="mt-[1px] line-clamp-2 leading-tight text-slate-600"
+                  style={getElementStyle('front_school_address')}
+                >
+                  {schoolAddress}
+                </span>
+              </div>
             </div>
-         ) : (
-            <div className="flex flex-col h-full w-full p-4 pt-5 z-0 relative text-center">
-               <div className="mb-4 shrink-0">
-                  <h3 className="text-[10px] font-bold uppercase mb-2 border-b border-gray-300 pb-1 inline-block" style={{ color: bgColor }}>Ketentuan Kartu</h3>
-                  <ul className={`text-[7.5px] space-y-1.5 text-left w-full list-decimal pl-4 pr-1 leading-relaxed`} style={{ color: settings.warnaIdentitas }}>
-                     <li>Kartu ini adalah identitas resmi peserta didik.</li>
-                     <li>Wajib dibawa dan dipakai selama berada di sekolah.</li>
-                     <li>Digunakan untuk presensi kehadiran & administrasi.</li>
-                     <li>Apabila hilang/rusak, segera melapor.</li>
-                  </ul>
-               </div>
-               
-               <div className="mt-auto flex flex-col items-center mb-2 shrink-0">
-                  {settings.showFields.qrcode && (
-                    <div className="bg-white p-1.5 rounded-xl shadow-sm border border-gray-200 flex items-center justify-center w-[36mm] h-[36mm]">
-                      <QRCodeSVG value={encryptedNIPD} size={125} />
-                    </div>
+
+            {/* Foto + Nama + Biodata + TTD */}
+            <div className="flex w-full flex-1 flex-col items-center">
+              {cardOptions.showFields.photo && (
+                <div
+                  className="mx-auto mb-1.5 flex h-[27mm] w-[21.5mm] shrink-0 items-center justify-center overflow-hidden rounded-lg border-2 border-white bg-slate-100 shadow-sm"
+                  style={{ boxShadow: `0 0 0 1px ${palette.softBorder}` }}
+                >
+                  {siswa.foto_url ? (
+                    <img
+                      src={siswa.foto_url}
+                      alt={siswa.nama}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-[7px] font-medium text-slate-400">No Photo</span>
                   )}
-               </div>
+                </div>
+              )}
+
+              <h3
+                className="line-clamp-2 w-full px-1 text-center uppercase leading-snug text-slate-900"
+                style={getElementStyle('front_student_name')}
+              >
+                {siswa.nama}
+              </h3>
+
+              <p
+                className="mx-auto mb-1 mt-0.5 w-2/3 border-b pb-0.5 text-center tracking-wider"
+                style={getElementStyle('front_student_subtitle', {
+                  color: palette.titleOnLight,
+                  borderBottomColor: palette.dividerBorder,
+                })}
+              >
+                PESERTA DIDIK
+              </p>
+
+              <table className="mt-0.5 w-full leading-tight text-slate-700">
+                <tbody>
+                  <tr>
+                    <td
+                      className="w-[11.5mm] align-top text-slate-600"
+                      style={getElementStyle('front_bio_label')}
+                    >
+                      NIPD
+                    </td>
+                    <td
+                      className="w-[2mm] align-top text-slate-500"
+                      style={getElementStyle('front_bio_label')}
+                    >
+                      :
+                    </td>
+                    <td
+                      className="align-top text-slate-900"
+                      style={getElementStyle('front_bio_nipd')}
+                    >
+                      {siswa.nipd || '-'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td
+                      className="align-top text-slate-600"
+                      style={getElementStyle('front_bio_label')}
+                    >
+                      NISN
+                    </td>
+                    <td
+                      className="align-top text-slate-500"
+                      style={getElementStyle('front_bio_label')}
+                    >
+                      :
+                    </td>
+                    <td
+                      className="align-top text-slate-800"
+                      style={getElementStyle('front_bio_nisn')}
+                    >
+                      {siswa.nisn || '-'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td
+                      className="align-top text-slate-600"
+                      style={getElementStyle('front_bio_label')}
+                    >
+                      Kelas
+                    </td>
+                    <td
+                      className="align-top text-slate-500"
+                      style={getElementStyle('front_bio_label')}
+                    >
+                      :
+                    </td>
+                    <td
+                      className="align-top"
+                      style={getElementStyle('front_bio_kelas', { color: palette.titleOnLight })}
+                    >
+                      {siswa.kelas || '-'}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td
+                      className="align-top text-slate-600"
+                      style={getElementStyle('front_bio_label')}
+                    >
+                      TTL
+                    </td>
+                    <td
+                      className="align-top text-slate-500"
+                      style={getElementStyle('front_bio_label')}
+                    >
+                      :
+                    </td>
+                    <td
+                      className="align-top capitalize text-slate-800"
+                      style={getElementStyle('front_bio_ttl')}
+                    >
+                      {ttlText}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td
+                      className="align-top text-slate-600"
+                      style={getElementStyle('front_bio_label')}
+                    >
+                      Alamat
+                    </td>
+                    <td
+                      className="align-top text-slate-500"
+                      style={getElementStyle('front_bio_label')}
+                    >
+                      :
+                    </td>
+                    <td
+                      className="line-clamp-2 align-top capitalize text-slate-800"
+                      style={getElementStyle('front_bio_alamat')}
+                    >
+                      {addressDetails || '-'}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+
+              {cardOptions.showFields.signature && (
+                <div className="mb-0.5 mt-auto flex w-full shrink-0 items-end justify-end px-1">
+                  <div className="flex flex-col items-center text-center">
+                    <p
+                      className="leading-tight text-slate-700"
+                      style={getElementStyle('front_signature', { fontStyle: 'normal' })}
+                    >
+                      Kepala Sekolah,
+                    </p>
+                    <div className="mt-2.5 border-b border-slate-400 px-1 font-serif leading-tight text-slate-900">
+                      <span style={getElementStyle('front_signature')}>{kepalaSekolah}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
-         )}
+          </div>
+        ) : (
+          /* SISI BELAKANG PORTRAIT */
+          <div className="relative z-10 flex h-full w-full flex-col p-3.5 pt-4 text-center">
+            <div className="mb-2 shrink-0">
+              <h3
+                className="mb-1.5 inline-block border-b pb-0.5 uppercase leading-tight"
+                style={getElementStyle('back_title', {
+                  color: palette.titleOnLight,
+                  borderBottomColor: palette.dividerBorder,
+                })}
+              >
+                Ketentuan Kartu
+              </h3>
+              <ol
+                className="w-full list-decimal space-y-1 pl-3.5 pr-0.5 text-left leading-snug text-slate-700"
+                style={getElementStyle('back_rules')}
+              >
+                <li>Kartu ini adalah identitas resmi peserta didik.</li>
+                <li>Wajib dibawa dan dipakai selama berada di sekolah.</li>
+                <li>Digunakan untuk presensi kehadiran &amp; administrasi.</li>
+                <li>Apabila hilang/rusak, segera melapor.</li>
+              </ol>
+              <p
+                className="mt-1.5 leading-tight text-slate-600"
+                style={getElementStyle('back_footer')}
+              >
+                ** Berlaku selama menjadi siswa **
+              </p>
+            </div>
+
+            <div className="mb-1 mt-auto flex shrink-0 flex-col items-center">
+              {cardOptions.showFields.qrcode && (
+                <div
+                  className="flex items-center justify-center rounded-xl border bg-white p-1.5 shadow-sm"
+                  style={{ borderColor: palette.qrBorder }}
+                >
+                  <QRCodeSVG value={encryptedNIPD} size={qrSize} level="M" />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     ) : (
-      // Landscape Layout
-      <div className={`${containerClasses} flex ${isBack ? 'flex-row-reverse' : 'flex-col'}`} style={{ width: '87.6mm', height: '56mm' }}>
-         <div className="absolute inset-0 z-0 print:hidden" style={{ backgroundImage: bgUrl ? `url(${bgUrl})` : 'none', backgroundSize: '87.6mm 56mm', backgroundPosition: 'center', backgroundRepeat: 'no-repeat', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact', backgroundColor: `${bgColor}10` }}></div>
-         <div className={`absolute top-0 h-full w-1.5 z-10 ${isBack ? 'right-0' : 'left-0'}`} style={{ backgroundColor: bgColor }}></div>
-         
-         {!isBack ? (
-            <div className="flex flex-col h-full w-full p-3 pl-4 z-0 relative">
-                <div className={`flex items-center justify-start gap-2 w-full mb-1 shrink-0 border-b-[4px] pb-1 border-opacity-40`} style={{ borderBottomColor: bgColor }}>
-                   {settings.showFields.schoolLogo && (
-                     <img 
-                       src={dataLembaga?.logo_url || "https://www.e-ujian.com/smpithm/logo"} 
-                       className="w-8 h-8 object-contain shrink-0" 
-                       onError={(e) => { e.target.style.display = 'none'; }}
-                     />
-                   )}
-                   <div className="flex flex-col text-left w-full">
-                      <span className="text-[10px] font-extrabold uppercase leading-tight" style={{ color: settings.warnaJudul }}>
-                        {dataLembaga?.nama_lembaga || 'SMP IT HIDAYATUL MUBTADI-IEN'}
-                      </span>
-                      <span className={`text-[6.5px] font-medium leading-tight mt-[1px]`} style={{ color: settings.warnaIdentitas }}>
-                        {dataLembaga?.alamat || 'Sukaseneng - Compreng - Subang'}
-                      </span>
-                   </div>
-                </div>
+      /* LANDSCAPE LAYOUT (87.6mm x 56mm) */
+      <div
+        className={`relative flex shrink-0 overflow-hidden border bg-white ${
+          isBack ? 'flex-row-reverse' : 'flex-col'
+        } ${!rotated ? 'rounded-[2.5mm] shadow-md' : ''}`}
+        style={{
+          width: '87.6mm',
+          height: '56mm',
+          borderColor: palette.softBorder,
+          boxSizing: 'border-box',
+        }}
+      >
+        {backgroundLayer}
+        <div
+          className={`absolute top-0 z-10 h-full w-1.5 ${isBack ? 'right-0' : 'left-0'}`}
+          style={{ backgroundColor: palette.primary }}
+        />
 
-               <div className="flex flex-1 gap-4 items-center mt-1">
-                  <div className="flex flex-col items-center shrink-0">
-                     <div className={`w-[22mm] h-[28mm] rounded-xl border-2 ${isDark ? 'border-gray-600' : 'border-white'} shadow-md overflow-hidden bg-gray-100 flex items-center justify-center`}>
-                        {settings.showFields.photo && siswa.foto_url ? <img src={siswa.foto_url} className="w-full h-full object-cover" /> : <div className="text-gray-400 text-[8px]">No Photo</div>}
-                     </div>
-                  </div>
-                  
-                  <div className="flex-1 flex flex-col h-full justify-start py-1">
-                     <h3 className={`text-[12.5px] font-extrabold uppercase leading-snug line-clamp-1 border-b ${isDark ? 'border-gray-600' : 'border-gray-200'} pb-0.5 mb-1`} style={{ color: settings.warnaNama }}>{siswa.nama}</h3>
-                     
-                     <table className={`text-[7px] w-full leading-tight mt-0.5`} style={{ color: settings.warnaIdentitas }}>
-                        <tbody>
-                        <tr><td className="w-[12mm] font-bold align-top">NIPD</td><td className="w-[2mm] align-top">:</td><td className="align-top font-bold" style={{ color: settings.warnaIdentitas }}>{siswa.nipd || '-'}</td></tr>
-                        <tr><td className="font-bold align-top">NISN</td><td className="align-top">:</td><td className="align-top">{siswa.nisn || '-'}</td></tr>
-                         <tr><td className="font-bold align-top">Kelas</td><td className="align-top">:</td><td className="align-top font-bold">{siswa.kelas || '-'}</td></tr>
-                        <tr><td className="font-bold align-top">TTL</td><td className="align-top">:</td><td className="align-top capitalize">{`${(siswa.tempat_lahir || '-').toLowerCase()}, ${formatDate(siswa.tanggal_lahir)}`}</td></tr>
-                        <tr><td className="font-bold align-top">Alamat</td><td className="align-top">:</td><td className="align-top capitalize line-clamp-2">{addressDetails || '-'}</td></tr>
-                        </tbody>
-                     </table>
-                     
-                     {settings.showFields.signature && (
-                        <div className="mt-auto flex justify-end w-full pr-2 shrink-0">
-                           <div className="flex flex-col items-center text-center">
-                              <p className={`text-[5.5px]`} style={{ color: settings.warnaTtd }}>Kepala Sekolah,</p>
-                              <div className="w-[24mm] h-[10mm] flex items-center justify-center my-0.5 relative">
-                                 <div className="italic text-[6px] font-serif border-b border-gray-400 mt-2" style={{ color: settings.warnaTtd }}>{dataLembaga?.kepala_sekolah || 'Kepala Sekolah'}</div>
-                              </div>
-                           </div>
-                        </div>
-                     )}
-                  </div>
-               </div>
+        {!isBack ? (
+          <div className="relative z-10 flex h-full w-full flex-col p-2.5 pl-3.5">
+            {/* Header Sekolah Landscape */}
+            <div
+              className="mb-1 flex w-full shrink-0 items-center justify-start gap-2 border-b-[2px] pb-1"
+              style={{ borderBottomColor: palette.primary }}
+            >
+              {cardOptions.showFields.schoolLogo && (
+                <img
+                  src={logoSrc}
+                  alt="Logo Sekolah"
+                  className="h-7 w-7 shrink-0 object-contain"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
+                />
+              )}
+              <div className="flex w-full min-w-0 flex-col text-left">
+                <span
+                  className="uppercase leading-tight"
+                  style={getElementStyle('front_school_name', { color: palette.titleOnLight })}
+                >
+                  {schoolName}
+                </span>
+                <span
+                  className="mt-[1px] line-clamp-1 leading-tight text-slate-600"
+                  style={getElementStyle('front_school_address')}
+                >
+                  {schoolAddress}
+                </span>
+              </div>
             </div>
-         ) : (
-            <div className="flex items-center h-full w-full p-3 gap-2 z-0 relative">
-               <div className="flex-1 flex flex-col justify-center pl-2">
-                  <h3 className="text-[10.5px] font-bold uppercase mb-2 border-b border-gray-300 pb-1 w-max" style={{ color: bgColor }}>Ketentuan Kartu</h3>
-                  <ul className={`text-[7.5px] space-y-1.5 list-decimal pl-4 pr-1 leading-relaxed`} style={{ color: settings.warnaIdentitas }}>
-                     <li>Kartu ini adalah identitas resmi peserta didik.</li>
-                     <li>Wajib dibawa dan dipakai selama berada di sekolah.</li>
-                     <li>Digunakan untuk presensi kehadiran & administrasi.</li>
-                     <li>Apabila hilang atau rusak, melapor kepada pihak sekolah.</li>
-                  </ul>
-                  <p className={`text-[6px] italic mt-3 font-medium`} style={{ color: settings.warnaIdentitas }}>** Berlaku selama menjadi siswa **</p>
-               </div>
-               <div className={`flex flex-col items-center justify-center shrink-0 border-l ${isDark ? 'border-gray-600' : 'border-gray-200'} pl-3 pr-2 min-w-[38mm]`}>
-                  {settings.showFields.qrcode && (
-                    <div className="bg-white p-1.5 rounded-xl shadow-sm border border-gray-200 flex items-center justify-center w-[35mm] h-[35mm]">
-                      <QRCodeSVG value={encryptedNIPD} size={120} />
+
+            <div className="mt-0.5 flex flex-1 items-center gap-3 overflow-hidden">
+              {cardOptions.showFields.photo && (
+                <div className="flex shrink-0 flex-col items-center">
+                  <div
+                    className="flex h-[27mm] w-[21mm] items-center justify-center overflow-hidden rounded-xl border-2 border-white bg-slate-100 shadow-sm"
+                    style={{ boxShadow: `0 0 0 1px ${palette.softBorder}` }}
+                  >
+                    {siswa.foto_url ? (
+                      <img
+                        src={siswa.foto_url}
+                        alt={siswa.nama}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-[7px] font-medium text-slate-400">No Photo</span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex h-full min-w-0 flex-1 flex-col justify-start py-0.5">
+                <h3
+                  className="mb-1 line-clamp-1 border-b pb-0.5 uppercase leading-snug text-slate-900"
+                  style={getElementStyle('front_student_name', {
+                    borderBottomColor: palette.dividerBorder,
+                  })}
+                >
+                  {siswa.nama}
+                </h3>
+
+                <table className="w-full leading-tight text-slate-700">
+                  <tbody>
+                    <tr>
+                      <td
+                        className="w-[11.5mm] align-top text-slate-600"
+                        style={getElementStyle('front_bio_label')}
+                      >
+                        NIPD
+                      </td>
+                      <td
+                        className="w-[2mm] align-top text-slate-500"
+                        style={getElementStyle('front_bio_label')}
+                      >
+                        :
+                      </td>
+                      <td
+                        className="align-top text-slate-900"
+                        style={getElementStyle('front_bio_nipd')}
+                      >
+                        {siswa.nipd || '-'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td
+                        className="align-top text-slate-600"
+                        style={getElementStyle('front_bio_label')}
+                      >
+                        NISN
+                      </td>
+                      <td
+                        className="align-top text-slate-500"
+                        style={getElementStyle('front_bio_label')}
+                      >
+                        :
+                      </td>
+                      <td
+                        className="align-top text-slate-800"
+                        style={getElementStyle('front_bio_nisn')}
+                      >
+                        {siswa.nisn || '-'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td
+                        className="align-top text-slate-600"
+                        style={getElementStyle('front_bio_label')}
+                      >
+                        Kelas
+                      </td>
+                      <td
+                        className="align-top text-slate-500"
+                        style={getElementStyle('front_bio_label')}
+                      >
+                        :
+                      </td>
+                      <td
+                        className="align-top"
+                        style={getElementStyle('front_bio_kelas', { color: palette.titleOnLight })}
+                      >
+                        {siswa.kelas || '-'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td
+                        className="align-top text-slate-600"
+                        style={getElementStyle('front_bio_label')}
+                      >
+                        TTL
+                      </td>
+                      <td
+                        className="align-top text-slate-500"
+                        style={getElementStyle('front_bio_label')}
+                      >
+                        :
+                      </td>
+                      <td
+                        className="align-top capitalize text-slate-800"
+                        style={getElementStyle('front_bio_ttl')}
+                      >
+                        {ttlText}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td
+                        className="align-top text-slate-600"
+                        style={getElementStyle('front_bio_label')}
+                      >
+                        Alamat
+                      </td>
+                      <td
+                        className="align-top text-slate-500"
+                        style={getElementStyle('front_bio_label')}
+                      >
+                        :
+                      </td>
+                      <td
+                        className="line-clamp-2 align-top capitalize text-slate-800"
+                        style={getElementStyle('front_bio_alamat')}
+                      >
+                        {addressDetails || '-'}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+
+                {cardOptions.showFields.signature && (
+                  <div className="mt-auto flex w-full shrink-0 justify-end pr-1">
+                    <div className="flex flex-col items-center text-center">
+                      <p
+                        className="leading-tight text-slate-700"
+                        style={getElementStyle('front_signature', { fontStyle: 'normal' })}
+                      >
+                        Kepala Sekolah,
+                      </p>
+                      <div className="mt-2 border-b border-slate-400 px-1 font-serif leading-tight text-slate-900">
+                        <span style={getElementStyle('front_signature')}>{kepalaSekolah}</span>
+                      </div>
                     </div>
-                  )}
-               </div>
+                  </div>
+                )}
+              </div>
             </div>
-         )}
+          </div>
+        ) : (
+          /* SISI BELAKANG LANDSCAPE */
+          <div className="relative z-10 flex h-full w-full items-center gap-2 p-2.5 pr-3.5">
+            <div className="flex min-w-0 flex-1 flex-col justify-center pl-1.5">
+              <h3
+                className="mb-1.5 w-max border-b pb-0.5 uppercase leading-tight"
+                style={getElementStyle('back_title', {
+                  color: palette.titleOnLight,
+                  borderBottomColor: palette.dividerBorder,
+                })}
+              >
+                Ketentuan Kartu
+              </h3>
+              <ol
+                className="list-decimal space-y-1 pl-3.5 pr-1 leading-snug text-slate-700"
+                style={getElementStyle('back_rules')}
+              >
+                <li>Kartu ini adalah identitas resmi peserta didik.</li>
+                <li>Wajib dibawa dan dipakai selama berada di sekolah.</li>
+                <li>Digunakan untuk presensi kehadiran &amp; administrasi.</li>
+                <li>Apabila hilang atau rusak, melapor kepada pihak sekolah.</li>
+              </ol>
+              <p
+                className="mt-2 leading-tight text-slate-600"
+                style={getElementStyle('back_footer')}
+              >
+                ** Berlaku selama menjadi siswa **
+              </p>
+            </div>
+            {cardOptions.showFields.qrcode && (
+              <div
+                className="flex shrink-0 flex-col items-center justify-center border-l pl-2.5 pr-1"
+                style={{ borderLeftColor: palette.dividerBorder }}
+              >
+                <div
+                  className="flex items-center justify-center rounded-xl border bg-white p-1.5 shadow-sm"
+                  style={{ borderColor: palette.qrBorder }}
+                >
+                  <QRCodeSVG
+                    value={encryptedNIPD}
+                    size={Math.min(qrSize, 130)}
+                    level="M"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     );
 
+    if (!rotated) return cardContent;
+
     return (
-      <div 
-        className="flex items-center justify-center shrink-0 relative"
-        style={{ width: '87.6mm', height: '56mm', ...(settings.mirrorPVC ? { transform: 'scaleX(-1)' } : {}) }}
+      <div
+        className="relative flex shrink-0 items-center justify-center"
+        style={{
+          width: '87.6mm',
+          height: '56mm',
+          ...(applyMirror && cardOptions.mirrorPVC ? { transform: 'scaleX(-1)' } : {}),
+        }}
       >
         {cardContent}
       </div>
@@ -473,223 +1490,143 @@ export default function KartuSiswa() {
   };
 
   return (
-    <div className="flex flex-col h-full font-sans">
-      
-      {/* Header Halaman (di luar layout panel) */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4 print:hidden">
+    <div className="flex flex-col space-y-4 font-sans">
+      {/* Header Halaman */}
+      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center print:hidden">
         <div>
-          <h2 className="text-2xl font-bold text-primary flex items-center gap-2">
-            <Users className="text-primary" /> Cetak Kartu Siswa
+          <h2 className="flex items-center gap-2 text-2xl font-bold text-primary">
+            <Users className="text-primary" size={24} /> Cetak Kartu Siswa
           </h2>
-          <p className="text-gray-500 text-sm mt-1">Kelola dan cetak ID Card siswa.</p>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Ukuran PVC 56mm &times; 87.6mm &bull; 5 siswa bolak-balik per lembar A4 &bull; QR Code
+            Presensi, Login &amp; CBT
+          </p>
         </div>
-        
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-            <button onClick={saveCurrentSettings} className="flex-1 md:flex-none justify-center px-4 py-2.5 bg-primary text-white text-sm font-bold rounded-xl shadow-md hover:bg-blue-800 transition-colors flex items-center gap-2">
-              <Save size={18} /> Simpan
-            </button>
-            <button 
-              onClick={() => window.print()}
-              disabled={selectedSiswaIds.length === 0}
-              className={`flex-1 md:flex-none justify-center px-4 py-2.5 text-sm font-bold rounded-xl shadow-md flex items-center gap-2 transition-all ${selectedSiswaIds.length > 0 ? 'bg-green-600 text-white hover:bg-green-700' : 'bg-gray-200 text-gray-400 cursor-not-allowed'}`}
+
+        <button
+          type="button"
+          onClick={() => window.print()}
+          disabled={cards.length === 0}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-blue-900 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+        >
+          <Printer className="h-4 w-4" />
+          <span>Cetak / Simpan PDF ({cards.length} Siswa)</span>
+        </button>
+      </div>
+
+      {/* Bar Kontrol Atas Ringkas (Pola SDN Sukaseneng) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm print:hidden">
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="selectKelasCetak" className="text-xs font-bold text-slate-600">
+            Pilih Kelas:
+          </label>
+          <select
+            id="selectKelasCetak"
+            value={selectedKelas}
+            onChange={(e) => {
+              setSelectedKelas(e.target.value);
+              setCustomSelectedIds(null);
+            }}
+            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-primary focus:bg-white"
+          >
+            {kelasList.map((k) => (
+              <option key={k} value={k}>
+                {k}
+              </option>
+            ))}
+            <option value="SEMUA">Semua Kelas ({allSiswa.length} Siswa)</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={openPicker}
+            disabled={allSiswa.length === 0}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-50 ${
+              customSelectedIds !== null
+                ? 'border-primary bg-primaryContainer text-primary'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-primary/40 hover:bg-primaryContainer/50 hover:text-primary'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            <span>
+              {customSelectedIds !== null
+                ? `Pilih Siswa (${cards.length} dipilih)`
+                : 'Pilih Siswa'}
+            </span>
+          </button>
+
+          {customSelectedIds !== null && (
+            <button
+              type="button"
+              onClick={() => setCustomSelectedIds(null)}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px] font-bold text-slate-600 hover:bg-slate-100"
+              title="Kembali cetak semua siswa sesuai filter kelas"
             >
-              <Printer size={18} /> Cetak
+              <RotateCcw className="h-3 w-3" />
+              <span>Reset</span>
             </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setDesignOpen(true)}
+            className="relative inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition hover:border-primary/40 hover:bg-primaryContainer/50 hover:text-primary"
+          >
+            <Palette className="h-3.5 w-3.5" />
+            <span>Atur Warna &amp; Font</span>
+            {hasUnsavedDbChanges && (
+              <span
+                title="Ada perubahan desain yang belum disimpan ke database"
+                className="h-2 w-2 rounded-full bg-amber-500"
+              />
+            )}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <span>
+            Total <strong className="text-slate-800">{pages.length} lembar A4</strong> (
+            {cards.length} siswa &bull; 5 kartu depan &amp; belakang/halaman). Skala cetak{' '}
+            <strong className="text-slate-700">100%</strong>, margin{' '}
+            <strong className="text-slate-700">None</strong>.
+          </span>
+          <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-700">
+            {cardOptions.orientation === 'portrait' ? 'Portrait' : 'Landscape'}
+          </span>
+          {cardOptions.mirrorPVC && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-orange-200 bg-orange-50 px-2 py-0.5 text-[10px] font-bold text-orange-700">
+              <FlipHorizontal className="h-3 w-3" />
+              Mirror PVC
+            </span>
+          )}
         </div>
       </div>
 
-      <div className="flex flex-col lg:flex-row gap-8 flex-1 pb-10 overflow-y-auto lg:overflow-hidden print:overflow-visible">
-        
-        {/* Left Control Panel */}
-        <div className="w-full lg:w-1/3 flex flex-col gap-6 print:hidden h-auto lg:overflow-y-auto pr-2 custom-scrollbar">
-          
-          {/* Settings Section */}
-          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex flex-col gap-4">
-             <h3 className="font-bold text-gray-700 mb-2 flex items-center gap-2 border-b pb-2">
-                <Palette className="text-primary" size={20} /> Pengaturan Kartu
-             </h3>
-             
-             {/* Orientasi & Tema (Grid 2 kolom) */}
-             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                <div className="flex flex-col gap-1 w-full">
-                  <label className="text-[10px] font-bold text-gray-500 uppercase">Orientasi</label>
-                  <div className="flex p-1 bg-gray-100 rounded-lg h-9 items-center border border-gray-200">
-                    <button onClick={() => setSettings(s => ({...s, orientation: 'landscape'}))} className={`px-2 h-full text-xs font-bold rounded-md transition-all flex-1 ${settings.orientation === 'landscape' ? 'bg-white shadow text-primary' : 'text-gray-500 hover:text-gray-700'}`}>Landscape</button>
-                    <button onClick={() => setSettings(s => ({...s, orientation: 'portrait'}))} className={`px-2 h-full text-xs font-bold rounded-md transition-all flex-1 ${settings.orientation === 'portrait' ? 'bg-white shadow text-primary' : 'text-gray-500 hover:text-gray-700'}`}>Portrait</button>
-                  </div>
-                </div>
-                <div className="flex flex-col gap-1 w-full">
-                  <label className="text-[10px] font-bold text-gray-500 uppercase">Tema Warna Aksen</label>
-                  <div className="flex items-center gap-2 h-9">
-                    <input type="color" value={settings.themeColor} onChange={e => setSettings(s => ({...s, themeColor: e.target.value}))} className="w-9 h-9 p-0.5 border border-gray-200 rounded cursor-pointer flex-1" title="Warna Tema" />
-                    <button onClick={() => setSettings(s => ({...s, cardTheme: s.cardTheme === 'dark' ? 'light' : 'dark'}))} className="w-9 h-9 border border-gray-200 rounded-lg flex items-center justify-center text-gray-600 hover:bg-gray-50 transition-colors">
-                      {settings.cardTheme === 'dark' ? <Moon size={16} className="text-indigo-600" /> : <Sun size={16} className="text-yellow-500" />}
-                    </button>
-                  </div>
-                </div>
-             </div>
-             <div className="grid grid-cols-2 gap-3 mb-4">
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-gray-500 uppercase">Warna Judul</label>
-                  <input type="color" value={settings.warnaJudul} onChange={e => setSettings(s => ({...s, warnaJudul: e.target.value}))} className="w-full h-9 p-0.5 border border-gray-200 rounded cursor-pointer" title="Warna Judul" />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-gray-500 uppercase">Warna Nama</label>
-                  <input type="color" value={settings.warnaNama} onChange={e => setSettings(s => ({...s, warnaNama: e.target.value}))} className="w-full h-9 p-0.5 border border-gray-200 rounded cursor-pointer" title="Warna Nama" />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-gray-500 uppercase">Warna Identitas</label>
-                  <input type="color" value={settings.warnaIdentitas} onChange={e => setSettings(s => ({...s, warnaIdentitas: e.target.value}))} className="w-full h-9 p-0.5 border border-gray-200 rounded cursor-pointer" title="Warna Identitas" />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-gray-500 uppercase">Warna TTD</label>
-                  <input type="color" value={settings.warnaTtd} onChange={e => setSettings(s => ({...s, warnaTtd: e.target.value}))} className="w-full h-9 p-0.5 border border-gray-200 rounded cursor-pointer" title="Warna TTD" />
-                </div>
-              </div>
-
-             {/* Backgrounds */}
-             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                <div className="flex flex-col gap-1 w-full">
-                  <label className="text-[10px] font-bold text-gray-500 uppercase">BG Depan</label>
-                  <div className="flex items-center gap-1 h-9">
-                    <label className="flex-1 h-full flex items-center justify-center gap-2 bg-gray-50 border border-gray-200 rounded-lg cursor-pointer hover:bg-gray-100 transition-colors">
-                      <input type="file" accept="image/*" className="hidden" onChange={e => handleBgUpload(e, 'front')} />
-                      <ImageIcon size={14} className="text-primary" /> <span className="text-xs font-bold text-gray-600">Unggah</span>
-                    </label>
-                    {settings.bgImage && <button onClick={() => removeBgImage('front')} className="w-9 h-full flex items-center justify-center bg-red-50 text-red-500 rounded-lg hover:bg-red-100"><Trash2 size={14} /></button>}
-                  </div>
-                </div>
-                <div className="flex flex-col gap-1 w-full">
-                  <label className="text-[10px] font-bold text-gray-500 uppercase">BG Belakang</label>
-                  <div className="flex items-center gap-1 h-9">
-                    <label className="flex-1 h-full flex items-center justify-center gap-2 bg-gray-50 border border-gray-200 rounded-lg cursor-pointer hover:bg-gray-100 transition-colors">
-                      <input type="file" accept="image/*" className="hidden" onChange={e => handleBgUpload(e, 'back')} />
-                      <ImageIcon size={14} className="text-primary" /> <span className="text-xs font-bold text-gray-600">Unggah</span>
-                    </label>
-                    {settings.bgImageBack && <button onClick={() => removeBgImage('back')} className="w-9 h-full flex items-center justify-center bg-red-50 text-red-500 rounded-lg hover:bg-red-100"><Trash2 size={14} /></button>}
-                  </div>
-                </div>
-             </div>
-
-             {/* Tampilan Field */}
-             <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-bold text-gray-500 uppercase">Tampilan Elemen</label>
-                <div className="flex flex-wrap items-center gap-3 bg-gray-50 border border-gray-200 rounded-lg p-2.5">
-                  {Object.entries({photo: 'Foto', qrcode: 'QR', schoolLogo: 'Logo', signature: 'TTD'}).map(([key, label]) => (
-                    <label key={key} className="flex items-center gap-1.5 cursor-pointer">
-                      <input type="checkbox" checked={settings.showFields[key]} onChange={e => setSettings(s => ({...s, showFields: {...s.showFields, [key]: e.target.checked}}))} className="w-3.5 h-3.5 accent-primary" />
-                      <span className="text-xs font-medium text-gray-600">{label}</span>
-                    </label>
-                  ))}
-                </div>
-             </div>
-
-             {/* Scale & Mirror */}
-             <div className="flex flex-col xl:flex-row items-center justify-between gap-4 border-t pt-3 mt-1">
-                <div className="flex flex-col gap-1 w-full xl:w-1/2">
-                   <label className="text-[10px] font-bold text-gray-500 uppercase">Zoom Preview</label>
-                   <div className="flex items-center justify-between h-8 bg-gray-50 border border-gray-200 rounded-lg p-0.5">
-                      <button onClick={() => setSettings(s => ({...s, scale: Math.max(0.5, s.scale - 0.1)}))} className="w-8 h-full flex items-center justify-center text-gray-500 hover:bg-white rounded hover:shadow-sm"><Minus size={14}/></button>
-                      <span className="text-xs font-bold text-gray-700 w-12 text-center">{Math.round(settings.scale * 100)}%</span>
-                      <button onClick={() => setSettings(s => ({...s, scale: Math.min(1.5, s.scale + 0.1)}))} className="w-8 h-full flex items-center justify-center text-gray-500 hover:bg-white rounded hover:shadow-sm"><Plus size={14}/></button>
-                   </div>
-                </div>
-                <div className="flex flex-col gap-1 w-full xl:w-1/2">
-                  <label className="text-[10px] font-bold text-gray-500 uppercase">Material Cetak</label>
-                  <label className="flex items-center justify-center gap-2 h-8 bg-orange-50 border border-orange-200 rounded-lg cursor-pointer hover:bg-orange-100">
-                    <input type="checkbox" checked={settings.mirrorPVC} onChange={e => setSettings(s => ({...s, mirrorPVC: e.target.checked}))} className="w-3.5 h-3.5 accent-orange-500" />
-                    <span className="text-xs font-bold text-orange-800">Mirror PVC</span>
-                  </label>
-                </div>
-             </div>
-          </div>
-
-          {/* Student Selection Section */}
-          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex flex-col flex-1 min-h-[300px] lg:min-h-[400px]">
-             <h3 className="font-bold text-gray-700 mb-4 flex items-center gap-2 border-b pb-2">
-                <Users className="text-primary" size={20} /> Pilih Siswa ({selectedSiswaIds.length})
-             </h3>
-             <div className="relative mb-3">
-               <input 
-                 type="text" 
-                 placeholder="Cari nama atau NIPD..." 
-                 value={searchQuery}
-                 onChange={e => setSearchQuery(e.target.value)}
-                 className="w-full bg-gray-50 border border-gray-200 rounded-lg pl-9 pr-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 transition-shadow"
-               />
-               <Search className="absolute left-3 top-3 text-gray-400" size={16} />
-             </div>
-
-             {/* Filter Kelas */}
-             <div className="mb-3">
-               <select
-                 value={selectedKelas}
-                 onChange={e => {
-                   setSelectedKelas(e.target.value);
-                   // Kosongkan pilihan jika filter berubah agar tidak bingung
-                   // setSelectedSiswaIds([]); 
-                 }}
-                 className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 transition-shadow text-gray-700"
-               >
-                 <option value="">Semua Kelas</option>
-                 {uniqueKelas.map(k => (
-                   <option key={k} value={k}>{k}</option>
-                 ))}
-               </select>
-             </div>
-
-             <div className="flex justify-between items-center mb-2 px-1">
-               <button onClick={() => toggleAllSiswa(true)} className="text-xs font-bold text-primary hover:underline flex items-center gap-1.5"><CheckSquare size={14}/> Pilih Semua</button>
-               <button onClick={() => toggleAllSiswa(false)} className="text-xs font-bold text-gray-400 hover:underline flex items-center gap-1.5"><Square size={14}/> Kosongkan</button>
-             </div>
-             
-             <div className="flex-1 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
-               {isLoading ? (
-                 <div className="py-10 text-center text-sm text-gray-400">Memuat data...</div>
-               ) : filteredSiswa.length === 0 ? (
-                 <div className="py-10 text-center text-sm text-gray-400">Tidak ada siswa ditemukan</div>
-               ) : (
-                 filteredSiswa.map(siswa => (
-                   <div 
-                     key={siswa.id} 
-                     onClick={() => toggleSiswa(siswa.id)}
-                     className={`flex items-center gap-3 p-3 rounded-lg cursor-pointer transition-colors ${selectedSiswaIds.includes(siswa.id) ? 'bg-primary/5 border border-primary/20' : 'hover:bg-gray-50 border border-transparent'}`}
-                   >
-                     <input 
-                       type="checkbox" 
-                       checked={selectedSiswaIds.includes(siswa.id)}
-                       readOnly
-                       className="w-4 h-4 rounded text-primary focus:ring-primary/20 accent-primary"
-                     />
-                     <div className="flex-1">
-                       <p className="text-sm font-bold text-gray-800 leading-tight">{siswa.nama}</p>
-                       <p className="text-xs text-gray-500 mt-0.5">{siswa.nipd || 'NIPD Kosong'}</p>
-                     </div>
-                   </div>
-                 ))
-               )}
-             </div>
-          </div>
+      {/* Area Preview Lembar A4 Lebar Penuh */}
+      {isLoading ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white py-20 text-slate-400 print:hidden">
+          <div className="mb-3 h-8 w-8 animate-spin rounded-full border-b-2 border-primary" />
+          <p className="text-xs font-medium">Memuat data siswa dan pengaturan kartu...</p>
         </div>
-
-        {/* Right Preview Panel */}
-        <div className="w-full lg:flex-1 h-[600px] lg:h-auto overflow-auto bg-gray-200 p-4 lg:p-8 rounded-2xl border-4 border-dashed border-gray-300 flex flex-col items-start lg:items-center custom-scrollbar print:border-none print:bg-white print:p-0 print:overflow-visible relative print:static">
-          {selectedSiswaIds.length === 0 ? (
-            <div className="flex flex-col items-center justify-center text-center opacity-50 no-print w-full h-full min-h-[300px] absolute inset-0">
-               <div className="w-32 h-32 bg-gray-300 rounded-full flex items-center justify-center mb-6 shrink-0">
-                  <LayoutTemplate size={48} className="text-gray-500" />
-               </div>
-               <h3 className="text-xl font-bold text-gray-600">Belum Ada Kartu Terpilih</h3>
-               <p className="text-sm text-gray-500 max-w-sm mt-2">Centang nama siswa pada panel di sebelah kiri untuk melihat preview dan mulai mencetak ID Card.</p>
-            </div>
-          ) : (
-            <div 
-              id="printSheets" 
-              className="flex flex-col gap-10 items-start lg:items-center transition-transform duration-200 ease-out origin-top-left lg:origin-top"
-              style={{ transform: `scale(${settings.scale})` }}
-            >
-              {pages.map((pageStudents, pageIndex) => (
-                <div key={pageIndex} className="a4-sheet bg-white shadow-xl relative" style={{
+      ) : cards.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-100/70 py-20 text-center print:hidden">
+          <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-slate-200 text-slate-500">
+            <LayoutTemplate className="h-9 w-9" />
+          </div>
+          <h3 className="text-base font-bold text-slate-700">Belum Ada Kartu Terpilih</h3>
+          <p className="mt-1 max-w-sm text-xs text-slate-500">
+            Pilih kelas pada dropdown di atas atau klik tombol <strong>Pilih Siswa</strong> untuk
+            memilih siswa lintas kelas.
+          </p>
+        </div>
+      ) : (
+        <div className="flex flex-col items-center gap-6 overflow-x-auto pb-10 print:block print:overflow-visible print:p-0">
+          <div id="printSheets" className="flex flex-col items-center gap-6 print:block">
+            {pages.map((pageStudents, pageIndex) => (
+              <div
+                key={pageIndex}
+                className="a4-sheet relative bg-white shadow-lg"
+                style={{
                   width: '210mm',
                   height: '297mm',
                   overflow: 'hidden',
@@ -698,63 +1635,861 @@ export default function KartuSiswa() {
                   alignItems: 'center',
                   justifyContent: 'flex-start',
                   paddingTop: '4.5mm',
-                  boxSizing: 'border-box'
-                }}>
-                  {pageStudents.map((siswa, i) => (
-                    <div key={siswa.id} className="flex justify-center w-full" style={{ gap: '8mm', breakInside: 'avoid', pageBreakInside: 'avoid', marginBottom: i === pageStudents.length - 1 ? '0' : '2mm' }}>
-                      {renderCard(siswa, false)}
-                      {renderCard(siswa, true)}
+                  boxSizing: 'border-box',
+                }}
+              >
+                {pageStudents.map((siswa, i) => (
+                  <div
+                    key={siswa.id}
+                    className="flex w-full justify-center"
+                    style={{
+                      gap: '8mm',
+                      breakInside: 'avoid',
+                      pageBreakInside: 'avoid',
+                      marginBottom: i === pageStudents.length - 1 ? '0' : '2mm',
+                    }}
+                  >
+                    {renderCard(siswa, false)}
+                    {renderCard(siswa, true)}
+                  </div>
+                ))}
+
+                <div className="no-print absolute right-2 top-2 rounded bg-slate-800/80 px-2 py-0.5 text-[10px] font-bold text-white">
+                  Hal {pageIndex + 1} / {pages.length}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Popup 1: Pengaturan Desain Kartu (3 Tab + Live Preview 1 Kartu Dummy) */}
+      <ModalDialog
+        open={designOpen}
+        onClose={() => setDesignOpen(false)}
+        title="Pengaturan Desain Kartu Siswa"
+        subtitle="Warna utama tersimpan terpisah per rombel; orientasi, BG, elemen, ukuran QR code, dan tipografi berlaku seragam."
+        maxWidth="max-w-6xl"
+        footer={
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <span
+              className={`text-[11px] font-semibold ${
+                hasUnsavedDbChanges
+                  ? 'text-amber-700'
+                  : dbHasDesainKartu
+                    ? 'text-emerald-700'
+                    : 'text-slate-500'
+              }`}
+            >
+              {hasUnsavedDbChanges
+                ? 'Ada perubahan belum disimpan ke database'
+                : dbHasDesainKartu
+                  ? 'Tersimpan di database Supabase'
+                  : 'Tersimpan lokal • klik Simpan untuk sinkron ke database'}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={resetAllDesign}
+                disabled={savingDesign}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset Semua</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDesignOpen(false)}
+                disabled={savingDesign}
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveDesignToDb}
+                disabled={savingDesign}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-900 disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>{savingDesign ? 'Menyimpan...' : 'Simpan'}</span>
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <div
+          className={`grid grid-cols-1 gap-5 ${
+            cardOptions.orientation === 'landscape'
+              ? 'lg:grid-cols-[minmax(0,1fr)_356px]'
+              : 'lg:grid-cols-[minmax(0,1fr)_252px]'
+          }`}
+        >
+          {/* Kolom Kiri: Tab & Kontrol Pengaturan */}
+          <div className="min-w-0 space-y-4">
+            {/* Single-row scrollable tablist mengikuti modern-web-guidance tabs */}
+            <div
+              role="tablist"
+              aria-label="Kategori Pengaturan Kartu"
+              className="flex flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-slate-200 pb-2"
+            >
+              {DESIGN_TABS.map((tab, idx) => {
+                const Icon = tab.icon;
+                const isSelected = designTab === tab.id;
+                const labelText =
+                  tab.id === 'depan' ? `${tab.label} (${frontElements.length})` : tab.label;
+                return (
+                  <button
+                    key={tab.id}
+                    ref={(el) => {
+                      tabRefs.current[tab.id] = el;
+                    }}
+                    id={`design-tab-${tab.id}`}
+                    type="button"
+                    role="tab"
+                    tabIndex={isSelected ? 0 : -1}
+                    aria-selected={isSelected}
+                    onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                    onClick={() => {
+                      setDesignTab(tab.id);
+                      if (tab.id === 'depan') setPreviewSide('depan');
+                      else if (tab.id === 'belakang') setPreviewSide('belakang');
+                    }}
+                    className={`design-tab-btn inline-flex flex-none items-center gap-1.5 rounded-t-xl px-3.5 py-2 text-xs font-bold transition ${
+                      isSelected
+                        ? 'bg-primaryContainer text-primary'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span>{labelText}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Tab 1: Warna Utama Per Rombel + Pengaturan Global Kartu */}
+            {designTab === 'warna' && (
+              <div
+                role="tabpanel"
+                aria-labelledby="design-tab-warna"
+                className="space-y-4"
+              >
+                {kelasList.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-slate-500">
+                    Belum ada data kelas siswa.
+                  </p>
+                ) : (
+                  <>
+                    <div>
+                      <p className="mb-2 text-xs font-bold text-slate-700">
+                        1. Pilih Rombel yang Akan Diatur Warna Utamanya:
+                      </p>
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                        {kelasList.map((kelas) => {
+                          const savedColor =
+                            cardDesign.classColors[kelas] || DEFAULT_PRIMARY_COLOR;
+                          const isSelected = kelas === activeColorTarget;
+                          return (
+                            <button
+                              key={kelas}
+                              type="button"
+                              aria-pressed={isSelected}
+                              onClick={() => setColorTargetKelas(kelas)}
+                              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition ${
+                                isSelected
+                                  ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
+                                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100'
+                              }`}
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span
+                                  aria-hidden="true"
+                                  className="h-4 w-4 shrink-0 rounded-full border border-white/80 shadow-sm"
+                                  style={{
+                                    backgroundColor: savedColor,
+                                    forcedColorAdjust: 'none',
+                                  }}
+                                />
+                                <div className="min-w-0">
+                                  <p className="truncate text-xs font-bold leading-tight">
+                                    {kelas}
+                                  </p>
+                                  <p
+                                    className={`font-mono text-[10px] leading-tight ${
+                                      isSelected ? 'text-slate-300' : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {savedColor}
+                                  </p>
+                                </div>
+                              </div>
+                              {isSelected && <Check className="h-4 w-4 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  ))}
-                  
-                  {/* Decorative badge for page number in preview */}
-                  <div className="absolute -right-12 top-0 bg-gray-800 text-white text-xs font-bold px-3 py-1 rounded-r-lg no-print">
-                    Hal {pageIndex + 1}
+
+                    {/* Editor Warna untuk Rombel Terpilih */}
+                    <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-slate-800">
+                          2. Atur Warna Utama untuk{' '}
+                          <span className="text-primary">{activeColorTarget}</span>
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => applyColorToAllClasses(activeClassColor)}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                          >
+                            Terapkan ke Semua Kelas
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => resetClassColor(activeColorTarget)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-100"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            <span>Reset Kelas Ini</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        <div className="flex items-center gap-2">
+                          <label
+                            htmlFor="cardPrimaryColorPicker"
+                            className="text-xs font-semibold text-slate-600"
+                          >
+                            Pilih Warna:
+                          </label>
+                          <input
+                            id="cardPrimaryColorPicker"
+                            type="color"
+                            value={activeClassColor}
+                            onChange={(e) => setClassColor(activeColorTarget, e.target.value)}
+                            className="h-8 w-10 cursor-pointer rounded-lg border border-slate-300 bg-white p-0.5"
+                          />
+                          <input
+                            type="text"
+                            value={hexInput}
+                            onChange={(e) => handleHexInputChange(e.target.value)}
+                            onBlur={handleHexInputBlur}
+                            maxLength={7}
+                            aria-label={`Kode warna hex untuk ${activeColorTarget}`}
+                            className="h-8 w-24 rounded-lg border border-slate-200 bg-white px-2 font-mono text-xs font-bold uppercase text-slate-800 outline-none focus:border-primary"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {COLOR_PRESETS.map((preset) => {
+                            const isActive =
+                              normalizeHex(activeClassColor) === normalizeHex(preset.hex);
+                            const checkColor =
+                              getContrastRatio('#FFFFFF', preset.hex) >=
+                              getContrastRatio('#0F172A', preset.hex)
+                                ? '#FFFFFF'
+                                : '#0F172A';
+                            return (
+                              <button
+                                key={preset.hex}
+                                type="button"
+                                onClick={() => setClassColor(activeColorTarget, preset.hex)}
+                                aria-label={`Pilih warna ${preset.name} untuk ${activeColorTarget}`}
+                                aria-pressed={isActive}
+                                title={preset.name}
+                                className={`flex h-7 w-7 items-center justify-center rounded-full border-2 transition ${
+                                  isActive
+                                    ? 'scale-110 border-slate-900 shadow-sm'
+                                    : 'border-white hover:scale-105'
+                                }`}
+                                style={{
+                                  backgroundColor: preset.hex,
+                                  forcedColorAdjust: 'none',
+                                }}
+                              >
+                                {isActive && (
+                                  <Check
+                                    className="h-3.5 w-3.5 stroke-[3]"
+                                    style={{ color: checkColor }}
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* Pengaturan Global Kartu: Orientasi, Mirror PVC, Elemen & Background */}
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                  <p className="text-xs font-bold text-slate-800">
+                    3. Pengaturan Cetak, Elemen &amp; Background (Berlaku untuk Semua Kelas)
+                  </p>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {/* Orientasi */}
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[10px] font-bold uppercase text-slate-500">
+                        Orientasi Kartu
+                      </span>
+                      <div className="flex h-9 items-center rounded-xl border border-slate-200 bg-white p-1">
+                        <button
+                          type="button"
+                          aria-pressed={cardOptions.orientation === 'portrait'}
+                          onClick={() =>
+                            mutateCardOptions((prev) => ({ ...prev, orientation: 'portrait' }))
+                          }
+                          className={`h-full flex-1 rounded-lg text-xs font-bold transition ${
+                            cardOptions.orientation === 'portrait'
+                              ? 'bg-primary text-white shadow-sm'
+                              : 'text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          Portrait
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={cardOptions.orientation === 'landscape'}
+                          onClick={() =>
+                            mutateCardOptions((prev) => ({ ...prev, orientation: 'landscape' }))
+                          }
+                          className={`h-full flex-1 rounded-lg text-xs font-bold transition ${
+                            cardOptions.orientation === 'landscape'
+                              ? 'bg-primary text-white shadow-sm'
+                              : 'text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          Landscape
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Mirror PVC */}
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[10px] font-bold uppercase text-slate-500">
+                        Material Cetak PVC
+                      </span>
+                      <label className="flex h-9 cursor-pointer items-center justify-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3 transition hover:bg-orange-100">
+                        <input
+                          type="checkbox"
+                          checked={cardOptions.mirrorPVC}
+                          onChange={(e) =>
+                            mutateCardOptions((prev) => ({
+                              ...prev,
+                              mirrorPVC: e.target.checked,
+                            }))
+                          }
+                          className="h-3.5 w-3.5 accent-orange-500"
+                        />
+                        <span className="text-xs font-bold text-orange-800">
+                          Mirror PVC (Cetak Terbalik)
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Tampilan Elemen */}
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[10px] font-bold uppercase text-slate-500">
+                      Tampilan Elemen Kartu
+                    </span>
+                    <div className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-white px-3 py-2">
+                      {[
+                        { key: 'photo', label: 'Foto Siswa' },
+                        { key: 'qrcode', label: 'QR Code' },
+                        { key: 'schoolLogo', label: 'Logo Sekolah' },
+                        { key: 'signature', label: 'TTD Kepsek' },
+                      ].map(({ key, label }) => (
+                        <label
+                          key={key}
+                          className="flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-slate-700"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={cardOptions.showFields[key]}
+                            onChange={(e) =>
+                              mutateCardOptions((prev) => ({
+                                ...prev,
+                                showFields: { ...prev.showFields, [key]: e.target.checked },
+                              }))
+                            }
+                            className="h-3.5 w-3.5 accent-primary"
+                          />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Upload Background Depan & Belakang */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[10px] font-bold uppercase text-slate-500">
+                        Background Depan (Opsional)
+                      </span>
+                      <div className="flex h-9 items-center gap-1.5">
+                        <label className="flex h-full flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-100">
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => handleBgUpload(e, 'front')}
+                          />
+                          <ImageIcon className="h-3.5 w-3.5 text-primary" />
+                          <span>{cardOptions.bgImage ? 'Ganti BG Depan' : 'Unggah BG Depan'}</span>
+                        </label>
+                        {cardOptions.bgImage && (
+                          <button
+                            type="button"
+                            onClick={() => removeBgImage('front')}
+                            aria-label="Hapus Background Depan"
+                            title="Hapus Background Depan"
+                            className="flex h-full w-9 items-center justify-center rounded-xl border border-red-200 bg-red-50 text-red-600 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <span className="text-[10px] font-bold uppercase text-slate-500">
+                        Background Belakang (Opsional)
+                      </span>
+                      <div className="flex h-9 items-center gap-1.5">
+                        <label className="flex h-full flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 transition hover:bg-slate-100">
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => handleBgUpload(e, 'back')}
+                          />
+                          <ImageIcon className="h-3.5 w-3.5 text-primary" />
+                          <span>
+                            {cardOptions.bgImageBack ? 'Ganti BG Belakang' : 'Unggah BG Belakang'}
+                          </span>
+                        </label>
+                        {cardOptions.bgImageBack && (
+                          <button
+                            type="button"
+                            onClick={() => removeBgImage('back')}
+                            aria-label="Hapus Background Belakang"
+                            title="Hapus Background Belakang"
+                            className="flex h-full w-9 items-center justify-center rounded-xl border border-red-200 bg-red-50 text-red-600 hover:bg-red-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
-              ))}
+              </div>
+            )}
+
+            {/* Tab 2: Font Sisi Depan */}
+            {designTab === 'depan' && (
+              <div role="tabpanel" aria-labelledby="design-tab-depan">
+                {renderElementControls(frontElements, 'depan')}
+              </div>
+            )}
+
+            {/* Tab 3: Sisi Belakang (QR & Font) */}
+            {designTab === 'belakang' && (
+              <div role="tabpanel" aria-labelledby="design-tab-belakang" className="space-y-4">
+                <div
+                  className={`rounded-xl border p-3.5 transition ${
+                    (cardDesign.qrSize ?? QR_SIZE_DEFAULT) !== QR_SIZE_DEFAULT
+                      ? 'border-primary/40 bg-primaryContainer/50'
+                      : 'border-slate-200 bg-slate-50/70'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-primary shadow-sm ring-1 ring-slate-200">
+                        <QrCode className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="qrSizeRange"
+                          className="block text-xs font-bold text-slate-800"
+                        >
+                          Ukuran QR Code
+                        </label>
+                        <p className="text-[10px] text-slate-500">
+                          Default: {QR_SIZE_DEFAULT}px (rentang {QR_SIZE_MIN}px &ndash;{' '}
+                          {QR_SIZE_MAX}px)
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <div className="flex items-center rounded-lg border border-slate-200 bg-white">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateQrSize((cardDesign.qrSize ?? QR_SIZE_DEFAULT) - QR_SIZE_STEP)
+                          }
+                          disabled={(cardDesign.qrSize ?? QR_SIZE_DEFAULT) <= QR_SIZE_MIN}
+                          aria-label="Perkecil ukuran QR Code"
+                          className="flex h-7 w-7 items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-35"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={
+                            qrSizeDraft !== null
+                              ? qrSizeDraft
+                              : String(cardDesign.qrSize ?? QR_SIZE_DEFAULT)
+                          }
+                          onFocus={(e) => {
+                            setQrSizeDraft(String(cardDesign.qrSize ?? QR_SIZE_DEFAULT));
+                            e.target.select();
+                          }}
+                          onChange={(e) => handleQrSizeInputChange(e.target.value)}
+                          onBlur={commitQrSizeDraft}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              e.currentTarget.blur();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              cancelBlurRef.current = true;
+                              setQrSizeDraft(null);
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          aria-label="Ukuran QR Code dalam piksel"
+                          className="h-7 w-12 border-x border-slate-200 bg-transparent text-center text-xs font-bold text-slate-800 outline-none focus:bg-primaryContainer/60"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateQrSize((cardDesign.qrSize ?? QR_SIZE_DEFAULT) + QR_SIZE_STEP)
+                          }
+                          disabled={(cardDesign.qrSize ?? QR_SIZE_DEFAULT) >= QR_SIZE_MAX}
+                          aria-label="Perbesar ukuran QR Code"
+                          className="flex h-7 w-7 items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-35"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+                      <span className="text-[11px] font-bold text-slate-400">px</span>
+                    </div>
+                  </div>
+
+                  <div className="mt-2.5 flex items-center gap-2.5">
+                    <span className="text-[10px] font-bold text-slate-400">{QR_SIZE_MIN}px</span>
+                    <input
+                      id="qrSizeRange"
+                      type="range"
+                      min={QR_SIZE_MIN}
+                      max={QR_SIZE_MAX}
+                      step={1}
+                      value={cardDesign.qrSize ?? QR_SIZE_DEFAULT}
+                      onChange={(e) => updateQrSize(parseInt(e.target.value, 10))}
+                      className="h-2 flex-1 cursor-pointer accent-primary"
+                    />
+                    <span className="text-[10px] font-bold text-slate-400">{QR_SIZE_MAX}px</span>
+                  </div>
+                </div>
+
+                {renderElementControls(backElements, 'belakang')}
+              </div>
+            )}
+          </div>
+
+          {/* Kolom Kanan: Live Preview 1 Kartu 1:1 (Data Dummy) */}
+          <aside
+            aria-label="Pratinjau 1 kartu dengan data dummy"
+            className="flex flex-col items-center self-start rounded-2xl border border-slate-200 bg-slate-50/80 p-3 lg:sticky lg:top-0"
+          >
+            <div className="mb-2.5 flex w-full items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-slate-700">Pratinjau Kartu</span>
+              <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+                <button
+                  type="button"
+                  aria-pressed={previewSide === 'depan'}
+                  onClick={() => setPreviewSide('depan')}
+                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
+                    previewSide === 'depan'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Depan
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={previewSide === 'belakang'}
+                  onClick={() => setPreviewSide('belakang')}
+                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
+                    previewSide === 'belakang'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Belakang
+                </button>
+              </div>
             </div>
-          )}
+
+            <div className="flex w-full items-center justify-center overflow-x-auto py-1">
+              {renderCard(previewStudent, previewSide === 'belakang', {
+                rotated: false,
+                applyMirror: false,
+              })}
+            </div>
+
+            <p className="mt-2.5 text-center text-[10px] text-slate-500">
+              Data dummy ({previewStudent.kelas}) &bull;{' '}
+              {cardOptions.orientation === 'portrait' ? '56mm × 87.6mm' : '87.6mm × 56mm'}
+            </p>
+            {cardOptions.mirrorPVC && (
+              <p className="mt-1 rounded-md bg-orange-50 px-2 py-0.5 text-center text-[10px] font-semibold text-orange-700">
+                Mirror PVC aktif pada lembar cetak
+              </p>
+            )}
+          </aside>
         </div>
-      </div>
+      </ModalDialog>
+
+      {/* Popup 2: Validasi Batas Ukuran Font / QR */}
+      <ModalDialog
+        open={Boolean(rangeAlert)}
+        onClose={() => setRangeAlert(null)}
+        title={rangeAlert?.title || 'Ukuran Di Luar Batas'}
+        maxWidth="max-w-sm"
+        footer={
+          <div className="flex w-full justify-center">
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setRangeAlert(null)}
+              className="min-w-28 rounded-xl bg-primary px-6 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-900"
+            >
+              OK
+            </button>
+          </div>
+        }
+      >
+        {rangeAlert && (
+          <div className="flex flex-col items-center space-y-3 py-1 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-600">
+              <AlertTriangle className="h-6 w-6" />
+            </div>
+            <p className="text-xs leading-relaxed text-slate-600">
+              Ukuran untuk <strong className="text-slate-900">{rangeAlert.label}</strong> yang Anda
+              masukkan (
+              <strong className="text-red-600">
+                {rangeAlert.entered}
+                {rangeAlert.unit}
+              </strong>
+              ) berada di luar batas yang diizinkan agar layout kartu tetap proporsional.
+            </p>
+            <div className="grid w-full grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Ukuran Minimal
+                </p>
+                <p className="mt-0.5 text-sm font-extrabold text-slate-900">
+                  {rangeAlert.min}
+                  {rangeAlert.unit}
+                </p>
+              </div>
+              <div className="border-l border-slate-200">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Ukuran Maksimal
+                </p>
+                <p className="mt-0.5 text-sm font-extrabold text-slate-900">
+                  {rangeAlert.max}
+                  {rangeAlert.unit}
+                </p>
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Silakan masukkan angka antara{' '}
+              <strong>
+                {rangeAlert.min}
+                {rangeAlert.unit}
+              </strong>{' '}
+              sampai{' '}
+              <strong>
+                {rangeAlert.max}
+                {rangeAlert.unit}
+              </strong>
+              .
+            </p>
+          </div>
+        )}
+      </ModalDialog>
+
+      {/* Popup 3: Pilih Siswa Lintas Kelas (Ceklis) */}
+      <ModalDialog
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        title="Pilih Siswa untuk Dicetak"
+        subtitle="Centang siswa yang ingin dicetak kartunya (mendukung pilihan lintas kelas)."
+        maxWidth="max-w-xl"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setPickerOpen(false)}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={applyPickerSelection}
+              disabled={draftIds.size === 0}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-900 disabled:opacity-50"
+            >
+              <CheckSquare className="h-3.5 w-3.5" />
+              <span>Terapkan ({draftIds.size} Siswa)</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <select
+              aria-label="Filter kelas pada popup pilih siswa"
+              value={pickerKelas}
+              onChange={(e) => setPickerKelas(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:border-primary focus:bg-white"
+            >
+              <option value="SEMUA">Semua Kelas ({allSiswa.length})</option>
+              {kelasList.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={pickerSearch}
+                onChange={(e) => setPickerSearch(e.target.value)}
+                placeholder="Cari nama, NIPD, NISN, atau kelas..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-xs outline-none focus:border-primary focus:bg-white"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2">
+            <span className="text-xs font-bold text-slate-700">
+              Terpilih: <strong className="text-primary">{draftIds.size}</strong> siswa
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={selectAllVisibleInPicker}
+                className="rounded-lg border border-primary/30 bg-primaryContainer px-2.5 py-1 text-[11px] font-bold text-primary hover:bg-indigo-100"
+              >
+                Ceklis Semua ({pickerFilteredList.length})
+              </button>
+              <button
+                type="button"
+                onClick={deselectVisibleInPicker}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-100"
+              >
+                Hapus Tampil
+              </button>
+              {draftIds.size > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDraftIds(new Set())}
+                  className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50"
+                >
+                  Kosongkan Semua
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="max-h-[44vh] space-y-1.5 overflow-y-auto pr-1">
+            {pickerFilteredList.map((s) => {
+              const checked = draftIds.has(s.id);
+              return (
+                <label
+                  key={s.id}
+                  className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition ${
+                    checked
+                      ? 'border-primary/40 bg-primaryContainer/60'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleDraftStudent(s.id)}
+                    className="h-4 w-4 shrink-0 rounded border-slate-300 accent-primary"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-bold text-slate-900">{s.nama}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      {s.kelas} &bull; NIPD: {s.nipd || '-'} &bull; NISN: {s.nisn || '-'}
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600">
+                    {s.kelas}
+                  </span>
+                </label>
+              );
+            })}
+            {pickerFilteredList.length === 0 && (
+              <p className="py-8 text-center text-xs text-slate-400">
+                Tidak ada siswa yang cocok dengan filter pencarian.
+              </p>
+            )}
+          </div>
+        </div>
+      </ModalDialog>
 
       <style>{`
-        .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
-        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
-        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
-        
         @media print {
-            @page { size: A4 portrait; margin: 0; }
-            body * { visibility: hidden; }
-            body { background: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-            .no-print, .no-print * { display: none !important; }
-            #printSheets, #printSheets * { visibility: visible; }
-            #printSheets {
-                position: absolute !important;
-                left: 0 !important;
-                top: 0 !important;
-                right: 0 !important;
-                transform: none !important; /* Override inline scale */
-                display: block !important;
-                margin: 0 auto !important;
-                padding: 0 !important;
-                width: 100% !important;
-            .print-rotate-90 {
-                transform: rotate(90deg) !important;
-            }
-            .print-rotate-minus-90 {
-                transform: rotate(-90deg) !important;
-            }
-            .a4-sheet {
-                page-break-after: always !important;
-                page-break-inside: avoid !important;
-                break-inside: avoid !important;
-                box-shadow: none !important;
-                margin: 0 auto !important;
-                padding-top: 4.5mm !important;
-                border: none !important;
-                background: white !important;
-            }
+          @page { size: A4 portrait; margin: 0; }
+          body * { visibility: hidden; }
+          body { background: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          .no-print, .no-print * { display: none !important; }
+          #printSheets, #printSheets * { visibility: visible; }
+          #printSheets {
+            position: absolute !important;
+            left: 0 !important;
+            top: 0 !important;
+            right: 0 !important;
+            display: block !important;
+            margin: 0 auto !important;
+            padding: 0 !important;
+            width: 100% !important;
+          }
+          .print-rotate-90 {
+            transform: rotate(90deg) !important;
+          }
+          .print-rotate-minus-90 {
+            transform: rotate(-90deg) !important;
+          }
+          .a4-sheet {
+            page-break-after: always !important;
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+            box-shadow: none !important;
+            margin: 0 auto !important;
+            padding-top: 4.5mm !important;
+            border: none !important;
+            background: white !important;
+          }
         }
       `}</style>
     </div>

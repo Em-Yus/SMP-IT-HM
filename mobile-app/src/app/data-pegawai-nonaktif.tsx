@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import {   View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Alert , DeviceEventEmitter , ToastAndroid, Platform } from 'react-native';
+import {   View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Alert , DeviceEventEmitter , ToastAndroid, Platform, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Search, ArrowLeft, UserX, X, UserCheck } from 'lucide-react-native';
 import { router } from 'expo-router';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export type Pegawai = {
   id?: number;
@@ -21,6 +22,7 @@ export type Pegawai = {
 };
 
 export default function DataPegawaiNonaktif() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [dataPegawai, setDataPegawai] = useState<Array<Pegawai>>([]);
   const [filteredData, setFilteredData] = useState<Array<Pegawai>>([]);
   const [loading, setLoading] = useState(true);
@@ -149,7 +151,7 @@ export default function DataPegawaiNonaktif() {
       {loading ? (
         <ActivityIndicator size="large" color="#ef4444" style={{ marginTop: 20 }} />
       ) : (
-        <FlatList
+        <FlatList refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
           data={filteredData}
           keyExtractor={(item) => item.id!.toString()}
           renderItem={renderItem}

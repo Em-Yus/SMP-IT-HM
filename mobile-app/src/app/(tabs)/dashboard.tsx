@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Platform, Linking, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Platform, Linking, DeviceEventEmitter, ToastAndroid, RefreshControl, Alert } from 'react-native';
 import { supabase } from '../../../services/supabaseClient';
-import { CalendarDays, Wallet, Award, Clock, ChevronRight, Megaphone, Bell, Trophy, Book, FileText, Tent, Laptop } from 'lucide-react-native';
+import { CalendarDays, Wallet, Award, Clock, ChevronRight, Megaphone, Bell, Trophy, Book, FileText, Tent, Laptop, ClipboardList } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Animatable from 'react-native-animatable';
@@ -12,6 +12,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getOperationalDayName } from '../../utils/dateUtils';
 import { scheduleSiswaReminders } from '../../services/scheduleNotificationHelper';
 import { isPengumumanVisibleForSiswa } from '../../utils/pengumumanHelper';
+import { resolveStudentBiayaMutu } from '../../utils/biayaMutuHelper';
+import { fetchPublishedKisiKisiForSiswa, PublishedKisiKisiEntry } from '../../utils/cbtKisiKisiHelper';
+import { checkSiswaCbtExamEligibility } from '../../utils/cbtKeuanganHelper';
+import { fetchStudentMergedNilai, groupStudentNilaiByMapel } from '../../utils/nilaiHelper';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -24,12 +29,14 @@ Notifications.setNotificationHandler({
 });
 
 export default function DashboardScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const insets = useSafeAreaInsets();
   const topPadding = Math.max(insets.top, Platform.OS === 'android' ? 24 : 44);
   const [userData, setUserData] = useState<any>(null);
   const [isNotificationDenied, setIsNotificationDenied] = useState(false);
   const [hasUnreadNotif, setHasUnreadNotif] = useState(false);
   const [activeCbtExam, setActiveCbtExam] = useState<any>(null);
+  const [publishedKisiList, setPublishedKisiList] = useState<PublishedKisiKisiEntry[]>([]);
   const [metrics, setMetrics] = useState<any>({
     kehadiran: 0,
     tagihan: 0,
@@ -143,7 +150,20 @@ export default function DashboardScreen() {
           .maybeSingle();
         siswaData = data;
       } else if (localUserStr) {
-        siswaData = JSON.parse(localUserStr);
+        const parsedLocal = JSON.parse(localUserStr);
+        if (parsedLocal?.nipd) {
+          const { data } = await supabase
+            .from('data_siswa')
+            .select('*')
+            .eq('nipd', parsedLocal.nipd)
+            .maybeSingle();
+          siswaData = data || parsedLocal;
+          if (data) {
+            await AsyncStorage.setItem('user_siswa', JSON.stringify(data));
+          }
+        } else {
+          siswaData = parsedLocal;
+        }
       }
 
       if (siswaData) {
@@ -233,35 +253,19 @@ export default function DashboardScreen() {
         }
 
 
-        // Tentukan Tipe Siswa berdasarkan status_siswa di data_siswa
-        let tipeSiswa = 'Siswa Baru';
-        if (user.status_siswa) {
-          const statusLower = String(user.status_siswa).toLowerCase();
-          if (statusLower === 'baru') {
-            tipeSiswa = 'Siswa Baru';
-          } else if (statusLower === 'pindahan') {
-            // Hitung tingkat saat siswa MASUK berdasarkan selisih tahun
-            const now = new Date();
-            const currentSchoolYear = now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1;
-            const entryYear = parseInt((tahunPelajaran || '').split('/')[0]) || currentSchoolYear;
-            const yearsPassed = Math.max(0, currentSchoolYear - entryYear);
-            const entryTingkat = Math.max(7, tingkatSiswa - yearsPassed);
-            tipeSiswa = `Pindahan Kelas ${entryTingkat}`;
-          } else {
-            tipeSiswa = user.status_siswa;
-          }
-        }
-
-        // A. Total Biaya (pakai tahunPelajaran dari data_siswa)
-        const { data: configData } = await supabase.from('biaya_pengembangan_mutu').select('data_anggaran')
-          .eq('tahun_pelajaran', tahunPelajaran).eq('semester', semester).eq('tipe_siswa', tipeSiswa).maybeSingle();
-        let totalBiaya = 0;
-        if (configData?.data_anggaran) {
-          configData.data_anggaran.forEach((item: any) => {
-            const cost = item[`tingkat${tingkatSiswa}`] || item[`kelas${tingkatSiswa}`] || 0;
-            totalBiaya += Number(cost);
-          });
-        }
+        // A. Total Biaya (sesuai aturan Pindahan Kelas 7 & Pengganti Dana BOS > 31 Agu)
+        const { data: configList } = await supabase
+          .from('biaya_pengembangan_mutu')
+          .select('data_anggaran, tipe_siswa, tahun_pelajaran, semester')
+          .eq('tahun_pelajaran', tahunPelajaran)
+          .eq('semester', semester);
+        const { totalHarus1Tahun: totalBiaya } = resolveStudentBiayaMutu({
+          siswa: user,
+          allConfigs: configList || [],
+          defaultTahun,
+          tingkat: tingkatSiswa,
+          forcedTahun: tahunPelajaran,
+        });
 
         // B. Total Pemasukan (pakai tahunPelajaran yang sama)
         const { data: pemasukanData } = await supabase.from('tb_pemasukan_siswa').select('nominal')
@@ -274,7 +278,7 @@ export default function DashboardScreen() {
         const saldoSblm = Number(saldoData?.saldo_sebelumnya) || 0;
         const subsidi = Number(saldoData?.subsidi_pip) || 0;
 
-        totalTagihan = totalBiaya + saldoSblm - subsidi - totalPemasukan;
+        totalTagihan = totalBiaya - (totalPemasukan + saldoSblm + subsidi);
         if (totalTagihan < 0) totalTagihan = 0;
       } catch (e) {
         console.error('Error calculating tagihan:', e);
@@ -316,16 +320,18 @@ export default function DashboardScreen() {
         }
       }
 
-      // 4. Rata-rata Nilai
-      const { data: nilaiSiswa } = await supabase
-        .from('nilai_siswa')
-        .select('nilai_siswa')
-        .eq('nipd', user.nipd);
-      
+      // 4. Rata-rata Nilai (gabungan nilai_siswa + hasil Ujian CBT selesai, sinkron dengan layar Nilai)
       let avgNilai: any = 0;
-      if (nilaiSiswa && nilaiSiswa.length > 0) {
-        const total = nilaiSiswa.reduce((sum, item) => sum + (Number(item.nilai_siswa) || 0), 0);
-        avgNilai = (total / nilaiSiswa.length).toFixed(1);
+      try {
+        const { rows: mergedNilaiRows } = await fetchStudentMergedNilai(supabase, {
+          siswa: user,
+          filterTahun: 'Semua',
+          filterSemester: 'Semua',
+        });
+        const { rataRataKeseluruhan, countMapelWithScores } = groupStudentNilaiByMapel(mergedNilaiRows);
+        avgNilai = countMapelWithScores > 0 ? rataRataKeseluruhan : 0;
+      } catch (errNilai) {
+        console.error('Error calculating rata-rata nilai mobile:', errNilai);
       }
 
       setMetrics({
@@ -363,6 +369,11 @@ export default function DashboardScreen() {
             if (m) tingkatSiswa = m[1];
           }
         }
+
+        // Ambil kisi-kisi ujian yang sudah diterbitkan guru untuk tingkat siswa
+        fetchPublishedKisiKisiForSiswa(supabase, { tingkatSiswa, kelasId })
+          .then((list) => setPublishedKisiList(list || []))
+          .catch(() => setPublishedKisiList([]));
 
         // Cek alokasi ruangan siswa di cbt_peserta_ruang
         let allocatedJadwalIds: number[] = [];
@@ -410,16 +421,16 @@ export default function DashboardScreen() {
           const active = jadwals.find((j: any) => {
             // Prioritas 1: Jika siswa dialokasikan di peserta_ruang untuk jadwal ini
             const isAllocated = allocatedJadwalIds.includes(Number(j.id));
+            if (j.status === 'selesai' || j.status === 'dibatalkan') return false;
 
             const isToday = j.tanggal_ujian === todayStr;
             const mulai = j.jam_mulai?.slice(0, 5) || '00:00';
             const selesai = j.jam_selesai?.slice(0, 5) || '23:59';
             const inTime = isToday && (currentTime >= mulai && currentTime <= selesai);
-            const isStatusActive = j.status === 'aktif' || j.status === 'berlangsung';
 
-            if (!inTime && !isStatusActive) return false;
+            if (!inTime) return false;
 
-            if (isAllocated) return true;
+            if (allocatedJadwalIds.length > 0) return isAllocated;
 
             // Jika bukan via peserta ruang, cek bank soal
             const bTingkat = j.cbt_bank_soal?.tingkat_kelas;
@@ -503,7 +514,7 @@ export default function DashboardScreen() {
       </LinearGradient>
 
       {/* Konten Halaman Scrollable */}
-      <ScrollView
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
         style={styles.mainScrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -516,7 +527,7 @@ export default function DashboardScreen() {
               <Text style={styles.warningTitle}>PENTING: Izin Notifikasi Ditolak!</Text>
             </View>
             <Text style={styles.warningText}>
-              Anda mungkin akan melewatkan pengumuman darurat, jadwal penting, atau informasi tagihan.
+              Kamu mungkin akan melewatkan pengumuman darurat, jadwal penting, atau informasi tagihan.
             </Text>
             <TouchableOpacity 
               style={styles.warningBtn}
@@ -533,7 +544,7 @@ export default function DashboardScreen() {
           <Animatable.View animation="bounceInRight" delay={100} duration={800}>
             <LinearGradient colors={['#3740A1', '#1E257F']} style={styles.card} start={{x: 0, y: 0}} end={{x: 1, y: 1}}>
               <CalendarDays size={80} color="#fff" style={styles.cardIconBg} />
-              <Text style={styles.cardTitle}>Kehadiran Anda</Text>
+              <Text style={styles.cardTitle}>Kehadiran Kamu</Text>
               <Text style={styles.cardValue}>{metrics.kehadiran}%</Text>
               <Text style={styles.cardSubtitle}>Sepanjang masa akademik</Text>
             </LinearGradient>
@@ -565,7 +576,26 @@ export default function DashboardScreen() {
           <Animatable.View animation="fadeInUp" delay={350} duration={600} style={{ marginHorizontal: 20, marginBottom: 15 }}>
             <TouchableOpacity
               style={styles.activeExamBanner}
-              onPress={() => router.push({ pathname: '/cbt-ujian' as any, params: { jadwalId: activeCbtExam.id } })}
+              onPress={async () => {
+                if (userData?.id) {
+                  const elig = await checkSiswaCbtExamEligibility(userData.id, {
+                    jadwalId: activeCbtExam.id,
+                    namaUjian: activeCbtExam.nama_ujian,
+                    jenisUjian: activeCbtExam.jenis_ujian,
+                    tanggalUjian: activeCbtExam.tanggal_ujian,
+                  });
+                  if (!elig.isEligible) {
+                    Alert.alert(
+                      elig.reason === 'CHECK_ERROR' ? 'Gagal Memverifikasi Akses' : 'Akses Ujian Ditolak',
+                      elig.reason === 'CHECK_ERROR'
+                        ? elig.errorMessage || 'Tidak dapat memverifikasi status administrasi keuangan. Periksa koneksi internet kamu dan coba lagi.'
+                        : `Administrasi keuangan kamu belum lunas (Sisa tunggakan: Rp ${(elig.sisaTunggakan || 0).toLocaleString('id-ID')}).\n\nHanya siswa yang sudah lunas atau memiliki izin resmi Kepala Sekolah yang dapat mengikuti ujian CBT.`
+                    );
+                    return;
+                  }
+                }
+                router.push({ pathname: '/cbt-ujian' as any, params: { jadwalId: activeCbtExam.id } });
+              }}
               activeOpacity={0.85}
             >
               <View style={styles.activeExamHeader}>
@@ -578,6 +608,56 @@ export default function DashboardScreen() {
               <Text style={styles.activeExamSub}>
                 Pukul {activeCbtExam.jam_mulai?.slice(0, 5)} - {activeCbtExam.jam_selesai?.slice(0, 5)} WIB • Ketuk untuk Memulai
               </Text>
+            </TouchableOpacity>
+          </Animatable.View>
+        )}
+
+        {/* Kartu Pintasan Kisi-Kisi Ujian (Hanya muncul bila ada kisi-kisi terbit untuk tingkat kelas siswa) */}
+        {publishedKisiList.length > 0 && (
+          <Animatable.View animation="fadeInUp" delay={375} duration={600} style={{ marginHorizontal: 20, marginBottom: 15 }}>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => router.push('/kisi-kisi-ujian' as any)}
+              style={{
+                backgroundColor: '#ECEEFF',
+                borderRadius: 16,
+                padding: 14,
+                borderWidth: 1,
+                borderColor: '#c7d2fe',
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 12,
+              }}
+            >
+              <View
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: 12,
+                  backgroundColor: '#1E257F',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <ClipboardList size={20} color="#84D43F" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: '#1E257F' }}>
+                    Kisi-Kisi Ujian Tersedia
+                  </Text>
+                  <View style={{ backgroundColor: '#84D43F', paddingHorizontal: 7, paddingVertical: 1, borderRadius: 99 }}>
+                    <Text style={{ fontSize: 10, fontWeight: '800', color: '#1E257F' }}>
+                      {publishedKisiList.length} Mapel
+                    </Text>
+                  </View>
+                </View>
+                <Text style={{ fontSize: 11, color: '#475569', marginTop: 2 }} numberOfLines={1}>
+                  {publishedKisiList.slice(0, 3).map((k) => k.namaMapel).join(', ')}
+                  {publishedKisiList.length > 3 ? ` +${publishedKisiList.length - 3} lainnya` : ''}
+                </Text>
+              </View>
+              <ChevronRight size={18} color="#1E257F" />
             </TouchableOpacity>
           </Animatable.View>
         )}

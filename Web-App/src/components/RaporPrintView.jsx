@@ -5,9 +5,17 @@ const RaporPrintView = ({ data }) => {
 
   const {
     siswa, lembaga, kelas, waliKelas, kepalaSekolah,
-    tahunAjaran, semester, mapelWajib, mapelPilihan,
+    tahunAjaran, semester, mapelGroups, mapelWajib, mapelPilihan,
     ekskul, kokurikuler, presensi, catatanWali
   } = data;
+
+  const resolvedMapelGroups =
+    Array.isArray(mapelGroups) && mapelGroups.length > 0
+      ? mapelGroups
+      : [
+          ...(mapelWajib?.length ? [{ kelompok: 'Mata Pelajaran Wajib', items: mapelWajib }] : []),
+          ...(mapelPilihan?.length ? [{ kelompok: 'Mata Pelajaran Pilihan / Muatan Lokal', items: mapelPilihan }] : []),
+        ];
 
   // Render a single table row for Mapel
   const renderMapelRow = (m, index) => {
@@ -15,7 +23,9 @@ const RaporPrintView = ({ data }) => {
       <tr key={m.id}>
         <td className="border border-black px-2 py-1 text-center align-top">{index + 1}</td>
         <td className="border border-black px-2 py-1 align-top">{m.nama_mapel}</td>
-        <td className="border border-black px-2 py-1 text-center align-top font-semibold">{m.nilai_akhir || '-'}</td>
+        <td className="border border-black px-2 py-1 text-center align-top font-semibold">
+          {m.nilai_akhir !== null && m.nilai_akhir !== undefined ? m.nilai_akhir : '-'}
+        </td>
         <td className="border border-black px-2 py-1 align-top text-justify text-sm">
           {m.capaian_kompetensi || '-'}
         </td>
@@ -95,22 +105,31 @@ const RaporPrintView = ({ data }) => {
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <td colSpan="4" className="border border-black px-2 py-1 font-bold bg-gray-50">Mata Pelajaran Wajib</td>
-              </tr>
-              {mapelWajib?.length > 0 ? (
-                mapelWajib.map((m, i) => renderMapelRow(m, i))
+              {resolvedMapelGroups.length > 0 ? (
+                resolvedMapelGroups.map((group, gIdx) => (
+                  <React.Fragment key={`grp-${group.kelompok}-${gIdx}`}>
+                    <tr>
+                      <td colSpan="4" className="border border-black px-2 py-1 font-bold bg-gray-50">
+                        {group.kelompok}
+                      </td>
+                    </tr>
+                    {group.items?.length > 0 ? (
+                      group.items.map((m, i) => renderMapelRow(m, i))
+                    ) : (
+                      <tr>
+                        <td colSpan="4" className="border border-black px-2 py-1 text-center italic">
+                          Tidak ada data
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
+                ))
               ) : (
-                <tr><td colSpan="4" className="border border-black px-2 py-1 text-center italic">Tidak ada data</td></tr>
-              )}
-
-              <tr>
-                <td colSpan="4" className="border border-black px-2 py-1 font-bold bg-gray-50">Mata Pelajaran Pilihan</td>
-              </tr>
-              {mapelPilihan?.length > 0 ? (
-                mapelPilihan.map((m, i) => renderMapelRow(m, i))
-              ) : (
-                <tr><td colSpan="4" className="border border-black px-2 py-1 text-center italic">Tidak ada data</td></tr>
+                <tr>
+                  <td colSpan="4" className="border border-black px-2 py-1 text-center italic">
+                    Tidak ada data
+                  </td>
+                </tr>
               )}
             </tbody>
           </table>

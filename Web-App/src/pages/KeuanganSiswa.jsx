@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
+import { resolveStudentBiayaMutu, getDefaultTahunPelajaran } from '../utils/biayaMutuHelper';
 import { CreditCard, Calculator, AlertCircle, FileText, CheckCircle2 } from 'lucide-react';
 import Swal from 'sweetalert2';
 
@@ -60,49 +61,20 @@ export default function KeuanganSiswa() {
           }
         }
 
-        // 4. Tentukan Tipe Siswa berdasarkan status_siswa di data_siswa
-        let tipeSiswa = 'Siswa Baru';
-        if (siswaObj.status_siswa) {
-          const statusLower = siswaObj.status_siswa.toLowerCase();
-          if (statusLower === 'baru') {
-            tipeSiswa = 'Siswa Baru';
-          } else if (statusLower === 'pindahan') {
-            // Hitung tingkat saat siswa MASUK berdasarkan selisih tahun
-            // Contoh: masuk 2025/2026, sekarang 2026/2027, kelas 9 → masuk di kelas 8
-            const now = new Date();
-            const currentSchoolYear = now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1;
-            const entryYear = parseInt((tahunPelajaran || '').split('/')[0]) || currentSchoolYear;
-            const yearsPassed = Math.max(0, currentSchoolYear - entryYear);
-            const entryTingkat = Math.max(7, tingkatSiswa - yearsPassed);
-            tipeSiswa = `Pindahan Kelas ${entryTingkat}`;
-          } else {
-            tipeSiswa = siswaObj.status_siswa;
-          }
-        }
-
-        // 5. Fetch Biaya Pengembangan Mutu (pakai tahunPelajaran dari data_siswa)
-        const { data: configData } = await supabase
+        // 4 & 5. Fetch Biaya Pengembangan Mutu Tahunan & hitung sesuai aturan Pindahan + Dana BOS
+        const { data: configList } = await supabase
           .from('biaya_pengembangan_mutu')
-          .select('data_anggaran')
+          .select('data_anggaran, tipe_siswa, tahun_pelajaran, semester')
           .eq('tahun_pelajaran', tahunPelajaran)
-          .eq('semester', semester)
-          .eq('tipe_siswa', tipeSiswa)
-          .maybeSingle();
+          .eq('semester', 'Tahunan');
 
-        // 6. Tampilkan rincian biaya sesuai tingkat siswa
-        let extractedItems = [];
-        if (configData && configData.data_anggaran) {
-          configData.data_anggaran.forEach(item => {
-            const cost = item[`tingkat${tingkatSiswa}`] || item[`kelas${tingkatSiswa}`] || 0;
-            if (cost > 0) {
-              extractedItems.push({
-                id: item.id,
-                uraian: item.uraian,
-                biaya: cost
-              });
-            }
-          });
-        }
+        const { items: extractedItems } = resolveStudentBiayaMutu({
+          siswa: siswaObj,
+          allConfigs: configList || [],
+          defaultTahun: getDefaultTahunPelajaran(),
+          tingkat: tingkatSiswa,
+          forcedTahun: tahunPelajaran,
+        });
         setBiayaItems(extractedItems);
 
         // 7. Fetch Riwayat Pemasukan (pakai tahunPelajaran yang sama)
@@ -111,7 +83,6 @@ export default function KeuanganSiswa() {
           .select('*')
           .eq('siswa_id', siswaObj.id)
           .eq('tahun_pelajaran', tahunPelajaran)
-          .eq('semester', semester)
           .order('tanggal', { ascending: true })
           .order('created_at', { ascending: true });
 
@@ -123,7 +94,6 @@ export default function KeuanganSiswa() {
           .select('*')
           .eq('siswa_id', siswaObj.id)
           .eq('tahun_pelajaran', tahunPelajaran)
-          .eq('semester', semester)
           .maybeSingle();
 
         if (saldoData) {
@@ -145,13 +115,15 @@ export default function KeuanganSiswa() {
     fetchSiswaAndLedger();
   }, [userData, semester]);
 
-  // Perhitungan
-  const totalHarusDibayar = biayaItems.reduce((sum, item) => sum + item.biaya, 0);
+  // Perhitungan (Semester Ganjil = wajib minimal 50% dari total 1 tahun)
+  const totalHarus1Tahun = biayaItems.reduce((sum, item) => sum + item.biaya, 0);
+  const wajibPersen = semester === 'Ganjil' ? 0.5 : 1.0;
+  const totalHarusDibayar = Math.round(totalHarus1Tahun * wajibPersen);
   const totalPemasukan = pemasukanList.reduce((sum, item) => sum + item.nominal, 0);
   const totalSudahBayar = totalPemasukan + saldo + subsidi;
   const selisih = totalHarusDibayar - totalSudahBayar;
   
-  const isLunas = selisih === 0;
+  const isLunas = selisih <= 0;
   const isLebih = selisih < 0;
   const isKurang = selisih > 0;
   
@@ -190,7 +162,7 @@ export default function KeuanganSiswa() {
           <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
             <CreditCard className="text-indigo-600" /> Tagihan & Pembayaran
           </h2>
-          <p className="text-gray-500 mt-1">Pantau rincian biaya, tagihan, dan histori setoran Anda.</p>
+          <p className="text-gray-500 mt-1">Pantau rincian biaya, tagihan, dan histori setoran kamu.</p>
         </div>
 
         <div className="flex w-full md:w-auto items-center gap-3 relative z-10 mt-4 md:mt-0">
@@ -220,8 +192,13 @@ export default function KeuanganSiswa() {
             <div className={`rounded-2xl p-6 text-white shadow-lg relative overflow-hidden ${isLunas ? 'bg-gradient-to-br from-green-600 to-emerald-700' : isKurang ? 'bg-gradient-to-br from-red-600 to-rose-700' : 'bg-gradient-to-br from-indigo-600 to-blue-700'}`}>
               <Calculator className="absolute right-[-10px] bottom-[-10px] opacity-20" size={120} />
               <div className="relative z-10">
-                <div className="text-white/80 font-medium text-sm mb-1 uppercase tracking-wider">Total Tagihan</div>
-                <h3 className="text-3xl font-black mb-4">Rp {totalHarusDibayar.toLocaleString('id-ID')}</h3>
+                <div className="text-white/80 font-medium text-sm mb-1 uppercase tracking-wider">
+                  {semester === 'Ganjil' ? 'Kewajiban Semester 1 (50%)' : 'Total Tagihan (100%)'}
+                </div>
+                <h3 className="text-3xl font-black mb-1">Rp {totalHarusDibayar.toLocaleString('id-ID')}</h3>
+                {semester === 'Ganjil' && (
+                  <p className="text-xs text-white/75 mb-3">Dari Total Biaya 1 Tahun: Rp {totalHarus1Tahun.toLocaleString('id-ID')}</p>
+                )}
                 
                 <div className="space-y-2 mt-4 pt-4 border-t border-white/20">
                   <div className="flex justify-between text-sm">
@@ -241,16 +218,29 @@ export default function KeuanganSiswa() {
                     </div>
                   )}
                   <div className="flex justify-between text-sm pt-2">
-                    <span className="text-white/80 font-semibold">{isLunas ? 'Status' : isLebih ? 'Kelebihan / Kembali' : 'Sisa Kekurangan'}</span>
+                    <span className="text-white/80 font-semibold">{isLunas ? 'Status Syarat Ujian' : 'Sisa Kekurangan'}</span>
                     <span className="font-bold text-lg">
                       {isLunas ? (
-                         <span className="flex items-center gap-1"><CheckCircle2 size={16}/> LUNAS</span>
-                      ) : isLebih ? `Rp ${kembalian.toLocaleString('id-ID')}` : `Rp ${kurang.toLocaleString('id-ID')}`}
+                         <span className="flex items-center gap-1"><CheckCircle2 size={16}/> MEMENUHI SYARAT</span>
+                      ) : `Rp ${kurang.toLocaleString('id-ID')}`}
                     </span>
                   </div>
                 </div>
               </div>
             </div>
+
+            {/* Warning Banner Konsekuensi Ujian */}
+            {isKurang && (
+              <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex items-start gap-3 text-red-950 shadow-xs">
+                <AlertCircle className="text-red-600 shrink-0 mt-0.5" size={20} />
+                <div className="text-xs leading-relaxed">
+                  <span className="font-bold block uppercase tracking-wide text-red-800 mb-1">
+                    Pemberitahuan Syarat Mutlak Mengikuti Ujian
+                  </span>
+                  Pelunasan kewajiban administrasi keuangan ({semester === 'Ganjil' ? 'minimal 50% untuk Semester 1' : '100% untuk Semester 2 / Tahunan'}) merupakan syarat mutlak untuk mengikuti kegiatan ujian. <strong>Aplikasi akan otomatis menolak hak akses ke aplikasi ujian (CBT) bagi siswa yang belum melunasi, kecuali ada persetujuan dari Kepala Sekolah.</strong> Mohon segera melunasi kekurangan sebesar <strong>Rp {kurang.toLocaleString('id-ID')}</strong> melalui Bendahara Sekolah.
+                </div>
+              </div>
+            )}
 
             {/* Riwayat Pembayaran */}
             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
@@ -289,7 +279,7 @@ export default function KeuanganSiswa() {
                <h3 className="font-bold text-gray-800 text-lg flex items-center gap-2">
                  <AlertCircle className="text-indigo-600" size={20} /> Rincian Tagihan dan Alokasi
                </h3>
-               <p className="text-sm text-gray-500 mt-1">Sistem secara otomatis mengalokasikan pembayaran Anda ke tagihan berdasarkan urutan prioritas di bawah ini.</p>
+               <p className="text-sm text-gray-500 mt-1">Sistem secara otomatis mengalokasikan pembayaran kamu ke tagihan berdasarkan urutan prioritas di bawah ini.</p>
             </div>
 
             <div className="overflow-x-auto custom-scrollbar w-full">

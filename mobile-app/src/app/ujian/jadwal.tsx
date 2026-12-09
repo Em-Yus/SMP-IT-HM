@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -11,7 +11,9 @@ import {
   Alert,
   Platform,
   Modal,
-  Switch
+  Switch,
+  Animated,
+  Easing
 } from 'react-native';
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -20,6 +22,13 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { Picker } from '@react-native-picker/picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Print from 'expo-print';
+import {
+  distributeStudentsEvenlyByClass,
+  buildRoomSeatingOrder,
+  buildRoomsForPrint,
+  generateDenahTempatDudukHtml,
+  generateKartuMejaHtml,
+} from '../../utils/cbtRuangHelper';
 import * as Sharing from 'expo-sharing';
 import {
   ChevronLeft,
@@ -43,6 +52,8 @@ import {
   Layers,
   Award,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   School,
   Building,
   Users,
@@ -53,10 +64,88 @@ import {
   FileCheck,
   CheckCircle2,
   AlertCircle,
-  UserCheck
+  UserCheck,
+  ClipboardList,
+  Sparkles,
+  AlertTriangle,
+  BookOpen
 } from 'lucide-react-native';
 import { supabase } from '../../../services/supabaseClient';
 import { getOperationalDate, getOperationalDayName, getLocalDate } from '../../utils/dateUtils';
+import CbtKisiKisiModal from '../../components/CbtKisiKisiModal';
+import {
+  parseBankDeskripsiMeta,
+  isKisiKisiOutdated,
+} from '../../utils/cbtKisiKisiHelper';
+import { getSapaanPegawai } from '../../utils/sapaanHelper';
+import { resolveExamTimeFlags } from '../../utils/cbtExamTimeHelper';
+import { resolveSoalPolicySettings } from '../../utils/cbtSoalGroupingHelper';
+
+// Komponen Teks Berjalan Kanan -> Kiri (hanya bergerak jika teks melebihi lebar kontainer)
+function MobileMarqueeText({
+  text,
+  style,
+  align = 'left',
+}: {
+  text: string;
+  style?: any;
+  align?: 'left' | 'center';
+}) {
+  const [containerW, setContainerW] = useState(0);
+  const [textW, setTextW] = useState(0);
+  const translateX = useRef(new Animated.Value(0)).current;
+  const shouldScroll = containerW > 0 && textW > containerW + 2;
+
+  useEffect(() => {
+    translateX.stopAnimation();
+    if (!shouldScroll) {
+      translateX.setValue(0);
+      return;
+    }
+
+    const distance = containerW + textW;
+    const duration = Math.max(5500, Math.min(15000, Math.round(distance * 26)));
+
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.timing(translateX, {
+          toValue: containerW,
+          duration: 0,
+          useNativeDriver: true,
+        }),
+        Animated.timing(translateX, {
+          toValue: -textW,
+          duration,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [shouldScroll, containerW, textW, text]);
+
+  return (
+    <View
+      style={{
+        overflow: 'hidden',
+        width: '100%',
+        alignItems: !shouldScroll && align === 'center' ? 'center' : 'flex-start',
+      }}
+      onLayout={(e) => setContainerW(e.nativeEvent.layout.width)}
+    >
+      <ScrollView horizontal scrollEnabled={false} showsHorizontalScrollIndicator={false}>
+        <Animated.Text
+          numberOfLines={1}
+          onLayout={(e) => setTextW(e.nativeEvent.layout.width)}
+          style={[style, { transform: [{ translateX }] }]}
+        >
+          {text}
+        </Animated.Text>
+      </ScrollView>
+    </View>
+  );
+}
 
 export default function UjianJadwal() {
   const insets = useSafeAreaInsets();
@@ -71,6 +160,7 @@ export default function UjianJadwal() {
   const [activePanitia, setActivePanitia] = useState<any>(null);
   const [activeSop, setActiveSop] = useState<any>(null);
   const [currentUser, setCurrentUser] = useState<any>(null);
+  const [isOperatorOnly, setIsOperatorOnly] = useState(false);
   const [isOperatorOrPanitiaCore, setIsOperatorOrPanitiaCore] = useState(false);
   const [isWakaKurikulum, setIsWakaKurikulum] = useState(false);
   const [taughtMapelIds, setTaughtMapelIds] = useState<string[]>([]);
@@ -83,7 +173,48 @@ export default function UjianJadwal() {
 
   // Filters (18.00 Rollover)
   const [filterHari, setFilterHari] = useState<string>(() => getOperationalDayName());
+  const prevFilterHariRef = useRef<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+
+  const handleSearchFocus = () => {
+    if (filterHari !== 'Semua') {
+      prevFilterHariRef.current = filterHari;
+      setFilterHari('Semua');
+    }
+  };
+
+  const handleSearchChange = (val: string) => {
+    setSearchQuery(val);
+    if (val.trim().length > 0) {
+      if (filterHari !== 'Semua') {
+        if (!prevFilterHariRef.current) prevFilterHariRef.current = filterHari;
+        setFilterHari('Semua');
+      }
+    } else if (prevFilterHariRef.current) {
+      setFilterHari(prevFilterHariRef.current);
+      prevFilterHariRef.current = null;
+    }
+  };
+
+  const handleSearchBlur = () => {
+    if (!searchQuery.trim() && prevFilterHariRef.current) {
+      setFilterHari(prevFilterHariRef.current);
+      prevFilterHariRef.current = null;
+    }
+  };
+
+  const handleClearSearch = () => {
+    setSearchQuery('');
+    if (prevFilterHariRef.current) {
+      setFilterHari(prevFilterHariRef.current);
+      prevFilterHariRef.current = null;
+    }
+  };
+
+  const handleSelectHari = (hari: string) => {
+    prevFilterHariRef.current = null;
+    setFilterHari(hari);
+  };
 
   // Modal Tambah / Edit Jadwal
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -131,6 +262,8 @@ export default function UjianJadwal() {
   const [targetJadwalForRuang, setTargetJadwalForRuang] = useState<any>(null);
   const [applyToAllJadwal, setApplyToAllJadwal] = useState(true);
   const [modeRuang, setModeRuang] = useState<'default' | 'acak' | 'custom'>('default');
+  const [alokasiSeatMap, setAlokasiSeatMap] = useState<Record<string, number>>({});
+  const [selectedExamKelasNames, setSelectedExamKelasNames] = useState<string[]>([]);
   const [selectedActiveRuangIds, setSelectedActiveRuangIds] = useState<string[]>([]);
   const [siswaPesertaList, setSiswaPesertaList] = useState<any[]>([]);
   const [alokasiRuangMap, setAlokasiRuangMap] = useState<Record<string, string>>({});
@@ -139,6 +272,11 @@ export default function UjianJadwal() {
   const [savingRuangPeserta, setSavingRuangPeserta] = useState(false);
   const [searchSiswaRuang, setSearchSiswaRuang] = useState('');
   const [filterKelasRuang, setFilterKelasRuang] = useState('Semua');
+  const [searchStatusSoal, setSearchStatusSoal] = useState('');
+  // Pop-up filter ruangan sebelum cetak Denah Duduk / Kartu Meja (ringan per 1 ruangan)
+  const [printRoomPickerDocType, setPrintRoomPickerDocType] = useState<'denah' | 'kartu' | null>(null);
+  const [printRoomPickerRooms, setPrintRoomPickerRooms] = useState<any[]>([]);
+  const [printingRoomId, setPrintingRoomId] = useState<string | null>(null);
 
   // Pengaturan Pengawas Setiap Ruangan
   const [guruList, setGuruList] = useState<any[]>([]);
@@ -149,21 +287,79 @@ export default function UjianJadwal() {
   const [savingPengawasRuang, setSavingPengawasRuang] = useState(false);
   const [globalPengawasId, setGlobalPengawasId] = useState('');
   const [jadwalPengawasRuangMap, setJadwalPengawasRuangMap] = useState<Record<string, any[]>>({});
+  const [jadwalMengajarList, setJadwalMengajarList] = useState<any[]>([]);
+  const [expandedPengampuMap, setExpandedPengampuMap] = useState<Record<string, boolean>>({});
+  const [expandedPengawasMap, setExpandedPengawasMap] = useState<Record<string, boolean>>({});
+  const [activeMainTab, setActiveMainTab] = useState<'jadwal' | 'kelengkapan' | 'kisi_kisi'>('jadwal');
+  const [searchKisiKisi, setSearchKisiKisi] = useState('');
+  const [filterKisiStatus, setFilterKisiStatus] = useState<'semua' | 'published' | 'draft' | 'belum'>('semua');
+  const [selectedBankForKisi, setSelectedBankForKisi] = useState<any>(null);
+  const [isKisiModalOpen, setIsKisiModalOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // Modal Pengaturan Ujian CBT
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Status dinamis mengikuti waktu sekarang: sebelum -> 'terjadwal', saat -> 'berlangsung', selesai -> 'selesai'
+  const getDynamicJadwalStatus = (j: any): 'terjadwal' | 'berlangsung' | 'selesai' => {
+    if (!j?.tanggal_ujian || !j?.jam_mulai || !j?.jam_selesai) {
+      return (j?.status as any) || 'terjadwal';
+    }
+    const [y, m, d] = String(j.tanggal_ujian).slice(0, 10).split('-').map(Number);
+    const [sh, sm] = String(j.jam_mulai).split(':').map(Number);
+    const [eh, em] = String(j.jam_selesai).split(':').map(Number);
+    if (!y || !m || !d || Number.isNaN(sh) || Number.isNaN(sm) || Number.isNaN(eh) || Number.isNaN(em)) {
+      return (j?.status as any) || 'terjadwal';
+    }
+    const startMs = new Date(y, m - 1, d, sh, sm, 0, 0).getTime();
+    const endMs = new Date(y, m - 1, d, eh, em, 59, 999).getTime();
+    if (nowMs < startMs) return 'terjadwal';
+    if (nowMs <= endMs) return 'berlangsung';
+    return 'selesai';
+  };
+
+  // Modal Pengaturan Ujian CBT (Sinkron 12 kolom penuh dengan setup_cbt_pengaturan_ujian.sql & Web-App)
   const [isPengaturanModalOpen, setIsPengaturanModalOpen] = useState(false);
   const [savingPengaturan, setSavingPengaturan] = useState(false);
   const [pengaturanData, setPengaturanData] = useState({
     id: null as number | null,
+    waktu_mulai_fleksibel: false,
+    waktu_selesai_fleksibel: false,
+    izinkan_soal_pg: true,
+    izinkan_soal_isian: true,
+    izinkan_soal_esai: true,
+    minimal_kata_esai: 5,
+    hentikan_timer: false,
     tampilkan_kamera: true,
+    durasi_blokir_menit: 5,
     blokir_menengok: true,
-    blokir_pindah_tab: true,
-    durasi_blokir_detik: 300,
-    menit_tombol_selesai: 15,
+    blokir_tekan_tombol: true,
+    blokir_keluar_browser: true,
     tampilkan_hasil: false,
     tampilkan_ranking: false,
-    waktu_fleksibel: false,
+    tampilkan_kesalahan: false,
+    tampilkan_tombol_selesai_menit: 15,
+    gunakan_keyboard_aman: false,
   });
+
+  const handleToggleJenisSoalSetting = (
+    field: 'izinkan_soal_pg' | 'izinkan_soal_isian' | 'izinkan_soal_esai',
+    nextVal: boolean
+  ) => {
+    const nextState = { ...pengaturanData, [field]: nextVal };
+    if (!nextState.izinkan_soal_pg && !nextState.izinkan_soal_isian && !nextState.izinkan_soal_esai) {
+      Alert.alert(
+        'Minimal 1 Jenis Soal Aktif',
+        'Pilih minimal satu jenis soal (Pilihan Ganda, Jawaban Singkat, atau Esai) agar guru tetap dapat menyusun soal ujian.'
+      );
+      return;
+    }
+    setPengaturanData(nextState);
+  };
+
+  const liveSoalPolicy = resolveSoalPolicySettings(pengaturanData);
 
   useEffect(() => {
     initData();
@@ -239,6 +435,7 @@ export default function UjianJadwal() {
           return l.includes('kurikulum');
         });
 
+        setIsOperatorOnly(isOp);
         setIsOperatorOrPanitiaCore(isCore);
         setIsWakaKurikulum(isWaka);
 
@@ -263,13 +460,14 @@ export default function UjianJadwal() {
 
   const fetchMetadata = async () => {
     try {
-      const [kRes, mRes, rRes, bRes, sRes, pRes, gRes] = await Promise.all([
+      const [kRes, mRes, rRes, bRes, sRes, pRes, jpRes, gRes] = await Promise.all([
         supabase.from('data_kelas').select('id, nama_kelas, ruang_id').order('nama_kelas'),
         supabase.from('data_mapel').select('id, nama_mapel').order('nama_mapel'),
         supabase.from('data_ruang').select('id, nama_ruang').order('nama_ruang'),
-        supabase.from('cbt_bank_soal').select('id, judul, total_soal, tingkat_kelas, mapel_id, jenis_ujian, pengawas_guru_id, pengawas:data_guru!cbt_bank_soal_pengawas_guru_id_fkey(nama)').order('judul'),
+        supabase.from('cbt_bank_soal').select('*').order('judul'),
         supabase.from('cbt_sop_persetujuan').select('*').order('created_at', { ascending: false }).limit(1).maybeSingle(),
-        supabase.from('pembelajaran').select('id, guru_id, kelas_id, mapel_id'),
+        supabase.from('pembelajaran').select('id, guru_id, kelas_id, mapel_id, data_kelas(id, nama_kelas), data_guru(id, nama, tanggal_keluar)'),
+        supabase.from('jadwal_pelajaran').select('id, guru_id, kelas_id, mapel_id, is_istirahat, data_kelas(id, nama_kelas), data_guru(id, nama, tanggal_keluar)'),
         supabase.from('data_guru').select('id, nama').is('tanggal_keluar', null).order('nama'),
       ]);
 
@@ -288,7 +486,8 @@ export default function UjianJadwal() {
       }
       if (bRes.data) setBankSoalList(bRes.data);
       if (sRes.data) setActiveSop(sRes.data);
-      if (pRes.data) setPembelajaranList(pRes.data);
+      setJadwalMengajarList(jpRes.data || []);
+      setPembelajaranList([...(pRes.data || []), ...(jpRes.data || [])]);
       if (gRes?.data) setGuruList(gRes.data);
     } catch (e) {
       console.error('Error fetchMetadata:', e);
@@ -342,7 +541,7 @@ export default function UjianJadwal() {
 
   const fetchPengaturan = async () => {
     try {
-      const { data, error } = await supabase
+      const { data } = await supabase
         .from('cbt_pengaturan_ujian')
         .select('*')
         .order('updated_at', { ascending: false })
@@ -350,16 +549,27 @@ export default function UjianJadwal() {
         .maybeSingle();
 
       if (data) {
+        const timeFlags = resolveExamTimeFlags(data);
+        const soalPolicy = resolveSoalPolicySettings(data);
         setPengaturanData({
           id: data.id,
+          waktu_mulai_fleksibel: timeFlags.waktuMulaiFleksibel,
+          waktu_selesai_fleksibel: timeFlags.waktuSelesaiFleksibel,
+          izinkan_soal_pg: soalPolicy.allowPg,
+          izinkan_soal_isian: soalPolicy.allowIsian,
+          izinkan_soal_esai: soalPolicy.allowEsai,
+          minimal_kata_esai: soalPolicy.minEsaiWords,
+          hentikan_timer: !!data.hentikan_timer,
           tampilkan_kamera: data.tampilkan_kamera !== false,
+          durasi_blokir_menit: data.durasi_blokir_menit ?? 5,
           blokir_menengok: data.blokir_menengok !== false,
-          blokir_pindah_tab: data.blokir_pindah_tab !== false,
-          durasi_blokir_detik: data.durasi_blokir_detik || 300,
-          menit_tombol_selesai: data.menit_tombol_selesai ?? 15,
+          blokir_tekan_tombol: data.blokir_tekan_tombol !== false,
+          blokir_keluar_browser: data.blokir_keluar_browser !== false,
           tampilkan_hasil: !!data.tampilkan_hasil,
           tampilkan_ranking: !!data.tampilkan_ranking,
-          waktu_fleksibel: !!data.waktu_fleksibel,
+          tampilkan_kesalahan: !!data.tampilkan_kesalahan,
+          tampilkan_tombol_selesai_menit: data.tampilkan_tombol_selesai_menit ?? 15,
+          gunakan_keyboard_aman: !!data.gunakan_keyboard_aman,
         });
       }
     } catch (e) {
@@ -370,31 +580,184 @@ export default function UjianJadwal() {
   const handleSavePengaturan = async () => {
     try {
       setSavingPengaturan(true);
+      const parsedDurasi = Number(pengaturanData.durasi_blokir_menit);
+      const parsedMenitSelesai = Number(pengaturanData.tampilkan_tombol_selesai_menit);
+      const mulaiFlex = Boolean(pengaturanData.waktu_mulai_fleksibel);
+      const selesaiFlex = Boolean(pengaturanData.waktu_selesai_fleksibel);
+      const resolvedSoalPolicy = resolveSoalPolicySettings(pengaturanData);
       const payload: any = {
+        waktu_mulai_fleksibel: mulaiFlex,
+        waktu_selesai_fleksibel: selesaiFlex,
+        izinkan_soal_pg: resolvedSoalPolicy.allowPg,
+        izinkan_soal_isian: resolvedSoalPolicy.allowIsian,
+        izinkan_soal_esai: resolvedSoalPolicy.allowEsai,
+        minimal_kata_esai: resolvedSoalPolicy.minEsaiWords,
+        hentikan_timer: pengaturanData.hentikan_timer,
         tampilkan_kamera: pengaturanData.tampilkan_kamera,
+        durasi_blokir_menit: Number.isNaN(parsedDurasi) ? 5 : Math.max(0, parsedDurasi),
         blokir_menengok: pengaturanData.blokir_menengok,
-        blokir_pindah_tab: pengaturanData.blokir_pindah_tab,
-        durasi_blokir_detik: Number(pengaturanData.durasi_blokir_detik) || 300,
-        menit_tombol_selesai: Number(pengaturanData.menit_tombol_selesai) || 15,
+        blokir_tekan_tombol: pengaturanData.blokir_tekan_tombol,
+        blokir_keluar_browser: pengaturanData.blokir_keluar_browser,
         tampilkan_hasil: pengaturanData.tampilkan_hasil,
         tampilkan_ranking: pengaturanData.tampilkan_ranking,
-        waktu_fleksibel: pengaturanData.waktu_fleksibel,
+        tampilkan_kesalahan: pengaturanData.tampilkan_kesalahan,
+        tampilkan_tombol_selesai_menit: Number.isNaN(parsedMenitSelesai) ? 15 : Math.max(0, parsedMenitSelesai),
+        gunakan_keyboard_aman: Boolean(pengaturanData.gunakan_keyboard_aman),
         updated_at: new Date().toISOString(),
       };
 
-      if (pengaturanData.id) {
-        const { error } = await supabase.from('cbt_pengaturan_ujian').update(payload).eq('id', pengaturanData.id);
-        if (error) throw error;
-      } else {
-        const { data: newRow, error } = await supabase.from('cbt_pengaturan_ujian').insert([payload]).select().single();
-        if (error) throw error;
-        if (newRow) setPengaturanData(prev => ({ ...prev, id: newRow.id }));
+      const saveRow = async (rowPayload: any) => {
+        let targetId = pengaturanData.id;
+
+        // Pengaman singleton: selalu periksa baris eksisting sebelum INSERT agar tidak pernah tercipta baris ke-2
+        if (!targetId) {
+          const { data: existingRow } = await supabase
+            .from('cbt_pengaturan_ujian')
+            .select('id')
+            .order('updated_at', { ascending: false })
+            .order('id', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          if (existingRow?.id) {
+            targetId = existingRow.id;
+            setPengaturanData((prev) => ({ ...prev, id: existingRow.id }));
+          }
+        }
+
+        if (targetId) {
+          const { error } = await supabase
+            .from('cbt_pengaturan_ujian')
+            .update(rowPayload)
+            .eq('id', targetId);
+          if (error) throw error;
+          return targetId;
+        }
+
+        const { data: newRow, error } = await supabase
+          .from('cbt_pengaturan_ujian')
+          .insert([rowPayload])
+          .select('id')
+          .single();
+
+        if (error) {
+          // Jika terkena constraint singleton (race condition antar perangkat), langsung UPDATE baris yang sudah ada
+          if (error.code === '23505') {
+            const { data: raceRow } = await supabase
+              .from('cbt_pengaturan_ujian')
+              .select('id')
+              .order('updated_at', { ascending: false })
+              .order('id', { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            if (raceRow?.id) {
+              const { error: updErr } = await supabase
+                .from('cbt_pengaturan_ujian')
+                .update(rowPayload)
+                .eq('id', raceRow.id);
+              if (updErr) throw updErr;
+              setPengaturanData((prev) => ({ ...prev, id: raceRow.id }));
+              return raceRow.id;
+            }
+          }
+          throw error;
+        }
+
+        if (newRow?.id) {
+          setPengaturanData((prev) => ({ ...prev, id: newRow.id }));
+          return newRow.id;
+        }
+        return null;
+      };
+
+      const OPTIONAL_COLS = [
+        'gunakan_keyboard_aman',
+        'izinkan_soal_pg',
+        'izinkan_soal_isian',
+        'izinkan_soal_esai',
+        'minimal_kata_esai',
+        'waktu_mulai_fleksibel',
+        'waktu_selesai_fleksibel',
+        'waktu_fleksibel',
+        'waktu_selesai_tidak_fleksibel',
+      ];
+      let savedWithoutKeyboardCol = false;
+      let savedWithoutSoalPolicyCols = false;
+      const workingPayload: any = { ...payload };
+
+      for (let attempt = 0; attempt <= OPTIONAL_COLS.length; attempt++) {
+        try {
+          await saveRow(workingPayload);
+          break;
+        } catch (saveErr: any) {
+          const errMsg = String(saveErr?.message || '').toLowerCase();
+          const isSchemaColErr = errMsg.includes('schema cache') || errMsg.includes('column');
+          if (!isSchemaColErr || attempt === OPTIONAL_COLS.length) {
+            throw saveErr;
+          }
+          const matchedCol = OPTIONAL_COLS.find(
+            (col) => col in workingPayload && errMsg.includes(col)
+          );
+          if (matchedCol) {
+            delete workingPayload[matchedCol];
+            if (matchedCol === 'waktu_mulai_fleksibel') {
+              workingPayload.waktu_fleksibel = mulaiFlex;
+            } else if (matchedCol === 'waktu_selesai_fleksibel') {
+              workingPayload.waktu_selesai_tidak_fleksibel = !selesaiFlex;
+            } else if (matchedCol === 'gunakan_keyboard_aman') {
+              savedWithoutKeyboardCol = true;
+            } else if (
+              matchedCol === 'izinkan_soal_pg' ||
+              matchedCol === 'izinkan_soal_isian' ||
+              matchedCol === 'izinkan_soal_esai' ||
+              matchedCol === 'minimal_kata_esai'
+            ) {
+              savedWithoutSoalPolicyCols = true;
+            }
+          } else {
+            let removedAny = false;
+            for (const col of [
+              'gunakan_keyboard_aman',
+              'izinkan_soal_pg',
+              'izinkan_soal_isian',
+              'izinkan_soal_esai',
+              'minimal_kata_esai',
+              'waktu_mulai_fleksibel',
+              'waktu_selesai_fleksibel',
+            ]) {
+              if (col in workingPayload) {
+                delete workingPayload[col];
+                if (col === 'gunakan_keyboard_aman') savedWithoutKeyboardCol = true;
+                if (col.startsWith('izinkan_soal_') || col === 'minimal_kata_esai') {
+                  savedWithoutSoalPolicyCols = true;
+                }
+                removedAny = true;
+              }
+            }
+            if (!removedAny) throw saveErr;
+          }
+        }
       }
 
-      Alert.alert('Berhasil', 'Pengaturan sistem ujian CBT berhasil disimpan.');
+      if (savedWithoutSoalPolicyCols || (savedWithoutKeyboardCol && pengaturanData.gunakan_keyboard_aman)) {
+        Alert.alert(
+          'Pengaturan Sebagian Tersimpan',
+          'Beberapa kolom baru (jenis soal aktif / minimal kata esai / keyboard aman) belum ada di tabel cbt_pengaturan_ujian. Jalankan setup_cbt_pengaturan_ujian.sql di Supabase SQL Editor lalu simpan ulang.'
+        );
+      } else {
+        Alert.alert('Berhasil', 'Pengaturan sistem ujian CBT berhasil disimpan.');
+      }
       setIsPengaturanModalOpen(false);
     } catch (e: any) {
-      Alert.alert('Gagal', e.message || 'Gagal menyimpan pengaturan ujian.');
+      const msg = e?.message || 'Gagal menyimpan pengaturan ujian.';
+      if (msg.toLowerCase().includes('column') || msg.toLowerCase().includes('schema cache')) {
+        Alert.alert(
+          'Kolom Database Belum Lengkap',
+          'Jalankan file setup_cbt_pengaturan_ujian.sql di Supabase SQL Editor untuk melengkapi seluruh kolom cbt_pengaturan_ujian.'
+        );
+      } else {
+        Alert.alert('Gagal', msg);
+      }
     } finally {
       setSavingPengaturan(false);
     }
@@ -410,6 +773,63 @@ export default function UjianJadwal() {
     const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
     const d = new Date(dateString);
     return days[d.getDay()] || 'Senin';
+  };
+
+  // Pemetaan Guru Pengampu per Kelas untuk setiap Mapel langsung dari database Jadwal Mengajar (jadwal_pelajaran)
+  const mapelPengampuPerKelasMap = useMemo(() => {
+    const kelasById = new Map<number, string>();
+    (kelasList || []).forEach((k: any) => kelasById.set(Number(k.id), k.nama_kelas));
+
+    const guruById = new Map<number, string>();
+    (guruList || []).forEach((g: any) => guruById.set(Number(g.id), g.nama || '-'));
+
+    const temp: Record<string, Map<number, { kelas_id: number; nama_kelas: string; guruNames: Set<string> }>> = {};
+
+    (jadwalMengajarList || []).forEach((row: any) => {
+      if (row?.is_istirahat === true) return;
+      if (!row?.mapel_id || !row?.kelas_id || !row?.guru_id) return;
+      const guruRel = Array.isArray(row.data_guru) ? row.data_guru[0] : row.data_guru;
+      const kelasRel = Array.isArray(row.data_kelas) ? row.data_kelas[0] : row.data_kelas;
+      if (guruRel?.tanggal_keluar) return; // Abaikan guru non-aktif
+
+      const mId = String(row.mapel_id);
+      const kId = Number(row.kelas_id);
+      const gId = Number(row.guru_id);
+      const namaKelas = kelasRel?.nama_kelas || kelasById.get(kId) || `Kelas ${kId}`;
+      const namaGuru = guruRel?.nama || guruById.get(gId);
+      if (!namaKelas || !namaGuru) return;
+
+      if (!temp[mId]) temp[mId] = new Map();
+      if (!temp[mId].has(kId)) {
+        temp[mId].set(kId, { kelas_id: kId, nama_kelas: namaKelas, guruNames: new Set() });
+      }
+      temp[mId].get(kId)!.guruNames.add(namaGuru);
+    });
+
+    const result: Record<string, { kelas_id: number; nama_kelas: string; guru_nama: string }[]> = {};
+    Object.entries(temp).forEach(([mId, kelasMap]) => {
+      result[mId] = Array.from(kelasMap.values())
+        .map((item) => ({
+          kelas_id: item.kelas_id,
+          nama_kelas: item.nama_kelas,
+          guru_nama: Array.from(item.guruNames).join(', '),
+        }))
+        .sort((a, b) =>
+          String(a.nama_kelas).localeCompare(String(b.nama_kelas), 'id', { numeric: true })
+        );
+    });
+
+    return result;
+  }, [jadwalMengajarList, kelasList, guruList]);
+
+  const togglePengampuCard = (jadwalId: any) => {
+    const key = String(jadwalId);
+    setExpandedPengampuMap((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const togglePengawasCard = (jadwalId: any) => {
+    const key = String(jadwalId);
+    setExpandedPengawasMap((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const formatDateIndo = (dateStr: string) => {
@@ -645,10 +1065,18 @@ export default function UjianJadwal() {
         else if (u.includes('IX')) tingkat = '9';
       }
       const jenisUjian = activeJadwalItem?.jenis_ujian || 'PSTS';
+      const jDateObj = activeJadwalItem?.tanggal_ujian ? new Date(activeJadwalItem.tanggal_ujian) : new Date();
+      const safeJDate = Number.isNaN(jDateObj.getTime()) ? new Date() : jDateObj;
+      const jYear = safeJDate.getFullYear();
+      const jIsGanjil = safeJDate.getMonth() >= 6;
+      const targetTahun = jIsGanjil ? `${jYear}/${jYear + 1}` : `${jYear - 1}/${jYear}`;
+      const targetSem = jIsGanjil ? 'ganjil' : 'genap';
       const matchingBank = bankSoalList.find((b: any) =>
         Number(b.mapel_id) === Number(activeJadwalItem?.mapel_id) &&
         (String(b.tingkat_kelas) === tingkat || String(b.tingkat_kelas) === 'Semua') &&
-        (!b.jenis_ujian || String(b.jenis_ujian).toUpperCase() === String(jenisUjian).toUpperCase())
+        (!b.jenis_ujian || String(b.jenis_ujian).toUpperCase() === String(jenisUjian).toUpperCase()) &&
+        (!b.tahun_pelajaran || String(b.tahun_pelajaran).trim() === targetTahun) &&
+        (!b.semester || String(b.semester).trim().toLowerCase() === targetSem)
       );
       const bankIdToUse = matchingBank?.id || '';
 
@@ -851,6 +1279,76 @@ export default function UjianJadwal() {
     }
   };
 
+  // Helper mengambil SOP bertanda tangan Ketua Panitia + Identitas Ketua untuk seluruh dokumen cetak
+  const fetchKetuaAndSopForPrint = async () => {
+    const [panitiaRes, sopRowsRes, jabatanRes] = await Promise.all([
+      supabase.from('cbt_struktur_panitia').select('*').order('id', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('cbt_sop_persetujuan').select('*').order('created_at', { ascending: false }).limit(10),
+      supabase
+        .from('jabatan_guru')
+        .select('guru_id, jabatan_utama, jabatan_lain_1, jabatan_lain_2, jabatan_lain_3, guru:guru_id(id, nama, nip)'),
+    ]);
+
+    const panitia = panitiaRes.data || {};
+    const sopList = sopRowsRes.data || [];
+    const signedSopRow = sopList.find((r: any) => r?.tanda_tangan_ketua && String(r.tanda_tangan_ketua).trim() !== '');
+    const latestSopRow = sopList[0] || activeSop || {};
+    const sop: any = {
+      ...latestSopRow,
+      ...(signedSopRow ? { tanda_tangan_ketua: signedSopRow.tanda_tangan_ketua } : {}),
+    };
+
+    let ketuaGuruId: any = panitia.ketua_panitia_guru_id || null;
+    let ketuaNama = 'Ketua Panitia';
+    let ketuaNip = '-';
+
+    if (ketuaGuruId) {
+      const { data: gData } = await supabase.from('data_guru').select('id, nama, nip').eq('id', ketuaGuruId).maybeSingle();
+      if (gData) {
+        ketuaNama = gData.nama || ketuaNama;
+        ketuaNip = gData.nip || ketuaNip;
+      }
+    } else {
+      const foundKetua: any = (jabatanRes.data || []).find((jg: any) =>
+        [jg.jabatan_utama, jg.jabatan_lain_1, jg.jabatan_lain_2, jg.jabatan_lain_3].some((r) =>
+          (r || '').toLowerCase().includes('ketua panitia')
+        )
+      );
+      const guruObj = Array.isArray(foundKetua?.guru) ? foundKetua.guru[0] : foundKetua?.guru;
+      if (guruObj) {
+        ketuaGuruId = guruObj.id || foundKetua?.guru_id || null;
+        ketuaNama = guruObj.nama || ketuaNama;
+        ketuaNip = guruObj.nip || ketuaNip;
+      }
+    }
+
+    let rawTtdKetua = sop?.tanda_tangan_ketua || '';
+    if (!rawTtdKetua && ketuaGuruId) {
+      const { data: pgRow } = await supabase
+        .from('cbt_persetujuan_guru')
+        .select('tanda_tangan_guru')
+        .eq('guru_id', Number(ketuaGuruId))
+        .not('tanda_tangan_guru', 'is', null)
+        .order('id', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (pgRow?.tanda_tangan_guru) {
+        rawTtdKetua = pgRow.tanda_tangan_guru;
+      }
+    }
+
+    let ttdKetuaHtml = '<div style="height:65px;"></div>';
+    if (rawTtdKetua) {
+      if (String(rawTtdKetua).trim().startsWith('<svg')) {
+        ttdKetuaHtml = `<div class="ttd-svg-box" style="height:65px; display:flex; align-items:center; justify-content:center;">${rawTtdKetua}</div>`;
+      } else {
+        ttdKetuaHtml = `<img src="${rawTtdKetua}" style="max-height:65px; max-width:160px; object-fit:contain;" />`;
+      }
+    }
+
+    return { sop, ketuaNama, ketuaNip, ttdKetuaHtml };
+  };
+
   // Print PDF Hadir Peserta (Menyesuaikan Ruangan Terpilih)
   const handlePrintHadir = async (jadwal: any, ruangId: string) => {
     try {
@@ -870,7 +1368,7 @@ export default function UjianJadwal() {
         qSiswaPeserta = qSiswaPeserta.eq('ruang_id', ruangId);
       }
 
-      const [pRuangRes, fallbackSiswaRes, lembagaRes, panitiaRes, sopRes] = await Promise.all([
+      const [pRuangRes, fallbackSiswaRes, lembagaRes, ketuaSop] = await Promise.all([
         qSiswaPeserta,
         supabase
           .from('data_siswa')
@@ -880,8 +1378,7 @@ export default function UjianJadwal() {
           .order('kelas', { ascending: true })
           .order('nama_lengkap', { ascending: true }),
         supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
-        supabase.from('cbt_struktur_panitia').select('*').order('id', { ascending: false }).limit(1).maybeSingle(),
-        supabase.from('cbt_sop_persetujuan').select('*').order('created_at', { ascending: false }).limit(1).maybeSingle(),
+        fetchKetuaAndSopForPrint(),
       ]);
 
       let pRuangData = pRuangRes.data || [];
@@ -926,40 +1423,82 @@ export default function UjianJadwal() {
         }
       }
       const lembaga = lembagaRes.data || {};
-      const sop = sopRes.data || activeSop || {};
-      const panitia = panitiaRes.data || {};
+      const { sop, ketuaNama, ketuaNip, ttdKetuaHtml } = ketuaSop;
 
-      let ketuaNama = 'Ketua Panitia';
-      let ketuaNip = '-';
-      if (panitia.ketua_panitia_guru_id) {
-        const { data: gData } = await supabase.from('data_guru').select('nama, nip').eq('id', panitia.ketua_panitia_guru_id).maybeSingle();
-        if (gData) {
-          ketuaNama = gData.nama || ketuaNama;
-          ketuaNip = gData.nip || ketuaNip;
-        }
-      }
+      // Ambil Tanda Tangan Daftar Hadir Siswa & TTD Pengawas (jika sudah menandatangani selesai ujian)
+      const studentSigMap: Record<string, string> = {};
+      let pengawasNamaPrint = jadwal.pengawas?.nama || '( ........................................... )';
+      let pengawasNipPrint = jadwal.pengawas?.nip || '-';
+      let ttdPengawasHtml = '<div style="height: 65px;"></div>';
 
-      let ttdKetuaHtml = '';
-      if (sop?.tanda_tangan_ketua) {
-        if (sop.tanda_tangan_ketua.startsWith('<svg')) {
-          ttdKetuaHtml = `<div style="height:65px; display:flex; align-items:center; justify-content:center;">${sop.tanda_tangan_ketua}</div>`;
-        } else {
-          ttdKetuaHtml = `<img src="${sop.tanda_tangan_ketua}" style="max-height:65px; max-width:160px; object-fit:contain;" />`;
+      try {
+        let baQuery = supabase
+          .from('cbt_berita_acara')
+          .select('pengawas_guru_id, tanda_tangan_pengawas, pengawas:pengawas_guru_id(nama, nip)')
+          .eq('jadwal_id', jadwal.id);
+        if (ruangId) {
+          baQuery = baQuery.eq('ruang_id', Number(ruangId));
         }
-      } else {
-        ttdKetuaHtml = '<div style="height:65px;"></div>';
-      }
+        const [sesiRowsRes, baPrintRes] = await Promise.all([
+          supabase.from('cbt_sesi_siswa').select('id, siswa_id').eq('jadwal_id', jadwal.id),
+          baQuery.order('id', { ascending: false }).limit(1),
+        ]);
+
+        const baRow: any = baPrintRes?.data?.[0];
+        if (baRow?.pengawas?.nama) {
+          pengawasNamaPrint = baRow.pengawas.nama;
+          pengawasNipPrint = baRow.pengawas.nip || '-';
+        }
+        if (baRow?.tanda_tangan_pengawas) {
+          if (String(baRow.tanda_tangan_pengawas).trim().startsWith('<svg')) {
+            ttdPengawasHtml = `<div class="ttd-svg-box" style="height:65px; display:flex; align-items:center; justify-content:center;">${baRow.tanda_tangan_pengawas}</div>`;
+          } else {
+            ttdPengawasHtml = `<img src="${baRow.tanda_tangan_pengawas}" style="max-height:65px; max-width:160px; object-fit:contain;" />`;
+          }
+        }
+
+        const sesiRows = sesiRowsRes.data || [];
+        if (sesiRows.length > 0) {
+          const sesiToSiswa: Record<string, string> = {};
+          const sesiIds: any[] = [];
+          sesiRows.forEach((sr: any) => {
+            sesiToSiswa[String(sr.id)] = String(sr.siswa_id);
+            sesiIds.push(sr.id);
+          });
+          const { data: sigLogs } = await supabase
+            .from('cbt_log_pelanggaran')
+            .select('sesi_id, keterangan')
+            .in('sesi_id', sesiIds)
+            .eq('jenis_pelanggaran', 'tanda_tangan_hadir_siswa')
+            .order('id', { ascending: false });
+          (sigLogs || []).forEach((lg: any) => {
+            const sId = sesiToSiswa[String(lg.sesi_id)];
+            if (sId && lg.keterangan && !studentSigMap[sId]) {
+              studentSigMap[sId] = lg.keterangan;
+            }
+          });
+        }
+      } catch (_sigErr) {}
+
+      const renderStudentSigHtml = (siswaId: any, nomor: number) => {
+        const sig = studentSigMap[String(siswaId)];
+        if (!sig) return `${nomor}. .........`;
+        if (String(sig).trim().startsWith('<svg')) {
+          return `<div style="display:inline-flex; align-items:center; gap:3px; vertical-align:middle;"><span style="font-size:9px; color:#555;">${nomor}.</span><span class="student-sig-svg">${sig}</span></div>`;
+        }
+        return `<div style="display:inline-flex; align-items:center; gap:3px; vertical-align:middle;"><span style="font-size:9px; color:#555;">${nomor}.</span><img src="${sig}" style="max-height:26px; max-width:56px; object-fit:contain;" /></div>`;
+      };
 
       const rowsHtml = siswaList.map((s: any, idx: number) => `
-        <tr style="height:32px;">
+        <tr style="height:34px;">
           <td style="border:1px solid #000; text-align:center; font-weight:bold;">${idx + 1}</td>
           <td style="border:1px solid #000; text-align:center; font-family:monospace;">${s.nipd || '-'}</td>
           <td style="border:1px solid #000; text-align:center; font-family:monospace;">${s.nisn || '-'}</td>
           <td style="border:1px solid #000; padding:0 8px; font-weight:600;">${s.nama_lengkap || '-'}</td>
           <td style="border:1px solid #000; text-align:center;">${s.kelas || '-'}</td>
           <td style="border:1px solid #000; text-align:center;">${selectedRuang?.nama_ruang || 'Lab CBT'}</td>
-          <td style="border:1px solid #000; padding:0 6px; width:70px; font-size:10px; color:#555;">${idx % 2 === 0 ? `${idx + 1}. .........` : ''}</td>
-          <td style="border:1px solid #000; padding:0 6px; width:70px; font-size:10px; color:#555;">${idx % 2 !== 0 ? `${idx + 1}. .........` : ''}</td>
+          <td style="border:1px solid #000; padding:2px 4px; width:74px; font-size:10px; color:#555; vertical-align:middle;">${idx % 2 === 0 ? renderStudentSigHtml(s.id, idx + 1) : ''}</td>
+          <td style="border:1px solid #000; padding:2px 4px; width:74px; font-size:10px; color:#555; vertical-align:middle;">${idx % 2 !== 0 ? renderStudentSigHtml(s.id, idx + 1) : ''}</td>
         </tr>
       `).join('');
 
@@ -980,6 +1519,8 @@ export default function UjianJadwal() {
             .meta-table td { padding: 2px 4px; }
             .content-table { width: 100%; border-collapse: collapse; border: 1px solid #000; font-size: 9.5pt; font-family: Arial, sans-serif; }
             .content-table th { border: 1px solid #000; background-color: #f1f5f9; padding: 6px 4px; font-weight: bold; text-align: center; }
+            .student-sig-svg svg { max-height: 26px; max-width: 56px; width: auto; height: auto; display: block; }
+            .ttd-svg-box svg { max-height: 65px; max-width: 160px; width: auto; height: auto; display: block; }
             .ttd-container { margin-top: 30px; display: flex; justify-content: space-between; page-break-inside: avoid; }
             .ttd-box { width: 45%; text-align: center; font-size: 10.5pt; }
           </style>
@@ -1037,9 +1578,9 @@ export default function UjianJadwal() {
           <div class="ttd-container">
             <div class="ttd-box">
               <p style="margin: 0; font-weight: bold;">Pengawas Ruang Ujian,</p>
-              <div style="height: 65px;"></div>
-              <p style="margin: 0; font-weight: bold; text-decoration: underline;">${jadwal.pengawas?.nama || '( ........................................... )'}</p>
-              <p style="margin: 2px 0 0 0; font-size: 9pt; color: #444;">NIP. ${jadwal.pengawas?.nip || '-'}</p>
+              ${ttdPengawasHtml}
+              <p style="margin: 0; font-weight: bold; text-decoration: underline;">${pengawasNamaPrint}</p>
+              <p style="margin: 2px 0 0 0; font-size: 9pt; color: #444;">NIP. ${pengawasNipPrint}</p>
             </div>
             <div class="ttd-box">
               <p style="margin: 0;">${sop.titimangsa_tempat || 'Compreng'}, ${formatDateIndo(sop.titimangsa_tanggal || jadwal.tanggal_ujian)}</p>
@@ -1069,38 +1610,37 @@ export default function UjianJadwal() {
       setPrintingId(jadwal.id);
       const selectedRuang = ruangList.find((r) => String(r.id) === String(ruangId)) || jadwal.data_ruang;
 
-      const [lembagaRes, panitiaRes, sopRes, sesiRes] = await Promise.all([
+      let baQuery = supabase
+        .from('cbt_berita_acara')
+        .select('catatan_pelaksanaan, tanda_tangan_pengawas, pengawas:pengawas_guru_id(nama, nip)')
+        .eq('jadwal_id', jadwal.id);
+      if (ruangId) {
+        baQuery = baQuery.eq('ruang_id', Number(ruangId));
+      }
+
+      const [lembagaRes, ketuaSop, sesiRes, baRes] = await Promise.all([
         supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
-        supabase.from('cbt_struktur_panitia').select('*').order('id', { ascending: false }).limit(1).maybeSingle(),
-        supabase.from('cbt_sop_persetujuan').select('*').order('created_at', { ascending: false }).limit(1).maybeSingle(),
+        fetchKetuaAndSopForPrint(),
         supabase.from('cbt_sesi_siswa').select('id, status').eq('jadwal_id', jadwal.id),
+        baQuery.order('id', { ascending: false }).limit(1),
       ]);
 
       const lembaga = lembagaRes.data || {};
-      const sop = sopRes.data || activeSop || {};
-      const panitia = panitiaRes.data || {};
+      const { sop, ketuaNama, ketuaNip, ttdKetuaHtml } = ketuaSop;
       const sesiList = sesiRes.data || [];
-      const totalHadir = sesiList.filter((s: any) => s.status === 'selesai' || s.status === 'sedang_ujian').length;
+      const totalHadir = sesiList.filter((s: any) => ['selesai', 'mengerjakan', 'dijeda', 'sedang_ujian'].includes(s.status)).length;
 
-      let ketuaNama = 'Ketua Panitia';
-      let ketuaNip = '-';
-      if (panitia.ketua_panitia_guru_id) {
-        const { data: gData } = await supabase.from('data_guru').select('nama, nip').eq('id', panitia.ketua_panitia_guru_id).maybeSingle();
-        if (gData) {
-          ketuaNama = gData.nama || ketuaNama;
-          ketuaNip = gData.nip || ketuaNip;
-        }
-      }
-
-      let ttdKetuaHtml = '';
-      if (sop?.tanda_tangan_ketua) {
-        if (sop.tanda_tangan_ketua.startsWith('<svg')) {
-          ttdKetuaHtml = `<div style="height:65px; display:flex; align-items:center; justify-content:center;">${sop.tanda_tangan_ketua}</div>`;
+      const baRow: any = baRes?.data?.[0];
+      const baPengawas = Array.isArray(baRow?.pengawas) ? baRow.pengawas[0] : baRow?.pengawas;
+      const pengawasNamaPrint = baPengawas?.nama || jadwal.pengawas?.nama || '( ........................................... )';
+      const pengawasNipPrint = baPengawas?.nip || jadwal.pengawas?.nip || '-';
+      let ttdPengawasHtml = '<div style="height: 65px;"></div>';
+      if (baRow?.tanda_tangan_pengawas) {
+        if (String(baRow.tanda_tangan_pengawas).trim().startsWith('<svg')) {
+          ttdPengawasHtml = `<div class="ttd-svg-box" style="height:65px; display:flex; align-items:center; justify-content:center;">${baRow.tanda_tangan_pengawas}</div>`;
         } else {
-          ttdKetuaHtml = `<img src="${sop.tanda_tangan_ketua}" style="max-height:65px; max-width:160px; object-fit:contain;" />`;
+          ttdPengawasHtml = `<img src="${baRow.tanda_tangan_pengawas}" style="max-height:65px; max-width:160px; object-fit:contain;" />`;
         }
-      } else {
-        ttdKetuaHtml = '<div style="height:65px;"></div>';
       }
 
       const htmlContent = `
@@ -1121,6 +1661,7 @@ export default function UjianJadwal() {
             .meta-label { width: 220px; font-weight: 500; }
             .meta-val { flex: 1; font-weight: bold; }
             .catatan-box { border: 1px solid #333; background-color: #fafafa; padding: 12px; border-radius: 4px; min-height: 80px; margin: 14px 0; font-size: 10.5pt; }
+            .ttd-svg-box svg { max-height: 65px; max-width: 160px; width: auto; height: auto; display: block; }
             .ttd-container { margin-top: 36px; display: flex; justify-content: space-between; page-break-inside: avoid; }
             .ttd-box { width: 45%; text-align: center; font-size: 11pt; }
           </style>
@@ -1168,9 +1709,9 @@ export default function UjianJadwal() {
           <div class="ttd-container">
             <div class="ttd-box">
               <p style="margin: 0; font-weight: bold;">Pengawas Ruang Ujian,</p>
-              <div style="height: 65px;"></div>
-              <p style="margin: 0; font-weight: bold; text-decoration: underline;">${jadwal.pengawas?.nama || '( ........................................... )'}</p>
-              <p style="margin: 2px 0 0 0; font-size: 9.5pt; color: #444;">NIP. ${jadwal.pengawas?.nip || '-'}</p>
+              ${ttdPengawasHtml}
+              <p style="margin: 0; font-weight: bold; text-decoration: underline;">${pengawasNamaPrint}</p>
+              <p style="margin: 2px 0 0 0; font-size: 9.5pt; color: #444;">NIP. ${pengawasNipPrint}</p>
             </div>
             <div class="ttd-box">
               <p style="margin: 0;">${sop.titimangsa_tempat || 'Compreng'}, ${formatDateIndo(sop.titimangsa_tanggal || jadwal.tanggal_ujian)}</p>
@@ -1200,11 +1741,9 @@ export default function UjianJadwal() {
       setPrintingId(jadwal.id);
       const selectedRuang = ruangList.find((r) => String(r.id) === String(ruangId)) || jadwal.data_ruang;
 
-      const [lembagaRes, panitiaRes, sopRes, guruRes, allJadwalRes] = await Promise.all([
+      const [lembagaRes, ketuaSop, allJadwalRes] = await Promise.all([
         supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
-        supabase.from('cbt_struktur_panitia').select('*').order('id', { ascending: false }).limit(1).maybeSingle(),
-        supabase.from('cbt_sop_persetujuan').select('*').order('created_at', { ascending: false }).limit(1).maybeSingle(),
-        supabase.from('data_guru').select('id, nama, nip').is('tanggal_keluar', null),
+        fetchKetuaAndSopForPrint(),
         supabase.from('cbt_jadwal_ujian').select(`
           *,
           data_mapel(nama_mapel),
@@ -1214,34 +1753,11 @@ export default function UjianJadwal() {
       ]);
 
       const lembaga = lembagaRes.data || {};
-      const sop = sopRes.data || activeSop || {};
-      const panitia = panitiaRes.data || {};
-      const allGuru = guruRes.data || [];
+      const { sop, ketuaNama, ketuaNip, ttdKetuaHtml } = ketuaSop;
       const allJadwals = allJadwalRes.data || [];
-
-      let ketuaNama = 'Ketua Panitia';
-      let ketuaNip = '-';
-      if (panitia.ketua_panitia_guru_id) {
-        const found = allGuru.find((g: any) => Number(g.id) === Number(panitia.ketua_panitia_guru_id));
-        if (found) {
-          ketuaNama = found.nama;
-          ketuaNip = found.nip || '-';
-        }
-      }
 
       let kepsekNama = lembaga.kepala_sekolah || 'Kepala Sekolah';
       let kepsekNip = lembaga.nip_kepala_sekolah || '-';
-
-      let ttdKetuaHtml = '';
-      if (sop?.tanda_tangan_ketua) {
-        if (sop.tanda_tangan_ketua.startsWith('<svg')) {
-          ttdKetuaHtml = `<div style="height:65px; display:flex; align-items:center; justify-content:center;">${sop.tanda_tangan_ketua}</div>`;
-        } else {
-          ttdKetuaHtml = `<img src="${sop.tanda_tangan_ketua}" style="max-height:65px; max-width:160px; object-fit:contain;" />`;
-        }
-      } else {
-        ttdKetuaHtml = '<div style="height:65px;"></div>';
-      }
 
       const targetList = allJadwals.filter(j => String(j.id) === String(jadwal.id) || (j.tanggal_ujian === jadwal.tanggal_ujian));
       const listToRender = targetList.length > 0 ? targetList : [jadwal];
@@ -1272,6 +1788,7 @@ export default function UjianJadwal() {
             .doc-title { text-align: center; font-weight: bold; text-decoration: underline; font-size: 13pt; text-transform: uppercase; margin: 12px 0 2px 0; }
             .content-table { width: 100%; border-collapse: collapse; border: 1px solid #000; font-size: 10pt; font-family: Arial, sans-serif; margin-top: 14px; }
             .content-table th { border: 1px solid #000; background-color: #f1f5f9; padding: 7px 4px; font-weight: bold; text-align: center; }
+            .ttd-svg-box svg { max-height: 65px; max-width: 160px; width: auto; height: auto; display: block; }
             .ttd-container { margin-top: 35px; display: flex; justify-content: space-between; page-break-inside: avoid; }
             .ttd-box { width: 45%; text-align: center; font-size: 10.5pt; }
           </style>
@@ -1420,7 +1937,7 @@ export default function UjianJadwal() {
     try {
       const { data: sData } = await supabase
         .from('data_siswa')
-        .select('id, nama, nipd, nisn, kelas, status_keaktifan')
+        .select('id, nama, nipd, nisn, kelas, foto_url, status_keaktifan')
         .eq('status_keaktifan', 'Aktif')
         .neq('kelas', 'Calon Siswa')
         .order('kelas', { ascending: true })
@@ -1432,14 +1949,14 @@ export default function UjianJadwal() {
       // Coba ambil alokasi untuk target spesifik terlebih dahulu
       let { data: existingAlloc } = await supabase
         .from('cbt_peserta_ruang')
-        .select('siswa_id, ruang_id, jadwal_id')
+        .select('siswa_id, ruang_id, jadwal_id, nomor_meja')
         .eq('jadwal_id', target.id);
 
       // Jika jadwal spesifik ini belum memiliki alokasi, cari dari alokasi yang sudah pernah diatur dari jadwal mana pun
       if (!existingAlloc || existingAlloc.length === 0) {
         const { data: anyAlloc } = await supabase
           .from('cbt_peserta_ruang')
-          .select('siswa_id, ruang_id, jadwal_id')
+          .select('siswa_id, ruang_id, jadwal_id, nomor_meja')
           .order('id', { ascending: false });
         if (anyAlloc && anyAlloc.length > 0) {
           const fallbackJId = anyAlloc[0].jadwal_id;
@@ -1454,17 +1971,36 @@ export default function UjianJadwal() {
       setSelectedActiveRuangIds(allRIds);
 
       const newMap: Record<string, string> = {};
+      const seatMap: Record<string, number> = {};
+      const allDistinctKelas: string[] = Array.from(
+        new Set(allSiswa.map((s: any) => s.kelas).filter(Boolean))
+      ).sort((a: any, b: any) => String(a).localeCompare(String(b), 'id', { numeric: true })) as string[];
+
       if (existingAlloc && existingAlloc.length > 0) {
+        const allocSiswaIds = new Set<string>();
         existingAlloc.forEach((a: any) => {
           newMap[String(a.siswa_id)] = String(a.ruang_id);
+          allocSiswaIds.add(String(a.siswa_id));
+          if (a.nomor_meja) seatMap[String(a.siswa_id)] = Number(a.nomor_meja);
         });
+        const allocatedKelas: string[] = Array.from(
+          new Set(
+            allSiswa
+              .filter((s: any) => allocSiswaIds.has(String(s.id)))
+              .map((s: any) => s.kelas)
+              .filter(Boolean)
+          )
+        ) as string[];
+        setSelectedExamKelasNames(allocatedKelas.length > 0 ? allocatedKelas : allDistinctKelas);
       } else {
+        setSelectedExamKelasNames(allDistinctKelas);
         allSiswa.forEach((s: any) => {
           const targetRId = getRuangDefaultForSiswa(s, kelasList, ruangList);
           newMap[String(s.id)] = String(targetRId);
         });
       }
       setAlokasiRuangMap(newMap);
+      setAlokasiSeatMap(seatMap);
 
       // Inisialisasi ruangan target untuk mode custom (prioritas ruang kelas non kantor)
       const firstClassroom = (ruangList || []).find((r: any) => !r.nama_ruang.toLowerCase().includes('kantor')) || ruangList?.[0];
@@ -1479,37 +2015,172 @@ export default function UjianJadwal() {
     }
   };
 
+  const availableExamKelasNames = useMemo(() => {
+    return (Array.from(
+      new Set((siswaPesertaList || []).map((s: any) => s.kelas).filter(Boolean))
+    ) as string[]).sort((a, b) => String(a).localeCompare(String(b), 'id', { numeric: true }));
+  }, [siswaPesertaList]);
+
+  const eligibleSiswaPesertaList = useMemo(() => {
+    const allowedSet = new Set(selectedExamKelasNames);
+    return (siswaPesertaList || []).filter((s: any) => allowedSet.has(s.kelas));
+  }, [siswaPesertaList, selectedExamKelasNames]);
+
+  const handleToggleExamKelas = (kelasName: string) => {
+    const isChecked = selectedExamKelasNames.includes(kelasName);
+    const nextKelas = isChecked
+      ? selectedExamKelasNames.filter((k) => k !== kelasName)
+      : [...selectedExamKelasNames, kelasName];
+    setSelectedExamKelasNames(nextKelas);
+
+    if (isChecked) {
+      const removedIds = new Set(
+        siswaPesertaList.filter((s: any) => s.kelas === kelasName).map((s: any) => String(s.id))
+      );
+      setAlokasiRuangMap((prev) => {
+        const next = { ...prev };
+        removedIds.forEach((id) => delete next[id]);
+        return next;
+      });
+      setAlokasiSeatMap((prev) => {
+        const next = { ...prev };
+        removedIds.forEach((id) => delete next[id]);
+        return next;
+      });
+    } else {
+      const addedSiswa = siswaPesertaList.filter((s: any) => s.kelas === kelasName);
+      setAlokasiRuangMap((prev) => {
+        const next = { ...prev };
+        addedSiswa.forEach((s: any) => {
+          if (!next[String(s.id)]) {
+            next[String(s.id)] = String(getRuangDefaultForSiswa(s, kelasList, ruangList));
+          }
+        });
+        return next;
+      });
+    }
+  };
+
+  const handleToggleAllExamKelas = (selectAll: boolean) => {
+    if (selectAll) {
+      setSelectedExamKelasNames(availableExamKelasNames);
+      setAlokasiRuangMap((prev) => {
+        const next = { ...prev };
+        siswaPesertaList.forEach((s: any) => {
+          if (!next[String(s.id)]) {
+            next[String(s.id)] = String(getRuangDefaultForSiswa(s, kelasList, ruangList));
+          }
+        });
+        return next;
+      });
+    } else {
+      setSelectedExamKelasNames([]);
+      setAlokasiRuangMap({});
+      setAlokasiSeatMap({});
+    }
+  };
+
   const handleAcakRuangan = () => {
     if (selectedActiveRuangIds.length === 0) {
       Alert.alert('Peringatan', 'Silakan centang minimal 1 ruangan untuk pengacakan.');
       return;
     }
-    const shuffled = [...siswaPesertaList];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    if (eligibleSiswaPesertaList.length === 0) {
+      Alert.alert('Peringatan', 'Silakan ceklis minimal 1 kelas peserta ujian terlebih dahulu.');
+      return;
     }
-
-    const newMap: Record<string, string> = {};
-    shuffled.forEach((s, idx) => {
-      const rId = selectedActiveRuangIds[idx % selectedActiveRuangIds.length];
-      newMap[String(s.id)] = String(rId);
+    // 1b. Acak merata per kelas ke semua ruangan aktif (hanya kelas yang diceklis)
+    const newMap = distributeStudentsEvenlyByClass(eligibleSiswaPesertaList, selectedActiveRuangIds);
+    // 2a. Acak urutan tempat duduk antar kelas di tiap ruangan
+    const seatedRooms = buildRoomSeatingOrder(eligibleSiswaPesertaList, newMap, ruangList, 'acak');
+    const newSeatMap: Record<string, number> = {};
+    seatedRooms.forEach((rm) => {
+      rm.seats.forEach((st: any) => {
+        newSeatMap[String(st.id)] = st.nomor_meja;
+      });
     });
+
     setAlokasiRuangMap(newMap);
-    Alert.alert('Berhasil Diacak', `${shuffled.length} peserta telah diacak merata ke ${selectedActiveRuangIds.length} ruangan terpilih.`);
+    setAlokasiSeatMap(newSeatMap);
+    Alert.alert(
+      'Berhasil Diacak Merata',
+      `${eligibleSiswaPesertaList.length} peserta (${selectedExamKelasNames.length} kelas terpilih) telah diacak merata ke ${selectedActiveRuangIds.length} ruangan terpilih.`
+    );
   };
 
   const handleResetToDefault = () => {
     const defMap: Record<string, string> = {};
-    siswaPesertaList.forEach((s: any) => {
+    eligibleSiswaPesertaList.forEach((s: any) => {
       const targetRId = getRuangDefaultForSiswa(s, kelasList, ruangList);
       defMap[String(s.id)] = String(targetRId);
     });
     setAlokasiRuangMap(defMap);
+    setAlokasiSeatMap({});
+  };
+
+  const handleOpenPrintRoomPicker = (docType: 'denah' | 'kartu') => {
+    const roomsWithSeats = buildRoomsForPrint(
+      eligibleSiswaPesertaList,
+      alokasiRuangMap,
+      ruangList,
+      modeRuang,
+      alokasiSeatMap
+    );
+    if (roomsWithSeats.length === 0) {
+      Alert.alert('Info', 'Belum ada peserta yang dialokasikan ke ruangan.');
+      return;
+    }
+    setPrintRoomPickerRooms(roomsWithSeats);
+    setPrintRoomPickerDocType(docType);
+  };
+
+  const handlePrintRuangDocument = async (docType: 'denah' | 'kartu', targetRuangId?: string | number) => {
+    try {
+      setPrintingRoomId(String(targetRuangId || 'all'));
+      const allRooms = buildRoomsForPrint(
+        eligibleSiswaPesertaList,
+        alokasiRuangMap,
+        ruangList,
+        modeRuang,
+        alokasiSeatMap
+      );
+      const roomsWithSeats = targetRuangId
+        ? allRooms.filter((r) => String(r.ruangId) === String(targetRuangId))
+        : allRooms;
+
+      if (roomsWithSeats.length === 0) {
+        Alert.alert('Info', 'Belum ada peserta yang dialokasikan pada ruangan tersebut.');
+        return;
+      }
+
+      const { data: lembagaData } = await supabase
+        .from('data_lembaga')
+        .select('*')
+        .limit(1)
+        .maybeSingle();
+
+      const jenisUjian = targetJadwalForRuang?.jenis_ujian || 'UJIAN CBT';
+      const tahunAjaran = activePanitia?.tahun_ajaran || '';
+
+      const html =
+        docType === 'denah'
+          ? generateDenahTempatDudukHtml({ roomsWithSeats, lembaga: lembagaData, jenisUjian, tahunAjaran })
+          : generateKartuMejaHtml({ roomsWithSeats, lembaga: lembagaData, jenisUjian, tahunAjaran });
+
+      await Print.printAsync({ html });
+    } catch (err: any) {
+      Alert.alert('Gagal Mencetak', err?.message || 'Terjadi kesalahan saat mencetak dokumen.');
+    } finally {
+      setPrintingRoomId(null);
+    }
   };
 
   const handleSavePengaturanRuang = async () => {
     if (!targetJadwalForRuang?.id && (!jadwalList || jadwalList.length === 0)) return;
+    if (eligibleSiswaPesertaList.length === 0) {
+      Alert.alert('Peringatan', 'Pilih minimal 1 kelas peserta ujian sebelum menyimpan.');
+      return;
+    }
     try {
       setSavingRuangPeserta(true);
 
@@ -1528,19 +2199,29 @@ export default function UjianJadwal() {
         .delete()
         .in('jadwal_id', targetJadwalIds);
 
+      // 2a. Susun nomor_meja 1..N per ruangan (hanya untuk siswa dari kelas yang diceklis)
+      const seatedRooms =
+        modeRuang === 'acak' && Object.keys(alokasiSeatMap).length > 0
+          ? buildRoomsForPrint(eligibleSiswaPesertaList, alokasiRuangMap, ruangList, modeRuang, alokasiSeatMap)
+          : buildRoomSeatingOrder(eligibleSiswaPesertaList, alokasiRuangMap, ruangList, modeRuang);
+
+      const newSeatMap: Record<string, number> = {};
       const payload: any[] = [];
       targetJadwalIds.forEach((jId: any) => {
-        Object.entries(alokasiRuangMap)
-          .filter(([_, rId]) => Boolean(rId))
-          .forEach(([sId, rId], idx) => {
+        seatedRooms.forEach((room) => {
+          room.seats.forEach((seat: any, idx: number) => {
+            const seatNo = idx + 1;
+            newSeatMap[String(seat.id)] = seatNo;
             payload.push({
               jadwal_id: jId,
-              siswa_id: Number(sId),
-              ruang_id: Number(rId),
-              nomor_meja: idx + 1,
+              siswa_id: Number(seat.id),
+              ruang_id: Number(room.ruangId),
+              nomor_meja: seatNo,
             });
           });
+        });
       });
+      setAlokasiSeatMap(newSeatMap);
 
       if (payload.length > 0) {
         const batchSize = 500;
@@ -1687,20 +2368,8 @@ export default function UjianJadwal() {
     }
   };
 
-  // Helper Hak Akses Melihat Kartu
-  const userCanSeeCard = (item: any) => {
-    // 1. Operator, Ketua Panitia, Sekretaris Panitia, dan Waka Kurikulum melihat semua card
-    if (isOperatorOrPanitiaCore || isWakaKurikulum) {
-      return true;
-    }
-    // 2. Guru Mapel: hanya mata pelajaran yang diampunya saja (berdasarkan tabel pembelajaran)
-    const isTaughtByMe = taughtMapelIds.includes(String(item.mapel_id)) || Number(item.guru_id) === Number(currentUser?.id);
-    // 3. Pengawas: mata pelajaran yang diawasinya (di cbt_jadwal_ujian maupun di cbt_berita_acara)
-    const isSupervisedByMe = Number(item.pengawas_guru_id) === Number(currentUser?.id) ||
-      (jadwalPengawasRuangMap[String(item.id)] || []).some((rp: any) => Number(rp.guru_id) === Number(currentUser?.id));
-
-    return isTaughtByMe || isSupervisedByMe;
-  };
+  // Semua guru (apapun jabatannya) dapat mengakses seluruh daftar jadwal ujian
+  const userCanSeeCard = (_item: any) => true;
 
   // Filter List Jadwal
   const accessibleJadwal = jadwalList.filter(userCanSeeCard);
@@ -1726,17 +2395,21 @@ export default function UjianJadwal() {
   const canPrintJadwal = isOperatorOrPanitiaCore || isWakaKurikulum;
   const showHeaderActions = canManageJadwal || canManagePengaturan || canPrintJadwal;
 
-  // Komputasi Status Kelengkapan Soal Seluruh Mata Pelajaran Ujian
+  // Komputasi Status Kelengkapan Soal (Hanya Mata Pelajaran yang Diampunya untuk Guru Mapel)
   const statusKelengkapanSoalSemua = useMemo(() => {
-    if (!jadwalList || jadwalList.length === 0) return null;
+    if (!accessibleJadwal || accessibleJadwal.length === 0) return null;
 
     const sudahAda: any[] = [];
     const belumAda: any[] = [];
 
-    // Kumpulkan seluruh mapel unik yang dijadwalkan dalam ujian
+    // Kumpulkan mapel unik dari jadwal (untuk Guru Mapel: hanya mata pelajaran yang diampunya saja)
     const mapelInJadwal: any[] = [];
     const seenMapel = new Set<number>();
-    jadwalList.forEach(j => {
+    accessibleJadwal.forEach(j => {
+      const isTaughtByMe = taughtMapelIds.includes(String(j.mapel_id)) || Number(j.guru_id) === Number(currentUser?.id);
+      if (!isOperatorOrPanitiaCore && !isWakaKurikulum && !isTaughtByMe) {
+        return;
+      }
       if (j.mapel_id && !seenMapel.has(Number(j.mapel_id))) {
         seenMapel.add(Number(j.mapel_id));
         mapelInJadwal.push({
@@ -1753,16 +2426,76 @@ export default function UjianJadwal() {
 
     mapelInJadwal.forEach(({ mapelId, mapelNama, jadwal }) => {
       const jenisUjian = jadwal.jenis_ujian || 'PSTS';
+
+      // Tentukan tingkat kelas yang diampu oleh guru login untuk mapel ini
+      const myClassesForMapel = (pembelajaranList || [])
+        .filter((p: any) => Number(p.mapel_id) === mapelId && Number(p.guru_id) === Number(currentUser?.id))
+        .map((p: any) => Number(p.kelas_id));
+
+      const myTingkatSet = new Set<string>();
+      (kelasList || []).forEach((k: any) => {
+        if (myClassesForMapel.includes(Number(k.id))) {
+          let grade = k.tingkat ? String(k.tingkat) : '';
+          if (!grade && k.nama_kelas) {
+            const u = k.nama_kelas.toUpperCase();
+            if (u.includes('VII') && !u.includes('VIII')) grade = '7';
+            else if (u.includes('VIII')) grade = '8';
+            else if (u.includes('IX')) grade = '9';
+          }
+          if (grade) myTingkatSet.add(grade);
+        }
+      });
+
       tingkatList.forEach(tk => {
+        if (!isOperatorOrPanitiaCore && !isWakaKurikulum && myTingkatSet.size > 0 && !myTingkatSet.has(tk)) {
+          return;
+        }
+
+        const jDateObj = jadwal?.tanggal_ujian ? new Date(jadwal.tanggal_ujian) : new Date();
+        const safeJDate = Number.isNaN(jDateObj.getTime()) ? new Date() : jDateObj;
+        const jYear = safeJDate.getFullYear();
+        const jIsGanjil = safeJDate.getMonth() >= 6;
+        const targetTahun = jIsGanjil ? `${jYear}/${jYear + 1}` : `${jYear - 1}/${jYear}`;
+        const targetSem = jIsGanjil ? 'ganjil' : 'genap';
+
         const matchedBanks = (bankSoalList || []).filter(b =>
           Number(b.mapel_id) === mapelId &&
           (String(b.tingkat_kelas) === tk || String(b.tingkat_kelas) === 'Semua') &&
-          (!b.jenis_ujian || String(b.jenis_ujian).toUpperCase() === String(jenisUjian).toUpperCase())
+          (!b.jenis_ujian || String(b.jenis_ujian).toUpperCase() === String(jenisUjian).toUpperCase()) &&
+          (!b.tahun_pelajaran || String(b.tahun_pelajaran).trim() === targetTahun) &&
+          (!b.semester || String(b.semester).trim().toLowerCase() === targetSem)
         );
 
         const totalSoal = matchedBanks.reduce((sum, b) => sum + (Number(b.total_soal) || 0), 0);
         const bankUtama = matchedBanks[0];
-        const pengawasNama = bankUtama?.pengawas?.nama || bankUtama?.data_guru?.nama || null;
+
+        const classesInTingkat = (kelasList || []).filter((k: any) => {
+          let grade = k.tingkat ? String(k.tingkat) : '';
+          if (!grade && k.nama_kelas) {
+            const u = k.nama_kelas.toUpperCase();
+            if (u.includes('VII') && !u.includes('VIII')) grade = '7';
+            else if (u.includes('VIII')) grade = '8';
+            else if (u.includes('IX')) grade = '9';
+          }
+          return grade === tk;
+        }).map((k: any) => Number(k.id));
+
+        const matchingPemb = (pembelajaranList || []).filter((p: any) =>
+          Number(p.mapel_id) === mapelId && classesInTingkat.includes(Number(p.kelas_id))
+        );
+
+        const guruIdsSet = new Set<number>();
+        matchingPemb.forEach((p: any) => {
+          if (p.guru_id) guruIdsSet.add(Number(p.guru_id));
+        });
+        if (guruIdsSet.size === 0 && jadwal.guru_id) {
+          guruIdsSet.add(Number(jadwal.guru_id));
+        }
+
+        const guruPengampuNama = Array.from(guruIdsSet)
+          .map(gId => (guruList || []).find((g: any) => Number(g.id) === gId)?.nama)
+          .filter(Boolean)
+          .join(', ') || jadwal.guru_pengampu?.nama || null;
 
         const infoItem = {
           tingkat: tk,
@@ -1771,7 +2504,7 @@ export default function UjianJadwal() {
           bankId: bankUtama?.id || null,
           bankJudul: bankUtama?.judul || null,
           totalSoal,
-          pengawasNama,
+          guruPengampuNama,
           jadwalId: jadwal.id,
           jenisUjian: jenisUjian,
         };
@@ -1789,7 +2522,147 @@ export default function UjianJadwal() {
       sudahAda,
       belumAda
     };
-  }, [jadwalList, bankSoalList]);
+  }, [accessibleJadwal, bankSoalList, kelasList, pembelajaranList, guruList, isOperatorOrPanitiaCore, isWakaKurikulum, currentUser]);
+
+  const filterStatusItemBySearch = (item: any) => {
+    if (!searchStatusSoal.trim()) return true;
+    const q = searchStatusSoal.toLowerCase();
+    const matchMapel = (item.mapelNama || '').toLowerCase().includes(q);
+    const matchKelas = `kelas ${item.tingkat}`.includes(q) || String(item.tingkat).includes(q);
+    const matchGuru = (item.guruPengampuNama || '').toLowerCase().includes(q);
+    const matchJudul = (item.bankJudul || '').toLowerCase().includes(q);
+    return matchMapel || matchKelas || matchGuru || matchJudul;
+  };
+
+  const filteredStatusSudahAda = useMemo(() => {
+    if (!statusKelengkapanSoalSemua) return [];
+    return statusKelengkapanSoalSemua.sudahAda.filter(filterStatusItemBySearch);
+  }, [statusKelengkapanSoalSemua, searchStatusSoal]);
+
+  const filteredStatusBelumAda = useMemo(() => {
+    if (!statusKelengkapanSoalSemua) return [];
+    return statusKelengkapanSoalSemua.belumAda.filter(filterStatusItemBySearch);
+  }, [statusKelengkapanSoalSemua, searchStatusSoal]);
+
+  // Daftar Paket Soal untuk Tab ke-3: Kisi-Kisi Ujian
+  // Aturan: Hanya Operator Sekolah yang melihat semua mapel; guru lainnya hanya melihat mapel & tingkat kelas yang diampunya saja.
+  const kisiKisiTabData = useMemo(() => {
+    const items: any[] = [];
+    const seenBankIds = new Set<number>();
+
+    const mapelNameById = new Map<number, string>((mapelList || []).map((m: any) => [Number(m.id), m.nama_mapel]));
+    const guruNameById = new Map<number, string>((guruList || []).map((g: any) => [Number(g.id), g.nama]));
+    const kelasById = new Map<number, any>((kelasList || []).map((k: any) => [Number(k.id), k]));
+
+    const resolveGrade = (kelasObj: any): string => {
+      if (!kelasObj) return '';
+      if (kelasObj.tingkat) return String(kelasObj.tingkat).trim();
+      const upper = String(kelasObj.nama_kelas || '').toUpperCase().trim();
+      if (upper.includes('VII') && !upper.includes('VIII')) return '7';
+      if (upper.includes('VIII')) return '8';
+      if (upper.includes('IX')) return '9';
+      const m = upper.match(/\b([789])\b/);
+      return m ? m[1] : '';
+    };
+
+    const myMapelTingkatMap = new Map<number, Set<string>>();
+    if (currentUser?.id) {
+      (pembelajaranList || []).forEach((p: any) => {
+        if (Number(p.guru_id) !== Number(currentUser.id) || !p.mapel_id) return;
+        const mId = Number(p.mapel_id);
+        if (!myMapelTingkatMap.has(mId)) myMapelTingkatMap.set(mId, new Set<string>());
+        const kObj = p.data_kelas || kelasById.get(Number(p.kelas_id));
+        const grade = resolveGrade(kObj);
+        if (grade) myMapelTingkatMap.get(mId)!.add(grade);
+      });
+    }
+
+    const canAccessBankForKisi = (bank: any): boolean => {
+      if (isOperatorOnly) return true;
+      if (!currentUser?.id || !bank) return false;
+      const mId = Number(bank.mapel_id);
+      const bankTingkat = String(bank.tingkat_kelas || '').trim();
+      if (myMapelTingkatMap.size > 0) {
+        const tingkatSet = myMapelTingkatMap.get(mId);
+        if (!tingkatSet) return false;
+        if (!bankTingkat || bankTingkat.toLowerCase() === 'semua' || tingkatSet.size === 0) return true;
+        return tingkatSet.has(bankTingkat);
+      }
+      return Number(bank.guru_id) === Number(currentUser.id);
+    };
+
+    (statusKelengkapanSoalSemua?.sudahAda || []).forEach((it: any) => {
+      if (!it.bankId || seenBankIds.has(Number(it.bankId))) return;
+      const fullBank = (bankSoalList || []).find((b: any) => Number(b.id) === Number(it.bankId));
+      if (!fullBank || !canAccessBankForKisi(fullBank)) return;
+      seenBankIds.add(Number(fullBank.id));
+      const { kisiKisi } = parseBankDeskripsiMeta(fullBank.deskripsi);
+      const kisiStatus = !kisiKisi ? 'belum' : kisiKisi.status === 'published' ? 'published' : 'draft';
+      items.push({
+        bank: { ...fullBank, data_mapel: { nama_mapel: it.mapelNama } },
+        bankId: fullBank.id,
+        mapelId: it.mapelId,
+        mapelNama: it.mapelNama,
+        tingkat: String(fullBank.tingkat_kelas || it.tingkat || '-'),
+        jenisUjian: fullBank.jenis_ujian || it.jenisUjian || 'PSTS',
+        totalSoal: Number(fullBank.total_soal) || it.totalSoal || 0,
+        guruPengampuNama: it.guruPengampuNama || guruNameById.get(Number(fullBank.guru_id)) || null,
+        jadwalId: it.jadwalId || null,
+        kisiKisi,
+        kisiStatus,
+        isOutdated: isKisiKisiOutdated(kisiKisi, Number(fullBank.total_soal) || 0),
+      });
+    });
+
+    (bankSoalList || []).forEach((b: any) => {
+      if ((Number(b.total_soal) || 0) <= 0 || seenBankIds.has(Number(b.id))) return;
+      if (!canAccessBankForKisi(b)) return;
+      seenBankIds.add(Number(b.id));
+      const mNama = mapelNameById.get(Number(b.mapel_id)) || b.judul || 'Mata Pelajaran';
+      const { kisiKisi } = parseBankDeskripsiMeta(b.deskripsi);
+      const kisiStatus = !kisiKisi ? 'belum' : kisiKisi.status === 'published' ? 'published' : 'draft';
+      items.push({
+        bank: { ...b, data_mapel: { nama_mapel: mNama } },
+        bankId: b.id,
+        mapelId: b.mapel_id,
+        mapelNama: mNama,
+        tingkat: String(b.tingkat_kelas || '-'),
+        jenisUjian: b.jenis_ujian || 'PSAS',
+        totalSoal: Number(b.total_soal) || 0,
+        guruPengampuNama: guruNameById.get(Number(b.guru_id)) || null,
+        jadwalId: null,
+        kisiKisi,
+        kisiStatus,
+        isOutdated: isKisiKisiOutdated(kisiKisi, Number(b.total_soal) || 0),
+      });
+    });
+
+    items.sort((a, b) => {
+      const mCmp = a.mapelNama.localeCompare(b.mapelNama);
+      if (mCmp !== 0) return mCmp;
+      return String(a.tingkat).localeCompare(String(b.tingkat));
+    });
+
+    const terbitCount = items.filter((i) => i.kisiStatus === 'published').length;
+    const draftCount = items.filter((i) => i.kisiStatus === 'draft').length;
+    const belumCount = items.filter((i) => i.kisiStatus === 'belum').length;
+
+    return { items, terbitCount, draftCount, belumCount, totalCount: items.length };
+  }, [statusKelengkapanSoalSemua, bankSoalList, mapelList, guruList, kelasList, pembelajaranList, isOperatorOnly, currentUser]);
+
+  const filteredKisiKisiList = useMemo(() => {
+    return (kisiKisiTabData.items || []).filter((item: any) => {
+      if (filterKisiStatus !== 'semua' && item.kisiStatus !== filterKisiStatus) return false;
+      if (!searchKisiKisi.trim()) return true;
+      const q = searchKisiKisi.toLowerCase();
+      return (
+        (item.mapelNama || '').toLowerCase().includes(q) ||
+        `kelas ${item.tingkat}`.toLowerCase().includes(q) ||
+        (item.bank?.judul || '').toLowerCase().includes(q) ||
+        (item.guruPengampuNama || '').toLowerCase().includes(q)
+      );
+    });
+  }, [kisiKisiTabData, filterKisiStatus, searchKisiKisi]);
 
   return (
     <View style={styles.container}>
@@ -1860,7 +2733,113 @@ export default function UjianJadwal() {
         )}
       </LinearGradient>
 
-      {/* Filter Section */}
+      {/* Tab Utama di bawah Header (Dapat digeser horizontal agar tidak tumpang tindih) */}
+      <View
+        style={{
+          backgroundColor: '#ffffff',
+          marginHorizontal: 14,
+          marginTop: 10,
+          marginBottom: 4,
+          borderRadius: 14,
+          borderWidth: 1,
+          borderColor: '#e2e8f0',
+        }}
+      >
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            padding: 4,
+            gap: 6,
+          }}
+        >
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => setActiveMainTab('jadwal')}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              paddingVertical: 8,
+              paddingHorizontal: 14,
+              borderRadius: 10,
+              backgroundColor: activeMainTab === 'jadwal' ? '#1E257F' : '#f8fafc',
+            }}
+          >
+            <Calendar size={14} color={activeMainTab === 'jadwal' ? '#ffffff' : '#475569'} />
+            <Text
+              style={{
+                fontSize: 12,
+                fontWeight: '800',
+                color: activeMainTab === 'jadwal' ? '#ffffff' : '#475569',
+              }}
+            >
+              Jadwal Ujian ({accessibleJadwal.length})
+            </Text>
+          </TouchableOpacity>
+
+          {statusKelengkapanSoalSemua && (
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setActiveMainTab('kelengkapan')}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                paddingVertical: 8,
+                paddingHorizontal: 14,
+                borderRadius: 10,
+                backgroundColor: activeMainTab === 'kelengkapan' ? '#1E257F' : '#f8fafc',
+              }}
+            >
+              <FileCheck size={14} color={activeMainTab === 'kelengkapan' ? '#ffffff' : '#475569'} />
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: '800',
+                  color: activeMainTab === 'kelengkapan' ? '#ffffff' : '#475569',
+                }}
+              >
+                Kelengkapan Soal ({statusKelengkapanSoalSemua.sudahAda.length}/
+                {statusKelengkapanSoalSemua.sudahAda.length + statusKelengkapanSoalSemua.belumAda.length})
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => setActiveMainTab('kisi_kisi')}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              paddingVertical: 8,
+              paddingHorizontal: 14,
+              borderRadius: 10,
+              backgroundColor: activeMainTab === 'kisi_kisi' ? '#1E257F' : '#ECEEFF',
+            }}
+          >
+            <ClipboardList size={14} color={activeMainTab === 'kisi_kisi' ? '#ffffff' : '#1E257F'} />
+            <Text
+              style={{
+                fontSize: 12,
+                fontWeight: '800',
+                color: activeMainTab === 'kisi_kisi' ? '#ffffff' : '#1E257F',
+              }}
+            >
+              Kisi-Kisi ({kisiKisiTabData.terbitCount}/{kisiKisiTabData.totalCount})
+            </Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </View>
+
+      {/* Filter Section (Hanya tampil pada Tab Jadwal Ujian) */}
+      {activeMainTab === 'jadwal' && (
       <View style={styles.filterSection}>
         {/* Search Bar */}
         <View style={styles.searchBar}>
@@ -1870,10 +2849,12 @@ export default function UjianJadwal() {
             placeholder="Cari nama sesi ujian atau mata pelajaran..."
             placeholderTextColor="#9ca3af"
             value={searchQuery}
-            onChangeText={setSearchQuery}
+            onFocus={handleSearchFocus}
+            onBlur={handleSearchBlur}
+            onChangeText={handleSearchChange}
           />
           {searchQuery !== '' && (
-            <TouchableOpacity onPress={() => setSearchQuery('')}>
+            <TouchableOpacity onPress={handleClearSearch}>
               <X size={16} color="#9ca3af" />
             </TouchableOpacity>
           )}
@@ -1898,7 +2879,7 @@ export default function UjianJadwal() {
                   isActive && styles.tabBtnActive,
                   hasUserSchedule && !isActive && styles.tabBtnWithSchedule
                 ]}
-                onPress={() => setFilterHari(hari)}
+                onPress={() => handleSelectHari(hari)}
               >
                 {hasUserSchedule && !isActive && (
                   <View style={styles.tabScheduleDot} />
@@ -1916,8 +2897,9 @@ export default function UjianJadwal() {
           })}
         </ScrollView>
       </View>
+      )}
 
-      {/* Konten Daftar Card Sesi */}
+      {/* Konten Daftar Card Sesi & Tab Status Kelengkapan Soal */}
       {loading ? (
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color="#2a2c87" />
@@ -1926,9 +2908,14 @@ export default function UjianJadwal() {
       ) : (
         <ScrollView
           style={styles.content}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom, Platform.OS === 'android' ? 48 : 24) + 52 },
+          ]}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#2a2c87']} />}
         >
+          {activeMainTab === 'jadwal' && (
+          <>
           {filteredJadwal.length === 0 ? (
             <View style={styles.emptyCard}>
               <Calendar size={48} color="#9ca3af" />
@@ -1936,126 +2923,263 @@ export default function UjianJadwal() {
               <Text style={styles.emptySubtitle}>
                 {canManageJadwal
                   ? 'Belum ada jadwal ujian. Klik "+ Jadwal" di header atas untuk membuat sesi baru.'
-                  : 'Tidak ada jadwal ujian yang sesuai dengan filter atau penugasan Anda.'}
+                  : `Tidak ada jadwal ujian yang sesuai dengan filter atau penugasan ${getSapaanPegawai()}.`}
               </Text>
             </View>
           ) : (
             filteredJadwal.map((jadwal) => {
-              const isBerlangsung = jadwal.status === 'berlangsung';
-              const isSelesai = jadwal.status === 'selesai';
+              const dynamicStatus = getDynamicJadwalStatus(jadwal);
+              const isBerlangsung = dynamicStatus === 'berlangsung';
+              const isSelesai = dynamicStatus === 'selesai';
               const isPrinting = printingId === jadwal.id;
+              const mapelTitle = jadwal.data_mapel?.nama_mapel || jadwal.nama_ujian || '-';
+              const jDateObj = jadwal.tanggal_ujian ? new Date(jadwal.tanggal_ujian) : new Date();
+              const safeCardDate = Number.isNaN(jDateObj.getTime()) ? new Date() : jDateObj;
+              const cardYear = safeCardDate.getFullYear();
+              const cardIsGanjil = safeCardDate.getMonth() >= 6;
+              const cardTahun = cardIsGanjil ? `${cardYear}/${cardYear + 1}` : `${cardYear - 1}/${cardYear}`;
+              const cardSem = cardIsGanjil ? 'ganjil' : 'genap';
+              const mapelBanks = (bankSoalList || [])
+                .filter((b: any) =>
+                  Number(b.mapel_id) === Number(jadwal.mapel_id) &&
+                  (!b.jenis_ujian || !jadwal.jenis_ujian || String(b.jenis_ujian).toUpperCase() === String(jadwal.jenis_ujian).toUpperCase()) &&
+                  (!b.tahun_pelajaran || String(b.tahun_pelajaran).trim() === cardTahun) &&
+                  (!b.semester || String(b.semester).trim().toLowerCase() === cardSem)
+                )
+                .sort((a: any, b: any) => Number(a.tingkat_kelas || 0) - Number(b.tingkat_kelas || 0));
+              const totalSoalAll = mapelBanks.reduce((sum: number, b: any) => sum + (Number(b.total_soal) || 0), 0);
+              const soalSummaryText =
+                mapelBanks.length > 0
+                  ? `${mapelBanks.map((b: any) => `Kls ${b.tingkat_kelas} (${b.total_soal || 0})`).join(' • ')} • Total ${totalSoalAll} butir`
+                  : jadwal.cbt_bank_soal?.judul
+                  ? `${jadwal.cbt_bank_soal.judul} (${jadwal.cbt_bank_soal.total_soal || 0} butir)`
+                  : 'Belum ada paket soal';
 
               // Hak Akses Tombol per Card
               const isTaughtByMe = taughtMapelIds.includes(String(jadwal.mapel_id)) || Number(jadwal.guru_id) === Number(currentUser?.id);
-              const isSupervisedByMe = Number(jadwal.pengawas_guru_id) === Number(currentUser?.id);
-
-              const isAssignedProctor = Number(currentUser?.id) === Number(jadwal.pengawas_guru_id);
-              const canProctorThis = isOperatorOrPanitiaCore || isWakaKurikulum || isAssignedProctor;
+              const rProctorsForCard = jadwalPengawasRuangMap[String(jadwal.id)] || [];
+              const isRoomProctor = rProctorsForCard.some((rp) => Number(rp.guru_id) === Number(currentUser?.id));
+              const isAssignedProctor = Number(currentUser?.id) === Number(jadwal.pengawas_guru_id) || isRoomProctor;
+              const canProctorThis = isOperatorOrPanitiaCore || isWakaKurikulum || isAssignedProctor || isTaughtByMe;
               const showSoalBtn = isOperatorOrPanitiaCore || (!isWakaKurikulum && isTaughtByMe);
               const showAwasiBtn = canProctorThis;
               const showNilaiBtn = isOperatorOrPanitiaCore || isWakaKurikulum || isTaughtByMe || isAssignedProctor;
-              const showHadirPengawasBtn = canProctorThis;
-              const showDocBtns = isOperatorOrPanitiaCore || isAssignedProctor || isWakaKurikulum;
+              const showPengawasBtn = canManageJadwal || isOperatorOrPanitiaCore || isWakaKurikulum;
               const showCrudBtns = isOperatorOrPanitiaCore;
 
               return (
-                <View key={jadwal.id} style={styles.card}>
-                  {/* Header Card: Jenis Ujian & Status */}
-                  <View style={styles.cardHeader}>
+                <View key={jadwal.id} style={[styles.card, { padding: 10, borderRadius: 14 }]}>
+                  {/* Header Card: [PSAS/CBT] — [Nama Mapel di tengah, marquee jika panjang] — [Status Dinamis] */}
+                  <View style={[styles.cardHeader, { marginBottom: 4, gap: 6 }]}>
                     <View style={styles.badgeJenis}>
                       <Text style={styles.badgeJenisText}>{jadwal.jenis_ujian || 'CBT'}</Text>
                     </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <View
+
+                    <View style={{ flex: 1, minWidth: 0, paddingHorizontal: 2 }}>
+                      <MobileMarqueeText
+                        text={mapelTitle}
+                        align="center"
+                        style={{ fontSize: 13.5, fontWeight: '800', color: '#0f172a' }}
+                      />
+                    </View>
+
+                    <View
+                      style={[
+                        styles.statusBadge,
+                        isBerlangsung
+                          ? { backgroundColor: '#dcfce7' }
+                          : isSelesai
+                            ? { backgroundColor: '#f1f5f9' }
+                            : { backgroundColor: '#eff6ff' },
+                      ]}
+                    >
+                      <Text
                         style={[
-                          styles.statusBadge,
+                          styles.statusBadgeText,
                           isBerlangsung
-                            ? { backgroundColor: '#dcfce7' }
+                            ? { color: '#16a34a' }
                             : isSelesai
-                              ? { backgroundColor: '#f1f5f9' }
-                              : { backgroundColor: '#eff6ff' },
+                              ? { color: '#64748b' }
+                              : { color: '#2563eb' },
                         ]}
                       >
-                        <Text
-                          style={[
-                            styles.statusBadgeText,
-                            isBerlangsung
-                              ? { color: '#16a34a' }
-                              : isSelesai
-                                ? { color: '#64748b' }
-                                : { color: '#2563eb' },
-                          ]}
-                        >
-                          ● {jadwal.status ? jadwal.status.toUpperCase() : 'TERJADWAL'}
-                        </Text>
-                      </View>
+                        ● {dynamicStatus.toUpperCase()}
+                      </Text>
                     </View>
                   </View>
 
-                  {/* Nama Mata Pelajaran */}
-                  <Text style={styles.mapelTitle}>{jadwal.data_mapel?.nama_mapel || jadwal.nama_ujian}</Text>
-
-                  {/* Informasi Tanggal & Waktu (Ringkas, Rapi, Bebas Clutter) */}
-                  <View style={styles.cardDateTimeBox}>
+                  {/* Informasi Tanggal & Waktu (Rapat & Ringkas) */}
+                  <View style={[styles.cardDateTimeBox, { marginTop: 0, marginBottom: 4, paddingVertical: 4, paddingHorizontal: 8 }]}>
                     <View style={styles.dateTimeItem}>
-                      <Calendar size={14} color="#2a2c87" />
-                      <Text style={styles.dateTimeText}>{formatDateIndo(jadwal.tanggal_ujian)}</Text>
+                      <Calendar size={12} color="#2a2c87" />
+                      <Text style={[styles.dateTimeText, { fontSize: 11 }]}>{formatDateIndo(jadwal.tanggal_ujian)}</Text>
                     </View>
                     <View style={styles.dateTimeDivider} />
                     <View style={styles.dateTimeItem}>
-                      <Clock size={14} color="#0284c7" />
-                      <Text style={styles.dateTimeText}>
+                      <Clock size={12} color="#0284c7" />
+                      <Text style={[styles.dateTimeText, { fontSize: 11 }]}>
                         {jadwal.jam_mulai?.substring(0, 5)} - {jadwal.jam_selesai?.substring(0, 5)} ({jadwal.durasi_menit}m)
                       </Text>
                     </View>
                   </View>
 
-                  {/* Info Pengawas (Bentuk Poin-poin) */}
-                  <View style={styles.proctorListBox}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 }}>
-                      <UserCheck size={13} color="#0f766e" />
-                      <Text style={styles.proctorListTitle}>Pengawas Ruangan:</Text>
-                    </View>
-                    {(() => {
-                      const rProctors = jadwalPengawasRuangMap[String(jadwal.id)];
-                      if (rProctors && rProctors.length > 0) {
-                        return (
-                          <View style={{ paddingLeft: 4 }}>
-                            {rProctors.map((rp, idx) => (
-                              <View key={idx} style={styles.proctorPointItem}>
-                                <Text style={styles.proctorBullet}>•</Text>
+                  {/* Info Guru Pengampu per Kelas (Expand/Collapse — diambil dari database Jadwal Mengajar) */}
+                  {(() => {
+                    const pengampuRows = mapelPengampuPerKelasMap[String(jadwal.mapel_id)] || [];
+                    const isPengampuOpen = Boolean(expandedPengampuMap[String(jadwal.id)]);
+                    return (
+                      <View
+                        style={[
+                          styles.proctorListBox,
+                          { backgroundColor: '#eef2ff', borderColor: '#c7d2fe', marginTop: 0, marginBottom: 4, padding: 0, overflow: 'hidden' },
+                        ]}
+                      >
+                        <TouchableOpacity
+                          activeOpacity={0.75}
+                          onPress={() => togglePengampuCard(jadwal.id)}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            paddingHorizontal: 8,
+                            paddingVertical: 5,
+                          }}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1 }}>
+                            <Users size={12} color="#3730a3" />
+                            <Text style={[styles.proctorListTitle, { color: '#1e1b4b', fontSize: 11 }]}>Guru Pengampu</Text>
+                            <View style={{ backgroundColor: '#e0e7ff', paddingHorizontal: 5, paddingVertical: 1, borderRadius: 5 }}>
+                              <Text style={{ fontSize: 9.5, fontWeight: '800', color: '#3730a3' }}>
+                                {pengampuRows.length > 0 ? `${pengampuRows.length} Kelas` : 'Belum diatur'}
+                              </Text>
+                            </View>
+                          </View>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+                            <Text style={{ fontSize: 10, fontWeight: '700', color: '#4338ca' }}>
+                              {isPengampuOpen ? 'Tutup' : 'Lihat'}
+                            </Text>
+                            {isPengampuOpen ? (
+                              <ChevronUp size={13} color="#4338ca" />
+                            ) : (
+                              <ChevronDown size={13} color="#4338ca" />
+                            )}
+                          </View>
+                        </TouchableOpacity>
+                        {isPengampuOpen && (
+                          <View
+                            style={{
+                              paddingHorizontal: 10,
+                              paddingBottom: 6,
+                              paddingTop: 4,
+                              borderTopWidth: 1,
+                              borderTopColor: '#c7d2fe',
+                            }}
+                          >
+                            {pengampuRows.length > 0 ? (
+                              pengampuRows.map((pg) => (
+                                <View key={pg.kelas_id} style={styles.proctorPointItem}>
+                                  <Text style={[styles.proctorBullet, { color: '#4338ca' }]}>•</Text>
+                                  <Text style={styles.proctorPointText}>
+                                    <Text style={{ fontWeight: '700', color: '#1e293b' }}>{pg.nama_kelas}: </Text>
+                                    {pg.guru_nama}
+                                  </Text>
+                                </View>
+                              ))
+                            ) : (
+                              <View style={styles.proctorPointItem}>
+                                <Text style={[styles.proctorBullet, { color: '#4338ca' }]}>•</Text>
                                 <Text style={styles.proctorPointText}>
-                                  <Text style={{ fontWeight: '700', color: '#1e293b' }}>{rp.nama_ruang}: </Text>
-                                  {rp.guru_nama}
+                                  {jadwal.guru_pengampu?.nama || 'Belum ada di jadwal mengajar'}
                                 </Text>
                               </View>
-                            ))}
+                            )}
                           </View>
-                        );
-                      }
-                      return (
-                        <View style={{ paddingLeft: 4 }}>
-                          <View style={styles.proctorPointItem}>
-                            <Text style={styles.proctorBullet}>•</Text>
-                            <Text style={styles.proctorPointText}>
-                              {jadwal.pengawas?.nama || 'Belum diatur'}
+                        )}
+                      </View>
+                    );
+                  })()}
+
+                  {/* Info Pengawas Ruangan (Expand/Collapse — Bentuk Poin-poin) */}
+                  {(() => {
+                    const rProctors = jadwalPengawasRuangMap[String(jadwal.id)] || [];
+                    const isPengawasOpen = Boolean(expandedPengawasMap[String(jadwal.id)]);
+                    return (
+                      <View style={[styles.proctorListBox, { marginTop: 0, marginBottom: 4, padding: 0, overflow: 'hidden' }]}>
+                        <TouchableOpacity
+                          activeOpacity={0.75}
+                          onPress={() => togglePengawasCard(jadwal.id)}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            paddingHorizontal: 8,
+                            paddingVertical: 5,
+                          }}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1 }}>
+                            <UserCheck size={12} color="#0f766e" />
+                            <Text style={[styles.proctorListTitle, { fontSize: 11 }]}>Pengawas Ruangan</Text>
+                            <View style={{ backgroundColor: '#ccfbf1', paddingHorizontal: 5, paddingVertical: 1, borderRadius: 5 }}>
+                              <Text style={{ fontSize: 9.5, fontWeight: '800', color: '#0f766e' }}>
+                                {rProctors.length > 0 ? `${rProctors.length} Ruang` : 'Belum diatur'}
+                              </Text>
+                            </View>
+                          </View>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+                            <Text style={{ fontSize: 10, fontWeight: '700', color: '#0f766e' }}>
+                              {isPengawasOpen ? 'Tutup' : 'Lihat'}
                             </Text>
+                            {isPengawasOpen ? (
+                              <ChevronUp size={13} color="#0f766e" />
+                            ) : (
+                              <ChevronDown size={13} color="#0f766e" />
+                            )}
                           </View>
-                        </View>
-                      );
-                    })()}
-                  </View>
+                        </TouchableOpacity>
+                        {isPengawasOpen && (
+                          <View
+                            style={{
+                              paddingHorizontal: 10,
+                              paddingBottom: 6,
+                              paddingTop: 4,
+                              borderTopWidth: 1,
+                              borderTopColor: '#e2e8f0',
+                            }}
+                          >
+                            {rProctors.length > 0 ? (
+                              rProctors.map((rp, idx) => (
+                                <View key={idx} style={styles.proctorPointItem}>
+                                  <Text style={styles.proctorBullet}>•</Text>
+                                  <Text style={styles.proctorPointText}>
+                                    <Text style={{ fontWeight: '700', color: '#1e293b' }}>{rp.nama_ruang}: </Text>
+                                    {rp.guru_nama}
+                                  </Text>
+                                </View>
+                              ))
+                            ) : (
+                              <View style={styles.proctorPointItem}>
+                                <Text style={styles.proctorBullet}>•</Text>
+                                <Text style={styles.proctorPointText}>
+                                  {jadwal.pengawas?.nama || 'Belum diatur'}
+                                </Text>
+                              </View>
+                            )}
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })()}
 
                   {/* 2 Baris Tombol (2 Tombol 2 Tombol: Soal & Daftar Nilai berdampingan, di bawahnya Pengawas di kiri & Awasi di kanan) */}
                   {/* Baris 1: Tombol Soal (Kiri) dan Tombol Daftar Nilai (Kanan) */}
                   {(showSoalBtn || showNilaiBtn) && (
-                    <View style={styles.actionRow}>
+                    <View style={[styles.actionRow, { marginTop: 2, gap: 5 }]}>
                       {showSoalBtn ? (
                         <TouchableOpacity
-                          style={[styles.actionBtn, { backgroundColor: '#7c3aed' }]}
+                          style={[styles.actionBtn, { backgroundColor: '#7c3aed', paddingVertical: 6.5 }]}
                           onPress={() => handleOpenKelasModal(jadwal, 'soal')}
                         >
-                          <FileQuestion size={14} color="#fff" />
+                          <FileQuestion size={13} color="#fff" />
                           <Text style={styles.actionBtnTextWhite}>Soal</Text>
                         </TouchableOpacity>
                       ) : (
@@ -2064,10 +3188,10 @@ export default function UjianJadwal() {
 
                       {showNilaiBtn ? (
                         <TouchableOpacity
-                          style={[styles.actionBtn, { backgroundColor: '#2a2c87' }]}
+                          style={[styles.actionBtn, { backgroundColor: '#2a2c87', paddingVertical: 6.5 }]}
                           onPress={() => handleOpenKelasModal(jadwal, 'nilai')}
                         >
-                          <BookOpenCheck size={14} color="#fff" />
+                          <BookOpenCheck size={13} color="#fff" />
                           <Text style={styles.actionBtnTextWhite}>Daftar Nilai</Text>
                         </TouchableOpacity>
                       ) : (
@@ -2077,14 +3201,14 @@ export default function UjianJadwal() {
                   )}
 
                   {/* Baris 2: Tombol Pengawas (Kiri) dan Tombol Awasi (Kanan) */}
-                  {((canManageJadwal || isOperatorOrPanitiaCore || isWakaKurikulum) || showAwasiBtn) && (
-                    <View style={[styles.actionRow, { marginTop: (showSoalBtn || showNilaiBtn) ? 6 : 12 }]}>
-                      {(canManageJadwal || isOperatorOrPanitiaCore || isWakaKurikulum) ? (
+                  {(showPengawasBtn || showAwasiBtn) && (
+                    <View style={[styles.actionRow, { marginTop: (showSoalBtn || showNilaiBtn) ? 4 : 2, gap: 5 }]}>
+                      {showPengawasBtn ? (
                         <TouchableOpacity
-                          style={[styles.actionBtn, { backgroundColor: '#0d9488' }]}
+                          style={[styles.actionBtn, { backgroundColor: '#0d9488', paddingVertical: 6.5 }]}
                           onPress={() => handleOpenPengawasRuangModal(jadwal)}
                         >
-                          <UserCheck size={14} color="#fff" />
+                          <UserCheck size={13} color="#fff" />
                           <Text style={styles.actionBtnTextWhite}>Pengawas</Text>
                         </TouchableOpacity>
                       ) : (
@@ -2093,10 +3217,10 @@ export default function UjianJadwal() {
 
                       {showAwasiBtn ? (
                         <TouchableOpacity
-                          style={[styles.actionBtn, { backgroundColor: '#dc2626' }]}
+                          style={[styles.actionBtn, { backgroundColor: '#dc2626', paddingVertical: 6.5 }]}
                           onPress={() => handleOpenRuangModal(jadwal, 'awasi')}
                         >
-                          <Eye size={14} color="#fff" />
+                          <Eye size={13} color="#fff" />
                           <Text style={styles.actionBtnTextWhite}>Awasi</Text>
                         </TouchableOpacity>
                       ) : (
@@ -2107,57 +3231,87 @@ export default function UjianJadwal() {
 
 
                   {/* Baris Tombol CRUD: Edit & Hapus (Khusus Operator & Panitia) */}
-                  {showCrudBtns && (
-                    <View style={styles.crudRow}>
-                      <TouchableOpacity
-                        style={styles.editBtn}
-                        onPress={() => {
-                          setFormData({
-                            id: jadwal.id,
-                            nama_ujian: jadwal.nama_ujian || '',
-                            jenis_ujian: jadwal.jenis_ujian || 'PSTS',
-                            tanggal_ujian: jadwal.tanggal_ujian || new Date().toISOString().split('T')[0],
-                            hari: jadwal.hari || calculateHari(jadwal.tanggal_ujian),
-                            jam_mulai: jadwal.jam_mulai?.substring(0, 5) || '07:30',
-                            jam_selesai: jadwal.jam_selesai?.substring(0, 5) || '09:00',
-                            durasi_menit: jadwal.durasi_menit || 90,
-                            mapel_id: jadwal.mapel_id || '',
-                            status: jadwal.status || 'terjadwal',
-                            acak_soal: jadwal.acak_soal ?? true,
-                            acak_opsi: jadwal.acak_opsi ?? true,
-                            wajib_dijawab: jadwal.wajib_dijawab ?? false,
-                            mode_berkelanjutan: jadwal.mode_berkelanjutan ?? true,
-                          });
-                          setIsModalOpen(true);
-                        }}
-                      >
-                        <Edit3 size={13} color="#2563eb" />
-                        <Text style={styles.editBtnText}>Edit</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={styles.deleteBtn}
-                        onPress={() => handleDeleteJadwal(jadwal.id, jadwal.nama_ujian)}
-                      >
-                        <Trash2 size={13} color="#dc2626" />
-                        <Text style={styles.deleteBtnText}>Hapus</Text>
-                      </TouchableOpacity>
+                  {/* Baris Paling Bawah: Keterangan Jumlah Soal (Kiri, marquee jika panjang) sejajar dengan Edit & Hapus (Kanan) */}
+                  <View
+                    style={[
+                      styles.crudRow,
+                      {
+                        marginTop: 5,
+                        paddingTop: 5,
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 6,
+                      },
+                    ]}
+                  >
+                    <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                      <FileQuestion size={12} color="#7c3aed" />
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <MobileMarqueeText
+                          text={soalSummaryText}
+                          style={{
+                            fontSize: 11,
+                            fontWeight: '600',
+                            color: mapelBanks.length > 0 || jadwal.cbt_bank_soal?.judul ? '#475569' : '#e11d48',
+                          }}
+                        />
+                      </View>
                     </View>
-                  )}
+
+                    {showCrudBtns && (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <TouchableOpacity
+                          style={[styles.editBtn, { paddingVertical: 4, paddingHorizontal: 8 }]}
+                          onPress={() => {
+                            setFormData({
+                              id: jadwal.id,
+                              nama_ujian: jadwal.nama_ujian || '',
+                              jenis_ujian: jadwal.jenis_ujian || 'PSTS',
+                              tanggal_ujian: jadwal.tanggal_ujian || new Date().toISOString().split('T')[0],
+                              hari: jadwal.hari || calculateHari(jadwal.tanggal_ujian),
+                              jam_mulai: jadwal.jam_mulai?.substring(0, 5) || '07:30',
+                              jam_selesai: jadwal.jam_selesai?.substring(0, 5) || '09:00',
+                              durasi_menit: jadwal.durasi_menit || 90,
+                              mapel_id: jadwal.mapel_id || '',
+                              status: jadwal.status || 'terjadwal',
+                              acak_soal: jadwal.acak_soal ?? true,
+                              acak_opsi: jadwal.acak_opsi ?? true,
+                              wajib_dijawab: jadwal.wajib_dijawab ?? false,
+                              mode_berkelanjutan: jadwal.mode_berkelanjutan ?? true,
+                            });
+                            setIsModalOpen(true);
+                          }}
+                        >
+                          <Edit3 size={12} color="#2563eb" />
+                          <Text style={[styles.editBtnText, { fontSize: 11 }]}>Edit</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[styles.deleteBtn, { paddingVertical: 4, paddingHorizontal: 8 }]}
+                          onPress={() => handleDeleteJadwal(jadwal.id, jadwal.nama_ujian)}
+                        >
+                          <Trash2 size={12} color="#dc2626" />
+                          <Text style={[styles.deleteBtnText, { fontSize: 11 }]}>Hapus</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
                 </View>
               );
             })
           )}
+          </>
+          )}
 
-          {/* Widget Kelengkapan Soal Seluruh Mata Pelajaran Ujian (Diletakkan di Urutan Terakhir Halaman) */}
-          {statusKelengkapanSoalSemua && (
+          {/* Tab 2: Widget Kelengkapan Soal Seluruh Mata Pelajaran Ujian */}
+          {activeMainTab === 'kelengkapan' && statusKelengkapanSoalSemua && (
             <View style={styles.statusWidgetContainer}>
               <View style={styles.statusWidgetHeader}>
                 <View style={styles.statusWidgetIconBox}>
                   <FileCheck size={20} color="#2a2c87" />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.statusWidgetTitle}>Status Kelengkapan Bank Soal CBT</Text>
+                  <Text style={styles.statusWidgetTitle}>Status Kelengkapan Paket Soal CBT</Text>
                   <Text style={styles.statusWidgetSubtitle}>
                     {statusKelengkapanSoalSemua.totalMapel} Mapel Terjadwal (Kelas 7, 8, 9)
                   </Text>
@@ -2168,22 +3322,45 @@ export default function UjianJadwal() {
                 <View style={[styles.statusPill, { backgroundColor: '#dcfce7' }]}>
                   <CheckCircle2 size={12} color="#16a34a" />
                   <Text style={[styles.statusPillText, { color: '#16a34a' }]}>
-                    {statusKelengkapanSoalSemua.sudahAda.length} Sudah Ada Soal
+                    {filteredStatusSudahAda.length} Sudah Ada Soal
                   </Text>
                 </View>
                 <View style={[styles.statusPill, { backgroundColor: '#fee2e2' }]}>
                   <AlertCircle size={12} color="#dc2626" />
                   <Text style={[styles.statusPillText, { color: '#dc2626' }]}>
-                    {statusKelengkapanSoalSemua.belumAda.length} Belum Ada Soal
+                    {filteredStatusBelumAda.length} Belum Ada Soal
                   </Text>
                 </View>
               </View>
 
+              {/* Pencarian Status Kelengkapan Soal (Tanpa Filter Dropdown) */}
+              <View style={[styles.searchBar, { marginBottom: 12, backgroundColor: '#f8fafc', borderColor: '#e2e8f0' }]}>
+                <Search size={15} color="#64748b" />
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="Cari mata pelajaran, tingkat kelas, atau guru..."
+                  placeholderTextColor="#94a3b8"
+                  value={searchStatusSoal}
+                  onChangeText={setSearchStatusSoal}
+                />
+                {searchStatusSoal.length > 0 && (
+                  <TouchableOpacity onPress={() => setSearchStatusSoal('')}>
+                    <X size={15} color="#94a3b8" />
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              {filteredStatusSudahAda.length === 0 && filteredStatusBelumAda.length === 0 && (
+                <Text style={{ fontSize: 12, color: '#94a3b8', fontStyle: 'italic', textAlign: 'center', paddingVertical: 12 }}>
+                  Tidak ada data mata pelajaran yang sesuai dengan pencarian.
+                </Text>
+              )}
+
               {/* List Sudah Ada Soal */}
-              {statusKelengkapanSoalSemua.sudahAda.length > 0 && (
+              {filteredStatusSudahAda.length > 0 && (
                 <View style={styles.statusSection}>
                   <Text style={styles.statusSectionTitle}>🟢 Mata Pelajaran & Kelas Siap:</Text>
-                  {statusKelengkapanSoalSemua.sudahAda.map((item: any, idx: number) => (
+                  {filteredStatusSudahAda.map((item: any, idx: number) => (
                     <View key={`sudah-${idx}`} style={styles.statusItemCardSuccess}>
                       <View style={{ flex: 1 }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -2192,9 +3369,9 @@ export default function UjianJadwal() {
                           </View>
                           <Text style={styles.statusItemMapel}>{item.mapelNama}</Text>
                         </View>
-                        {item.pengawasNama && (
-                          <Text style={styles.statusItemSub}>Pengawas: {item.pengawasNama}</Text>
-                        )}
+                        {item.guruPengampuNama ? (
+                          <Text style={styles.statusItemSub}>Pengampu: {item.guruPengampuNama}</Text>
+                        ) : null}
                       </View>
                       <View style={styles.statusItemBadgeSuccess}>
                         <Text style={styles.statusItemBadgeTextSuccess}>{item.totalSoal} Soal</Text>
@@ -2205,10 +3382,10 @@ export default function UjianJadwal() {
               )}
 
               {/* List Belum Ada Soal */}
-              {statusKelengkapanSoalSemua.belumAda.length > 0 && (
+              {filteredStatusBelumAda.length > 0 && (
                 <View style={styles.statusSection}>
                   <Text style={[styles.statusSectionTitle, { color: '#dc2626' }]}>🔴 Belum Ada Soal:</Text>
-                  {statusKelengkapanSoalSemua.belumAda.map((item: any, idx: number) => (
+                  {filteredStatusBelumAda.map((item: any, idx: number) => (
                     <View key={`belum-${idx}`} style={styles.statusItemCardWarning}>
                       <View style={{ flex: 1 }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -2217,8 +3394,11 @@ export default function UjianJadwal() {
                           </View>
                           <Text style={styles.statusItemMapel}>{item.mapelNama}</Text>
                         </View>
+                        {item.guruPengampuNama ? (
+                          <Text style={styles.statusItemSub}>Pengampu: {item.guruPengampuNama}</Text>
+                        ) : null}
                         <Text style={styles.statusItemSubWarning}>
-                          {item.bankJudul ? `Paket ada (${item.totalSoal} butir)` : 'Paket bank soal belum dibuat'}
+                          {item.bankJudul ? `Paket ada (${item.totalSoal} butir)` : 'Paket soal belum dibuat'}
                         </Text>
                       </View>
                       <TouchableOpacity
@@ -2237,6 +3417,208 @@ export default function UjianJadwal() {
                         <Plus size={12} color="#fff" />
                         <Text style={styles.statusCreateBtnText}>Buat</Text>
                       </TouchableOpacity>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* Tab 3: Pengelolaan & Pemantauan Kisi-Kisi Ujian Siswa */}
+          {activeMainTab === 'kisi_kisi' && (
+            <View style={styles.statusWidgetContainer}>
+              <View style={styles.statusWidgetHeader}>
+                <View style={styles.statusWidgetIconBox}>
+                  <ClipboardList size={20} color="#1E257F" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.statusWidgetTitle}>Kisi-Kisi Ujian CBT Siswa</Text>
+                  <Text style={styles.statusWidgetSubtitle}>
+                    {kisiKisiTabData.terbitCount} Terbit • {kisiKisiTabData.draftCount} Draf • {kisiKisiTabData.belumCount} Belum Dibuat
+                  </Text>
+                </View>
+              </View>
+
+              {/* Chip Filter Status */}
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {[
+                    { key: 'semua' as const, label: `Semua (${kisiKisiTabData.totalCount})` },
+                    { key: 'published' as const, label: `Terbit (${kisiKisiTabData.terbitCount})` },
+                    { key: 'draft' as const, label: `Draf (${kisiKisiTabData.draftCount})` },
+                    { key: 'belum' as const, label: `Belum (${kisiKisiTabData.belumCount})` },
+                  ].map((st) => {
+                    const active = filterKisiStatus === st.key;
+                    return (
+                      <TouchableOpacity
+                        key={st.key}
+                        onPress={() => setFilterKisiStatus(st.key)}
+                        style={{
+                          paddingHorizontal: 11,
+                          paddingVertical: 6,
+                          borderRadius: 10,
+                          backgroundColor: active ? '#1E257F' : '#f1f5f9',
+                        }}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: active ? '#ffffff' : '#475569' }}>
+                          {st.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+
+              {/* Pencarian Kisi-Kisi */}
+              <View style={[styles.searchBar, { marginBottom: 12, backgroundColor: '#f8fafc', borderColor: '#e2e8f0' }]}>
+                <Search size={15} color="#64748b" />
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="Cari mapel, tingkat kelas, atau guru..."
+                  placeholderTextColor="#94a3b8"
+                  value={searchKisiKisi}
+                  onChangeText={setSearchKisiKisi}
+                />
+                {searchKisiKisi ? (
+                  <TouchableOpacity onPress={() => setSearchKisiKisi('')}>
+                    <X size={15} color="#94a3b8" />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+
+              {filteredKisiKisiList.length === 0 ? (
+                <View style={{ paddingVertical: 28, alignItems: 'center' }}>
+                  <Text style={{ fontSize: 12, color: '#64748b', fontWeight: '700' }}>
+                    {kisiKisiTabData.totalCount === 0
+                      ? 'Belum ada paket soal yang memiliki butir soal.'
+                      : 'Tidak ada kisi-kisi yang cocok dengan filter.'}
+                  </Text>
+                </View>
+              ) : (
+                <View style={{ gap: 10 }}>
+                  {filteredKisiKisiList.map((item: any) => (
+                    <View
+                      key={item.bankId}
+                      style={{
+                        backgroundColor: '#ffffff',
+                        borderRadius: 14,
+                        padding: 12,
+                        borderWidth: 1,
+                        borderColor: item.kisiStatus === 'published' ? '#a7f3d0' : '#e2e8f0',
+                        gap: 8,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                          <View style={{ backgroundColor: '#ECEEFF', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 }}>
+                            <Text style={{ fontSize: 10, fontWeight: '800', color: '#1E257F' }}>Kelas {item.tingkat}</Text>
+                          </View>
+                          <View style={{ backgroundColor: '#f1f5f9', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 }}>
+                            <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569' }}>{item.jenisUjian} • {item.totalSoal} Soal</Text>
+                          </View>
+                        </View>
+                        <View
+                          style={{
+                            paddingHorizontal: 8,
+                            paddingVertical: 3,
+                            borderRadius: 99,
+                            backgroundColor:
+                              item.kisiStatus === 'published'
+                                ? '#dcfce7'
+                                : item.kisiStatus === 'draft'
+                                ? '#fef3c7'
+                                : '#f1f5f9',
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 10,
+                              fontWeight: '800',
+                              color:
+                                item.kisiStatus === 'published'
+                                  ? '#15803d'
+                                  : item.kisiStatus === 'draft'
+                                  ? '#b45309'
+                                  : '#64748b',
+                            }}
+                          >
+                            {item.kisiStatus === 'published'
+                              ? '✓ Terbit'
+                              : item.kisiStatus === 'draft'
+                              ? 'Draf'
+                              : 'Belum Ada'}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View>
+                        <Text style={{ fontSize: 14, fontWeight: '800', color: '#0f172a' }}>{item.mapelNama}</Text>
+                        <Text style={{ fontSize: 11, color: '#64748b', marginTop: 1 }} numberOfLines={1}>
+                          {item.bank?.judul || item.bank?.kode_bank}
+                          {item.guruPengampuNama ? ` • ${item.guruPengampuNama}` : ''}
+                        </Text>
+                      </View>
+
+                      {item.isOutdated && (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                          <AlertTriangle size={12} color="#d97706" />
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: '#b45309' }}>
+                            Jumlah soal berubah, pertimbangkan perbarui kisi-kisi.
+                          </Text>
+                        </View>
+                      )}
+
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 4 }}>
+                        <TouchableOpacity
+                          activeOpacity={0.85}
+                          onPress={() => {
+                            setSelectedBankForKisi(item.bank);
+                            setIsKisiModalOpen(true);
+                          }}
+                          style={{
+                            flex: 1,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 6,
+                            paddingVertical: 9,
+                            borderRadius: 10,
+                            backgroundColor: item.kisiStatus === 'belum' ? '#6d28d9' : '#1E257F',
+                          }}
+                        >
+                          {item.kisiStatus === 'belum' ? (
+                            <Sparkles size={14} color="#ffffff" />
+                          ) : (
+                            <ClipboardList size={14} color="#ffffff" />
+                          )}
+                          <Text style={{ color: '#ffffff', fontSize: 12, fontWeight: '800' }}>
+                            {item.kisiStatus === 'belum' ? 'Susun Kisi-Kisi AI' : 'Kelola / Edit Kisi-Kisi'}
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          onPress={() =>
+                            router.push({
+                              pathname: '/ujian/soal' as any,
+                              params: {
+                                bankSoalId: item.bankId,
+                                mapelId: item.mapelId,
+                                tingkat: item.tingkat,
+                                jenisUjian: item.jenisUjian,
+                                jadwalId: item.jadwalId || '',
+                              },
+                            })
+                          }
+                          style={{
+                            paddingHorizontal: 11,
+                            paddingVertical: 9,
+                            borderRadius: 10,
+                            backgroundColor: '#f1f5f9',
+                          }}
+                        >
+                          <BookOpen size={15} color="#475569" />
+                        </TouchableOpacity>
+                      </View>
                     </View>
                   ))}
                 </View>
@@ -2400,15 +3782,70 @@ export default function UjianJadwal() {
             </View>
 
             <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
-              <Text style={styles.pengaturanSectionHeader}>Sistem Keamanan & AI Proctoring</Text>
+              {/* Kelompok 1: Timer & Tampilan Pengawasan */}
+              <Text style={styles.pengaturanSectionHeader}>Timer & Tampilan Pengawasan</Text>
+
+              {/* Waktu Mulai Fleksibel */}
+              <View style={styles.settingItemRow}>
+                <View style={styles.settingItemLeft}>
+                  <Clock size={20} color="#0284c7" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.settingItemTitle}>Waktu Mulai Fleksibel</Text>
+                    <Text style={styles.settingItemDesc}>
+                      Izinkan siswa masuk sebelum jam mulai pada hari operasional ujian (pergantian hari 18.00 WIB). Jika mati, pintu masuk terkunci hingga jam mulai.
+                    </Text>
+                  </View>
+                </View>
+                <Switch
+                  value={pengaturanData.waktu_mulai_fleksibel}
+                  onValueChange={(val) => setPengaturanData({ ...pengaturanData, waktu_mulai_fleksibel: val })}
+                  trackColor={{ false: '#cbd5e1', true: '#1E257F' }}
+                />
+              </View>
+
+              {/* Waktu Selesai Fleksibel */}
+              <View style={styles.settingItemRow}>
+                <View style={styles.settingItemLeft}>
+                  <AlertCircle size={20} color="#1E257F" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.settingItemTitle}>Waktu Selesai Fleksibel</Text>
+                    <Text style={styles.settingItemDesc}>
+                      Siswa yang sudah masuk sebelum jam selesai tetap mendapat durasi penuh. Jika mati (default ketat), ujian otomatis selesai serentak tepat pada jam selesai.
+                    </Text>
+                  </View>
+                </View>
+                <Switch
+                  value={pengaturanData.waktu_selesai_fleksibel}
+                  onValueChange={(val) =>
+                    setPengaturanData({ ...pengaturanData, waktu_selesai_fleksibel: val })
+                  }
+                  trackColor={{ false: '#cbd5e1', true: '#1E257F' }}
+                />
+              </View>
+
+              {/* Hentikan Timer Ujian */}
+              <View style={styles.settingItemRow}>
+                <View style={styles.settingItemLeft}>
+                  <RotateCcw size={20} color="#d97706" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.settingItemTitle}>Hentikan Timer Ujian</Text>
+                    <Text style={styles.settingItemDesc}>Jeda countdown serentak untuk seluruh siswa tanpa keluar ujian</Text>
+                  </View>
+                </View>
+                <Switch
+                  value={pengaturanData.hentikan_timer}
+                  onValueChange={(val) => setPengaturanData({ ...pengaturanData, hentikan_timer: val })}
+                  trackColor={{ false: '#cbd5e1', true: '#f59e0b' }}
+                />
+              </View>
 
               {/* Tampilkan Kamera */}
               <View style={styles.settingItemRow}>
                 <View style={styles.settingItemLeft}>
                   <Camera size={20} color="#2a2c87" />
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.settingItemTitle}>Kamera Pengawas Siswa</Text>
-                    <Text style={styles.settingItemDesc}>Wajibkan siswa menyalakan kamera proctoring saat ujian</Text>
+                    <Text style={styles.settingItemTitle}>Aktifkan Kamera AI Proctoring</Text>
+                    <Text style={styles.settingItemDesc}>Kamera &amp; deteksi wajah AI aktif di layar siswa (jika dimatikan, kamera benar-benar nonaktif)</Text>
                   </View>
                 </View>
                 <Switch
@@ -2418,63 +3855,204 @@ export default function UjianJadwal() {
                 />
               </View>
 
+              {/* Durasi Blokir Otomatis */}
+              <View style={styles.formGroup}>
+                <Text style={styles.label}>Durasi Blokir Otomatis (Menit Pembekuan) :</Text>
+                <View style={styles.pickerWrapper}>
+                  <Picker
+                    selectedValue={pengaturanData.durasi_blokir_menit}
+                    onValueChange={(val) => setPengaturanData({ ...pengaturanData, durasi_blokir_menit: Number(val) })}
+                    style={styles.picker}
+                  >
+                    <Picker.Item label="0 Menit (Hanya Buka Manual Pengawas)" value={0} />
+                    <Picker.Item label="1 Menit" value={1} />
+                    <Picker.Item label="2 Menit" value={2} />
+                    <Picker.Item label="3 Menit" value={3} />
+                    <Picker.Item label="5 Menit (Default)" value={5} />
+                    <Picker.Item label="10 Menit" value={10} />
+                    <Picker.Item label="15 Menit" value={15} />
+                    <Picker.Item label="30 Menit" value={30} />
+                    {![0, 1, 2, 3, 5, 10, 15, 30].includes(Number(pengaturanData.durasi_blokir_menit)) && (
+                      <Picker.Item
+                        label={`${pengaturanData.durasi_blokir_menit} Menit (Kustom)`}
+                        value={Number(pengaturanData.durasi_blokir_menit)}
+                      />
+                    )}
+                  </Picker>
+                </View>
+              </View>
+
+              {/* Kelompok 1B: Jenis Soal Aktif & Batas Kata Jawaban */}
+              <Text style={styles.pengaturanSectionHeader}>Jenis Soal Aktif &amp; Batas Kata Jawaban</Text>
+
+              <View style={styles.settingItemRow}>
+                <View style={styles.settingItemLeft}>
+                  <CheckCircle2 size={20} color="#1E257F" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.settingItemTitle}>Pilihan Ganda (PG)</Text>
+                    <Text style={styles.settingItemDesc}>Izinkan penyusunan &amp; pelaksanaan soal Pilihan Ganda</Text>
+                  </View>
+                </View>
+                <Switch
+                  value={pengaturanData.izinkan_soal_pg}
+                  onValueChange={(val) => handleToggleJenisSoalSetting('izinkan_soal_pg', val)}
+                  trackColor={{ false: '#cbd5e1', true: '#1E257F' }}
+                />
+              </View>
+
+              <View style={styles.settingItemRow}>
+                <View style={styles.settingItemLeft}>
+                  <FileText size={20} color="#d97706" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.settingItemTitle}>Jawaban Singkat</Text>
+                    <Text style={styles.settingItemDesc}>
+                      Otomatis dibatasi maksimal {liveSoalPolicy.maxIsianWords} kata per jawaban/alternatif
+                    </Text>
+                  </View>
+                </View>
+                <Switch
+                  value={pengaturanData.izinkan_soal_isian}
+                  onValueChange={(val) => handleToggleJenisSoalSetting('izinkan_soal_isian', val)}
+                  trackColor={{ false: '#cbd5e1', true: '#1E257F' }}
+                />
+              </View>
+
+              <View style={styles.settingItemRow}>
+                <View style={styles.settingItemLeft}>
+                  <BookOpen size={20} color="#7c3aed" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.settingItemTitle}>Esai / Uraian</Text>
+                    <Text style={styles.settingItemDesc}>
+                      {liveSoalPolicy.isEsaiMinRelaxed
+                        ? 'Keringanan otomatis: minimal 1 kata (Jawaban Singkat sedang nonaktif)'
+                        : `Wajib minimal ${liveSoalPolicy.minEsaiWords} kata uraian agar bukan sekadar jawaban singkat`}
+                    </Text>
+                  </View>
+                </View>
+                <Switch
+                  value={pengaturanData.izinkan_soal_esai}
+                  onValueChange={(val) => handleToggleJenisSoalSetting('izinkan_soal_esai', val)}
+                  trackColor={{ false: '#cbd5e1', true: '#1E257F' }}
+                />
+              </View>
+
+              <View style={styles.formGroup}>
+                <Text style={styles.label}>Minimal Kata Jawaban Esai (Pemisah Singkat vs Esai) :</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <TextInput
+                    style={{
+                      width: 84,
+                      height: 42,
+                      borderWidth: 1,
+                      borderColor: '#cbd5e1',
+                      borderRadius: 10,
+                      backgroundColor: '#ffffff',
+                      textAlign: 'center',
+                      fontSize: 14,
+                      fontWeight: '700',
+                      color: '#1e293b',
+                    }}
+                    keyboardType="number-pad"
+                    value={String(pengaturanData.minimal_kata_esai ?? 5)}
+                    onChangeText={(txt) => {
+                      const clean = txt.replace(/[^0-9]/g, '');
+                      setPengaturanData({
+                        ...pengaturanData,
+                        minimal_kata_esai: clean === '' ? ('' as any) : Number(clean),
+                      });
+                    }}
+                    placeholder="5"
+                    maxLength={2}
+                  />
+                  <Text style={{ flex: 1, fontSize: 11.5, color: '#475569', lineHeight: 16 }}>
+                    {liveSoalPolicy.isEsaiMinRelaxed
+                      ? 'Keringanan aktif: Esai min. 1 kata karena Jawaban Singkat dimatikan.'
+                      : `Jawaban Singkat: maks. ${liveSoalPolicy.maxIsianWords} kata • Esai: min. ${liveSoalPolicy.minEsaiWords} kata`}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Kelompok 2: Detektor Pelanggaran & Pemblokiran */}
+              <Text style={styles.pengaturanSectionHeader}>Detektor Pelanggaran & Pemblokiran</Text>
+
               {/* Blokir Menengok */}
               <View style={styles.settingItemRow}>
                 <View style={styles.settingItemLeft}>
                   <ShieldAlert size={20} color="#dc2626" />
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.settingItemTitle}>Deteksi Menengok AI</Text>
-                    <Text style={styles.settingItemDesc}>Peringatan & blokir otomatis saat siswa menoleh ke samping</Text>
+                    <Text style={styles.settingItemTitle}>Menoleh / Posisi Wajah Tidak Sesuai</Text>
+                    <Text style={styles.settingItemDesc}>Pemicu blokir jika menoleh (&gt; 35°), wajah tidak terdeteksi, atau terdeteksi lebih dari 1 wajah secara berulang</Text>
                   </View>
                 </View>
                 <Switch
                   value={pengaturanData.blokir_menengok}
                   onValueChange={(val) => setPengaturanData({ ...pengaturanData, blokir_menengok: val })}
-                  trackColor={{ false: '#cbd5e1', true: '#85c226' }}
+                  trackColor={{ false: '#cbd5e1', true: '#dc2626' }}
                 />
               </View>
 
-              {/* Blokir Pindah Tab */}
+              {/* Blokir Tekan Tombol */}
               <View style={styles.settingItemRow}>
                 <View style={styles.settingItemLeft}>
-                  <Layers size={20} color="#ea580c" />
+                  <AlertCircle size={20} color="#ea580c" />
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.settingItemTitle}>Anti Pindah Tab & Layar</Text>
-                    <Text style={styles.settingItemDesc}>Blokir jika siswa berpindah aplikasi atau tab browser</Text>
+                    <Text style={styles.settingItemTitle}>Tekan Tombol Luar / Navigasi</Text>
+                    <Text style={styles.settingItemDesc}>
+                      Blokir tombol Back &amp; notifikasi (Mobile) serta klik kanan/pintasan keyboard (Web Ketat Penuh)
+                    </Text>
                   </View>
                 </View>
                 <Switch
-                  value={pengaturanData.blokir_pindah_tab}
-                  onValueChange={(val) => setPengaturanData({ ...pengaturanData, blokir_pindah_tab: val })}
-                  trackColor={{ false: '#cbd5e1', true: '#85c226' }}
+                  value={pengaturanData.blokir_tekan_tombol}
+                  onValueChange={(val) => setPengaturanData({ ...pengaturanData, blokir_tekan_tombol: val })}
+                  trackColor={{ false: '#cbd5e1', true: '#dc2626' }}
                 />
               </View>
 
-              <Text style={styles.pengaturanSectionHeader}>Kebijakan Timer & Tampilan Hasil</Text>
-
-              {/* Waktu Fleksibel */}
+              {/* Blokir Keluar Browser / Aplikasi */}
               <View style={styles.settingItemRow}>
                 <View style={styles.settingItemLeft}>
-                  <Clock size={20} color="#0284c7" />
+                  <Layers size={20} color="#dc2626" />
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.settingItemTitle}>Waktu Mulai Fleksibel</Text>
-                    <Text style={styles.settingItemDesc}>Siswa dapat mulai sewaktu-waktu selama hari ujian aktif</Text>
+                    <Text style={styles.settingItemTitle}>Membuka Tab Lain / Keluar Aplikasi</Text>
+                    <Text style={styles.settingItemDesc}>Blokir saat kehilangan fokus layar, Home, Recent Apps, atau pindah tab</Text>
                   </View>
                 </View>
                 <Switch
-                  value={pengaturanData.waktu_fleksibel}
-                  onValueChange={(val) => setPengaturanData({ ...pengaturanData, waktu_fleksibel: val })}
-                  trackColor={{ false: '#cbd5e1', true: '#85c226' }}
+                  value={pengaturanData.blokir_keluar_browser}
+                  onValueChange={(val) => setPengaturanData({ ...pengaturanData, blokir_keluar_browser: val })}
+                  trackColor={{ false: '#cbd5e1', true: '#dc2626' }}
                 />
               </View>
+
+              {/* Keyboard Aman Aplikasi (Anti-Terjemahan Global) */}
+              <View style={styles.settingItemRow}>
+                <View style={styles.settingItemLeft}>
+                  <ShieldAlert size={20} color="#1E257F" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.settingItemTitle}>Keyboard Aman Aplikasi (Anti-Terjemahan)</Text>
+                    <Text style={styles.settingItemDesc}>
+                      Ganti keyboard HP (Gboard/Samsung Translate) dengan keyboard internal aplikasi untuk semua ujian. Guru juga dapat mengaktifkannya khusus per Paket Soal.
+                    </Text>
+                  </View>
+                </View>
+                <Switch
+                  value={pengaturanData.gunakan_keyboard_aman}
+                  onValueChange={(val) => setPengaturanData({ ...pengaturanData, gunakan_keyboard_aman: val })}
+                  trackColor={{ false: '#cbd5e1', true: '#1E257F' }}
+                />
+              </View>
+
+              {/* Kelompok 3: Pengaturan Hasil & Tombol Selesai */}
+              <Text style={styles.pengaturanSectionHeader}>Pengaturan Hasil & Tombol Selesai</Text>
 
               {/* Tampilkan Hasil */}
               <View style={styles.settingItemRow}>
                 <View style={styles.settingItemLeft}>
                   <Award size={20} color="#16a34a" />
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.settingItemTitle}>Tampilkan Nilai ke Siswa</Text>
-                    <Text style={styles.settingItemDesc}>Siswa dapat melihat skor akhir setelah selesai</Text>
+                    <Text style={styles.settingItemTitle}>Tampilkan Hasil</Text>
+                    <Text style={styles.settingItemDesc}>Nilai langsung muncul usai submit &amp; di halaman jadwal siswa</Text>
                   </View>
                 </View>
                 <Switch
@@ -2489,8 +4067,8 @@ export default function UjianJadwal() {
                 <View style={styles.settingItemLeft}>
                   <Award size={20} color="#ca8a04" />
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.settingItemTitle}>Tampilkan Peringkat Siswa</Text>
-                    <Text style={styles.settingItemDesc}>Siswa dapat melihat posisi peringkat nilainya</Text>
+                    <Text style={styles.settingItemTitle}>Tampilkan Ranking</Text>
+                    <Text style={styles.settingItemDesc}>Peringkat rombel &amp; angkatan terlihat oleh siswa</Text>
                   </View>
                 </View>
                 <Switch
@@ -2500,36 +4078,47 @@ export default function UjianJadwal() {
                 />
               </View>
 
-              {/* Durasi Blokir Pelanggaran */}
-              <View style={styles.formGroup}>
-                <Text style={styles.label}>Durasi Blokir Pelanggaran :</Text>
-                <View style={styles.pickerWrapper}>
-                  <Picker
-                    selectedValue={pengaturanData.durasi_blokir_detik}
-                    onValueChange={(val) => setPengaturanData({ ...pengaturanData, durasi_blokir_detik: Number(val) })}
-                    style={styles.picker}
-                  >
-                    <Picker.Item label="60 Detik (1 Menit)" value={60} />
-                    <Picker.Item label="180 Detik (3 Menit)" value={180} />
-                    <Picker.Item label="300 Detik (5 Menit - Default)" value={300} />
-                    <Picker.Item label="600 Detik (10 Menit)" value={600} />
-                  </Picker>
+              {/* Tampilkan Kesalahan */}
+              <View style={styles.settingItemRow}>
+                <View style={styles.settingItemLeft}>
+                  <Eye size={20} color="#2a2c87" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.settingItemTitle}>Tampilkan Kesalahan</Text>
+                    <Text style={styles.settingItemDesc}>Nomor butir salah &amp; rincian koreksi diperlihatkan ke siswa</Text>
+                  </View>
                 </View>
+                <Switch
+                  value={pengaturanData.tampilkan_kesalahan}
+                  onValueChange={(val) => setPengaturanData({ ...pengaturanData, tampilkan_kesalahan: val })}
+                  trackColor={{ false: '#cbd5e1', true: '#85c226' }}
+                />
               </View>
 
-              {/* Batas Minimal Tombol Selesai Muncul */}
+              {/* Kemunculan Tombol Selesai (Menit Terakhir) */}
               <View style={styles.formGroup}>
-                <Text style={styles.label}>Tombol Selesai Muncul Setelah :</Text>
+                <Text style={styles.label}>Kemunculan Tombol &quot;Selesai&quot; (Menit Terakhir) :</Text>
                 <View style={styles.pickerWrapper}>
                   <Picker
-                    selectedValue={pengaturanData.menit_tombol_selesai}
-                    onValueChange={(val) => setPengaturanData({ ...pengaturanData, menit_tombol_selesai: Number(val) })}
+                    selectedValue={pengaturanData.tampilkan_tombol_selesai_menit}
+                    onValueChange={(val) =>
+                      setPengaturanData({ ...pengaturanData, tampilkan_tombol_selesai_menit: Number(val) })
+                    }
                     style={styles.picker}
                   >
-                    <Picker.Item label="Langsung Muncul (0 Menit)" value={0} />
-                    <Picker.Item label="10 Menit Ujian Berjalan" value={10} />
-                    <Picker.Item label="15 Menit Ujian Berjalan (Default)" value={15} />
-                    <Picker.Item label="30 Menit Ujian Berjalan" value={30} />
+                    <Picker.Item label="Langsung Aktif (0 Menit)" value={0} />
+                    <Picker.Item label="5 Menit Terakhir" value={5} />
+                    <Picker.Item label="10 Menit Terakhir" value={10} />
+                    <Picker.Item label="15 Menit Terakhir (Default)" value={15} />
+                    <Picker.Item label="20 Menit Terakhir" value={20} />
+                    <Picker.Item label="30 Menit Terakhir" value={30} />
+                    <Picker.Item label="45 Menit Terakhir" value={45} />
+                    <Picker.Item label="60 Menit Terakhir" value={60} />
+                    {![0, 5, 10, 15, 20, 30, 45, 60].includes(Number(pengaturanData.tampilkan_tombol_selesai_menit)) && (
+                      <Picker.Item
+                        label={`${pengaturanData.tampilkan_tombol_selesai_menit} Menit Terakhir (Kustom)`}
+                        value={Number(pengaturanData.tampilkan_tombol_selesai_menit)}
+                      />
+                    )}
                   </Picker>
                 </View>
               </View>
@@ -2599,6 +4188,72 @@ export default function UjianJadwal() {
               </View>
             ) : (
               <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
+                {/* Checklist Kelas Peserta Ujian */}
+                <View
+                  style={{
+                    backgroundColor: '#EEF2FF',
+                    borderWidth: 1,
+                    borderColor: '#C7D2FE',
+                    borderRadius: 12,
+                    padding: 10,
+                    marginBottom: 12,
+                    gap: 8,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: '#1E257F' }}>
+                        Kelas Peserta Ujian ({selectedExamKelasNames.length}/{availableExamKelasNames.length} Kelas • {eligibleSiswaPesertaList.length} Siswa)
+                      </Text>
+                      <Text style={{ fontSize: 10.5, color: '#475569', marginTop: 1 }}>
+                        Kelas yang tidak diceklis tidak termasuk peserta ujian.
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={() =>
+                        handleToggleAllExamKelas(selectedExamKelasNames.length < availableExamKelasNames.length)
+                      }
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: '#1E257F' }}>
+                        {selectedExamKelasNames.length < availableExamKelasNames.length ? 'Pilih Semua' : 'Kosongkan'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {availableExamKelasNames.map((kName) => {
+                      const checked = selectedExamKelasNames.includes(kName);
+                      const kCount = siswaPesertaList.filter((s: any) => s.kelas === kName).length;
+                      return (
+                        <TouchableOpacity
+                          key={kName}
+                          onPress={() => handleToggleExamKelas(kName)}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 5,
+                            paddingHorizontal: 10,
+                            paddingVertical: 6,
+                            borderRadius: 8,
+                            borderWidth: 1,
+                            backgroundColor: checked ? '#1E257F' : '#fff',
+                            borderColor: checked ? '#1E257F' : '#cbd5e1',
+                          }}
+                        >
+                          {checked ? (
+                            <CheckSquare size={13} color="#fff" />
+                          ) : (
+                            <Square size={13} color="#94a3b8" />
+                          )}
+                          <Text style={{ fontSize: 11.5, fontWeight: '700', color: checked ? '#fff' : '#475569' }}>
+                            {kName} ({kCount})
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
                 {/* Mode Selector Tabs */}
                 <View style={styles.modeTabsRow}>
                   <TouchableOpacity
@@ -2659,8 +4314,10 @@ export default function UjianJadwal() {
                       </TouchableOpacity>
                     </View>
 
-                    {kelasList.map(k => {
-                      const count = siswaPesertaList.filter(s => (s.kelas || '').toLowerCase() === (k.nama_kelas || '').toLowerCase()).length;
+                    {kelasList
+                      .filter(k => selectedExamKelasNames.includes(k.nama_kelas))
+                      .map(k => {
+                      const count = eligibleSiswaPesertaList.filter(s => (s.kelas || '').toLowerCase() === (k.nama_kelas || '').toLowerCase()).length;
                       const dummySiswa = { kelas: k.nama_kelas };
                       const defaultRuangId = getRuangDefaultForSiswa(dummySiswa, kelasList, ruangList);
                       const r = ruangList.find(ru => String(ru.id) === String(defaultRuangId));
@@ -2743,7 +4400,7 @@ export default function UjianJadwal() {
 
                 {/* 3. Mode Custom: Konsep Ceklis Ruang Ngaji */}
                 {modeRuang === 'custom' && (() => {
-                  const filteredSiswa = siswaPesertaList.filter(s => {
+                  const filteredSiswa = eligibleSiswaPesertaList.filter(s => {
                     const matchKls = filterKelasRuang === 'Semua' || (s.kelas || '').toLowerCase() === filterKelasRuang.toLowerCase();
                     const matchQuery = !searchSiswaRuang || (s.nama || '').toLowerCase().includes(searchSiswaRuang.toLowerCase()) || (s.nisn || '').includes(searchSiswaRuang);
                     return matchKls && matchQuery;
@@ -2974,6 +4631,44 @@ export default function UjianJadwal() {
               </Text>
             </TouchableOpacity>
 
+            {/* Tombol Cetak Denah Duduk (1c) & Kartu Meja (1d) — Per Ruangan via Pop-up */}
+            <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 8 }}>
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  backgroundColor: '#059669',
+                  paddingVertical: 10,
+                  borderRadius: 12,
+                }}
+                onPress={() => handleOpenPrintRoomPicker('denah')}
+                disabled={loadingRuangPeserta}
+              >
+                <Printer size={14} color="#fff" />
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#fff' }}>Cetak Denah</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  backgroundColor: '#d97706',
+                  paddingVertical: 10,
+                  borderRadius: 12,
+                }}
+                onPress={() => handleOpenPrintRoomPicker('kartu')}
+                disabled={loadingRuangPeserta}
+              >
+                <Printer size={14} color="#fff" />
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#fff' }}>Kartu Meja</Text>
+              </TouchableOpacity>
+            </View>
+
             {/* Modal Footer */}
             <View style={[
               styles.modalFooter,
@@ -3000,6 +4695,139 @@ export default function UjianJadwal() {
               </TouchableOpacity>
             </View>
           </View>
+
+          {/* In-Modal Overlay Filter Ruangan untuk Cetak Denah / Kartu Meja (Per Ruang agar ringan) */}
+          {printRoomPickerDocType && (
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  backgroundColor: 'rgba(15, 23, 42, 0.6)',
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  padding: 18,
+                  zIndex: 50,
+                },
+              ]}
+            >
+              <View
+                style={{
+                  width: '100%',
+                  maxWidth: 400,
+                  maxHeight: '78%',
+                  backgroundColor: '#ffffff',
+                  borderRadius: 18,
+                  overflow: 'hidden',
+                  elevation: 12,
+                }}
+              >
+                <View
+                  style={{
+                    backgroundColor: printRoomPickerDocType === 'denah' ? '#047857' : '#d97706',
+                    paddingHorizontal: 16,
+                    paddingVertical: 14,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={{ fontSize: 14, fontWeight: '800', color: '#ffffff' }}>
+                      {printRoomPickerDocType === 'denah'
+                        ? 'Pilih Ruangan — Cetak Denah'
+                        : 'Pilih Ruangan — Kartu Meja'}
+                    </Text>
+                    <Text style={{ fontSize: 11, color: 'rgba(255,255,255,0.88)', marginTop: 2 }}>
+                      Cetak per ruangan agar lebih ringan dan cepat diproses.
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => setPrintRoomPickerDocType(null)}
+                    style={{ padding: 6, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.16)' }}
+                  >
+                    <X size={18} color="#ffffff" />
+                  </TouchableOpacity>
+                </View>
+
+                <ScrollView style={{ padding: 14 }} contentContainerStyle={{ gap: 10 }}>
+                  {printRoomPickerRooms.map((room: any) => {
+                    const isPrintingThis = printingRoomId === String(room.ruangId);
+                    return (
+                      <View
+                        key={String(room.ruangId)}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          padding: 12,
+                          borderRadius: 12,
+                          borderWidth: 1,
+                          borderColor: '#e2e8f0',
+                          backgroundColor: '#f8fafc',
+                        }}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 13, fontWeight: '800', color: '#0f172a' }} numberOfLines={1}>
+                            {room.ruangNama}
+                          </Text>
+                          <Text style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                            {room.seats.length} Peserta dialokasikan
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          disabled={Boolean(printingRoomId)}
+                          onPress={() => handlePrintRuangDocument(printRoomPickerDocType, room.ruangId)}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 5,
+                            paddingHorizontal: 14,
+                            paddingVertical: 9,
+                            borderRadius: 10,
+                            backgroundColor: printRoomPickerDocType === 'denah' ? '#059669' : '#d97706',
+                            opacity: printingRoomId ? 0.6 : 1,
+                          }}
+                        >
+                          {isPrintingThis ? (
+                            <ActivityIndicator size="small" color="#ffffff" />
+                          ) : (
+                            <Printer size={13} color="#ffffff" />
+                          )}
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#ffffff' }}>
+                            {isPrintingThis ? 'Proses...' : 'Cetak'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  })}
+                </ScrollView>
+
+                <View
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                    borderTopWidth: 1,
+                    borderTopColor: '#e2e8f0',
+                    backgroundColor: '#f8fafc',
+                    alignItems: 'flex-end',
+                  }}
+                >
+                  <TouchableOpacity
+                    onPress={() => setPrintRoomPickerDocType(null)}
+                    style={{
+                      paddingHorizontal: 16,
+                      paddingVertical: 8,
+                      borderRadius: 10,
+                      backgroundColor: '#e2e8f0',
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#334155' }}>Tutup</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+          )}
         </View>
       </Modal>
 
@@ -3333,6 +5161,19 @@ export default function UjianJadwal() {
           </View>
         </View>
       </Modal>
+
+      <CbtKisiKisiModal
+        visible={isKisiModalOpen}
+        onClose={() => setIsKisiModalOpen(false)}
+        bank={selectedBankForKisi}
+        canEdit={true}
+        onSaved={(updatedBank) => {
+          setBankSoalList((prev: any[]) =>
+            prev.map((b) => (Number(b.id) === Number(updatedBank.id) ? { ...b, ...updatedBank } : b))
+          );
+          setSelectedBankForKisi((prev: any) => (prev ? { ...prev, ...updatedBank } : prev));
+        }}
+      />
     </View>
   );
 }
@@ -3827,9 +5668,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    padding: 16,
-    gap: 14,
-    paddingBottom: 32,
+    padding: 12,
+    gap: 8,
+    paddingBottom: 24,
   },
   emptyCard: {
     backgroundColor: '#fff',

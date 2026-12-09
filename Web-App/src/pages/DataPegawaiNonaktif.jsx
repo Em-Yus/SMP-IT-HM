@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
 import { Search, RefreshCw, UserX, Info, X, UserCheck } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function DataPegawaiNonaktif() {
   const [dataPegawai, setDataPegawai] = useState([]);
@@ -44,7 +45,7 @@ export default function DataPegawaiNonaktif() {
   const handleReactivate = (guru) => {
     Swal.fire({
       title: `Aktifkan Kembali?`,
-      html: `Apakah Anda yakin ingin mengaktifkan kembali <b>${guru.nama}</b>?<br><br>Pegawai ini akan dikembalikan ke daftar Pegawai Aktif.`,
+      html: `Apakah ${getSapaanPegawai()} yakin ingin mengaktifkan kembali <b>${guru.nama}</b>?<br><br>Pegawai ini akan dikembalikan ke daftar Pegawai Aktif.`,
       icon: 'question',
       showCancelButton: true,
       confirmButtonColor: '#10b981',

@@ -13,6 +13,45 @@
  *                 Siswa benar semua mendapat 100. Rentang: (KKM - 10) s/d 100.
  */
 
+export type CbtSkemaKonversi = 'asli' | 'kkm' | 'kompres';
+
+export const SKEMA_KONVERSI_LABELS: Record<CbtSkemaKonversi, string> = {
+  asli: 'Nilai Asli (0–100)',
+  kkm: 'Di atas KKM (75–100)',
+  kompres: 'Kompres (65–100)',
+};
+
+export function normalizeCbtSkemaKonversi(val: any): CbtSkemaKonversi | null {
+  const normalized = String(val || '').trim().toLowerCase();
+  if (normalized === 'asli' || normalized === 'kkm' || normalized === 'kompres') {
+    return normalized;
+  }
+  return null;
+}
+
+/**
+ * Menentukan skema konversi nilai CBT dengan prioritas ketat:
+ * Bank Soal aktual siswa -> Bank Soal terhubung jadwal -> Jadwal Ujian -> fallback 'asli'
+ */
+export function resolveCbtSkemaKonversi({
+  bankSkema = null,
+  jadwalBankSkema = null,
+  jadwalSkema = null,
+  fallback = 'asli',
+}: {
+  bankSkema?: any;
+  jadwalBankSkema?: any;
+  jadwalSkema?: any;
+  fallback?: CbtSkemaKonversi;
+} = {}): CbtSkemaKonversi {
+  return (
+    normalizeCbtSkemaKonversi(bankSkema) ||
+    normalizeCbtSkemaKonversi(jadwalBankSkema) ||
+    normalizeCbtSkemaKonversi(jadwalSkema) ||
+    fallback
+  );
+}
+
 export interface CalculateScoreParams {
   skorPg?: number;
   maxBobotPg?: number;

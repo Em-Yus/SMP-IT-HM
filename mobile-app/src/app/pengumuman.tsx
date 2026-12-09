@@ -1,14 +1,20 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Modal, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import React, { useState, useEffect, useMemo } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Modal, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
-import { ChevronLeft, Megaphone, Plus, Trash2, Edit, Save, X, EyeOff, Eye, Send } from 'lucide-react-native';
+import { ChevronLeft, Megaphone, Plus, Trash2, Edit, Save, X, EyeOff, Eye, Send, Check } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { Picker } from '@react-native-picker/picker';
 import { sendAnnouncementPushNotification } from '../services/pushNotificationService';
-import { formatTargetBadge } from '../utils/pengumumanHelper';
+import {
+  formatTargetBadge,
+  buildTargetSiswaString,
+  parseTargetSiswaEntries,
+} from '../utils/pengumumanHelper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export default function Pengumuman() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const insets = useSafeAreaInsets();
   const [dataPengumuman, setDataPengumuman] = useState<any[]>([]);
   const [kelasList, setKelasList] = useState<any[]>([]);
@@ -28,7 +34,8 @@ export default function Pengumuman() {
   const [target, setTarget] = useState('Semua');
   const [targetType, setTargetType] = useState('Semua');
   const [selectedKelas, setSelectedKelas] = useState('7');
-  const [selectedSiswa, setSelectedSiswa] = useState<any>(null);
+  const [selectedSiswaList, setSelectedSiswaList] = useState<any[]>([]);
+  const [filterKelasSiswa, setFilterKelasSiswa] = useState('Semua');
   const [searchSiswaQuery, setSearchSiswaQuery] = useState('');
   const [status, setStatus] = useState('Aktif');
 
@@ -37,8 +44,13 @@ export default function Pengumuman() {
     try {
       const [pengRes, kelasRes, siswaRes] = await Promise.all([
         supabase.from('cms_pengumuman').select('*').order('created_at', { ascending: false }),
-        supabase.from('data_kelas').select('id, nama_kelas').order('id'),
-        supabase.from('data_siswa').select('id, nama, nipd, nisn, kelas').order('nama'),
+        supabase.from('data_kelas').select('id, nama_kelas').order('nama_kelas', { ascending: true }),
+        supabase
+          .from('data_siswa')
+          .select('id, nama, nipd, nisn, kelas, status_keaktifan')
+          .eq('status_keaktifan', 'Aktif')
+          .neq('kelas', 'Calon Siswa')
+          .order('nama'),
       ]);
       if (pengRes.error) throw pengRes.error;
       setDataPengumuman(pengRes.data || []);
@@ -63,7 +75,60 @@ export default function Pengumuman() {
     return () => listener.remove();
   }, []);
 
+  const filteredSiswaOptions = useMemo(() => {
+    const q = searchSiswaQuery.trim().toLowerCase();
+    return siswaList.filter((s: any) => {
+      if (filterKelasSiswa !== 'Semua' && String(s.kelas || '').trim() !== filterKelasSiswa) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        (s.nama || '').toLowerCase().includes(q) ||
+        String(s.nipd || '').toLowerCase().includes(q) ||
+        String(s.nisn || '').toLowerCase().includes(q) ||
+        (s.kelas || '').toLowerCase().includes(q)
+      );
+    });
+  }, [siswaList, filterKelasSiswa, searchSiswaQuery]);
+
+  const selectedSiswaIds = useMemo(
+    () => new Set(selectedSiswaList.map((s: any) => String(s.id))),
+    [selectedSiswaList]
+  );
+
+  const updateSelectedSiswaList = (nextList: any[]) => {
+    setSelectedSiswaList(nextList);
+    setTarget(buildTargetSiswaString(nextList));
+  };
+
+  const toggleSelectSiswa = (siswa: any) => {
+    const key = String(siswa.id);
+    if (selectedSiswaIds.has(key)) {
+      updateSelectedSiswaList(selectedSiswaList.filter((s: any) => String(s.id) !== key));
+    } else {
+      updateSelectedSiswaList([...selectedSiswaList, siswa]);
+    }
+  };
+
+  const handleSelectAllFilteredSiswa = () => {
+    const merged = [...selectedSiswaList];
+    const existingIds = new Set(merged.map((s: any) => String(s.id)));
+    filteredSiswaOptions.forEach((s: any) => {
+      if (!existingIds.has(String(s.id))) {
+        merged.push(s);
+        existingIds.add(String(s.id));
+      }
+    });
+    updateSelectedSiswaList(merged);
+  };
+
+  const handleClearSelectedSiswa = () => {
+    updateSelectedSiswaList([]);
+  };
+
   const openModal = (item: any = null) => {
+    setSearchSiswaQuery('');
+    setFilterKelasSiswa('Semua');
     if (item) {
       setIsEditing(true);
       setEditId(item.id);
@@ -75,20 +140,45 @@ export default function Pengumuman() {
       const t = String(item.target || '').trim();
       if (t === 'Semua' || t === 'Publik') {
         setTargetType('Semua');
+        setSelectedSiswaList([]);
       } else if (t === 'Guru') {
         setTargetType('Guru');
+        setSelectedSiswaList([]);
       } else if (t === 'Siswa') {
         setTargetType('Siswa');
+        setSelectedSiswaList([]);
       } else if (t.startsWith('Kelas:')) {
         setTargetType('Kelas');
         setSelectedKelas(t.replace('Kelas:', '').trim());
+        setSelectedSiswaList([]);
       } else if (t.startsWith('Siswa:')) {
         setTargetType('Siswa_Spesifik');
-        const matchId = t.match(/\[(\d+)\]/);
-        if (matchId && matchId[1]) {
-          const found = siswaList.find((s: any) => String(s.id) === matchId[1]);
-          if (found) setSelectedSiswa(found);
-        }
+        const entries = parseTargetSiswaEntries(t);
+        const matched: any[] = [];
+        const seen = new Set<string>();
+        entries.forEach((entry) => {
+          const found = siswaList.find(
+            (s: any) =>
+              (entry.id && String(s.id) === entry.id) ||
+              (entry.nipd && String(s.nipd || '').trim() === entry.nipd)
+          );
+          if (found && !seen.has(String(found.id))) {
+            matched.push(found);
+            seen.add(String(found.id));
+          } else if (entry.id && !seen.has(entry.id)) {
+            matched.push({
+              id: Number(entry.id) || entry.id,
+              nipd: entry.nipd || '',
+              nama: entry.display.replace(/\s*\([^)]*\)\s*$/, ''),
+              kelas: (entry.display.match(/\(([^)]+)\)\s*$/) || [])[1] || '-',
+            });
+            seen.add(entry.id);
+          }
+        });
+        setSelectedSiswaList(matched);
+      } else {
+        setTargetType('Semua');
+        setSelectedSiswaList([]);
       }
     } else {
       setIsEditing(false);
@@ -99,8 +189,7 @@ export default function Pengumuman() {
       setTargetType('Semua');
       setStatus('Aktif');
       setSelectedKelas(kelasList[0]?.nama_kelas || '7');
-      setSelectedSiswa(null);
-      setSearchSiswaQuery('');
+      setSelectedSiswaList([]);
     }
     setIsModalOpen(true);
   };
@@ -111,9 +200,18 @@ export default function Pengumuman() {
       return;
     }
 
+    let finalTarget = target;
+    if (targetType === 'Siswa_Spesifik') {
+      if (selectedSiswaList.length === 0) {
+        Alert.alert('Perhatian', 'Pilih minimal 1 siswa penerima pengumuman terlebih dahulu!');
+        return;
+      }
+      finalTarget = buildTargetSiswaString(selectedSiswaList);
+    }
+
     setIsSaving(true);
     try {
-      const payload = { judul: judul.trim(), isi: isi.trim(), target, status };
+      const payload = { judul: judul.trim(), isi: isi.trim(), target: finalTarget, status };
 
       if (isEditing) {
         const { error } = await supabase.from('cms_pengumuman').update(payload).eq('id', editId);
@@ -130,8 +228,9 @@ export default function Pengumuman() {
             isi: payload.isi,
             target: payload.target,
           });
+          const targetLabel = formatTargetBadge(payload.target).label;
           if (pushRes.success && pushRes.sentCount && pushRes.sentCount > 0) {
-            let msg = `Pengumuman berhasil disimpan & terkirim ke ${pushRes.sentCount} perangkat (${payload.target}).`;
+            let msg = `Pengumuman berhasil disimpan & terkirim ke ${pushRes.sentCount} perangkat (${targetLabel}).`;
             if (pushRes.failedCount && pushRes.failedCount > 0) {
               msg += `\n(${pushRes.failedCount} perangkat gagal terkirim).`;
             }
@@ -139,7 +238,7 @@ export default function Pengumuman() {
           } else if (pushRes.failedCount && pushRes.failedCount > 0) {
             Alert.alert('Perhatian', `Pengumuman disimpan, namun notifikasi gagal terkirim ke ${pushRes.failedCount} perangkat.\nDetail: ${pushRes.errors?.[0] || ''}`);
           } else {
-            Alert.alert('Berhasil', 'Pengumuman baru berhasil disimpan.');
+            Alert.alert('Berhasil', `Pengumuman baru berhasil disimpan (${targetLabel}).`);
           }
         } else {
           Alert.alert('Berhasil', 'Pengumuman baru berhasil disimpan (Status: Nonaktif/Arsip).');
@@ -219,7 +318,7 @@ export default function Pengumuman() {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top, 20) + 12 }]}>
         <View style={styles.headerRow}>
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}><ChevronLeft color="#fff" size={24} /></TouchableOpacity>
           <Text style={styles.headerTitle}>Pengumuman</Text>
@@ -238,7 +337,7 @@ export default function Pengumuman() {
         </TouchableOpacity>
       </View>
 
-      <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 40 }}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content} contentContainerStyle={{ paddingBottom: 40 }}>
         {isLoading ? (
           <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
         ) : dataPengumuman.length === 0 ? (
@@ -267,6 +366,16 @@ export default function Pengumuman() {
               </View>
 
               <Text style={styles.cardTitle}>{item.judul}</Text>
+              {(() => {
+                const badge = formatTargetBadge(item.target);
+                if (!badge.recipients || badge.recipients.length <= 1) return null;
+                const preview = `${badge.recipients.slice(0, 3).join(', ')}${badge.recipients.length > 3 ? `, +${badge.recipients.length - 3} lainnya` : ''}`;
+                return (
+                  <Text style={styles.cardRecipientsPreview} numberOfLines={2}>
+                    Penerima: {preview}
+                  </Text>
+                );
+              })()}
               <Text style={styles.cardContent} numberOfLines={3}>{item.isi}</Text>
 
               <View style={styles.cardActions}>
@@ -332,11 +441,7 @@ export default function Pengumuman() {
                           const defK = selectedKelas || kelasList[0]?.nama_kelas || '7';
                           setTarget(`Kelas: ${defK}`);
                         } else if (val === 'Siswa_Spesifik') {
-                          const s = selectedSiswa || siswaList[0];
-                          if (s) {
-                            setSelectedSiswa(s);
-                            setTarget(`Siswa: [${s.id}] [${s.nipd}] ${s.nama} (${s.kelas || '-'})`);
-                          }
+                          setTarget(buildTargetSiswaString(selectedSiswaList));
                         }
                       }}
                     >
@@ -344,7 +449,7 @@ export default function Pengumuman() {
                       <Picker.Item label="Khusus Guru" value="Guru" />
                       <Picker.Item label="Semua Siswa (Seluruh Kelas)" value="Siswa" />
                       <Picker.Item label="Kelas Tertentu (Tingkat / Rombel)" value="Kelas" />
-                      <Picker.Item label="Siswa Tertentu (1 Penerima Tunggal)" value="Siswa_Spesifik" />
+                      <Picker.Item label="Siswa Terpilih (1 atau Beberapa Siswa)" value="Siswa_Spesifik" />
                     </Picker>
                   </View>
                 </View>
@@ -375,30 +480,53 @@ export default function Pengumuman() {
                   </View>
                 )}
 
-                {/* Sub-selector jika Target adalah 1 Siswa Spesifik */}
+                {/* Sub-selector jika Target adalah 1 atau Beberapa Siswa Terpilih */}
                 {targetType === 'Siswa_Spesifik' && (
                   <View style={[styles.subSelectorBox, { backgroundColor: '#faf5ff', borderColor: '#e9d5ff' }]}>
-                    <Text style={[styles.subSelectorLabel, { color: '#6b21a8' }]}>PILIH 1 SISWA PENERIMA :</Text>
+                    <View style={styles.multiHeaderRow}>
+                      <Text style={[styles.subSelectorLabel, { color: '#6b21a8', marginBottom: 0 }]}>
+                        PILIH SISWA ({selectedSiswaList.length} TERPILIH)
+                      </Text>
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        <TouchableOpacity
+                          style={styles.miniActionBtn}
+                          onPress={handleSelectAllFilteredSiswa}
+                          disabled={filteredSiswaOptions.length === 0}
+                        >
+                          <Text style={styles.miniActionBtnText}>Pilih Semua ({filteredSiswaOptions.length})</Text>
+                        </TouchableOpacity>
+                        {selectedSiswaList.length > 0 && (
+                          <TouchableOpacity style={styles.miniClearBtn} onPress={handleClearSelectedSiswa}>
+                            <Text style={styles.miniClearBtnText}>Reset</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    </View>
+
+                    <View style={[styles.pickerWrapper, { marginBottom: 8, backgroundColor: '#fff', borderColor: '#e9d5ff' }]}>
+                      <Picker selectedValue={filterKelasSiswa} onValueChange={setFilterKelasSiswa}>
+                        <Picker.Item label="Semua Kelas" value="Semua" />
+                        {kelasList.map((k: any) => (
+                          <Picker.Item key={k.id} label={`Kelas ${k.nama_kelas}`} value={k.nama_kelas} />
+                        ))}
+                      </Picker>
+                    </View>
+
                     <TextInput
-                      style={[styles.input, { backgroundColor: '#fff', fontSize: 13, marginBottom: 8 }]}
-                      placeholder="Cari nama siswa / NIPD..."
+                      style={[styles.input, { backgroundColor: '#fff', fontSize: 13, marginBottom: 8, borderColor: '#e9d5ff' }]}
+                      placeholder="Cari nama siswa / NIPD / kelas..."
                       value={searchSiswaQuery}
                       onChangeText={setSearchSiswaQuery}
                     />
-                    <ScrollView style={{ maxHeight: 150, backgroundColor: '#fff', borderRadius: 8, borderWidth: 1, borderColor: '#e9d5ff' }} nestedScrollEnabled>
-                      {siswaList
-                        .filter((s: any) => {
-                          if (!searchSiswaQuery.trim()) return true;
-                          const q = searchSiswaQuery.toLowerCase();
-                          return (
-                            (s.nama || '').toLowerCase().includes(q) ||
-                            (s.nipd || '').includes(q) ||
-                            (s.nisn || '').includes(q) ||
-                            (s.kelas || '').toLowerCase().includes(q)
-                          );
-                        })
-                        .map((s: any) => {
-                          const isSelected = selectedSiswa?.id === s.id;
+
+                    <ScrollView style={{ maxHeight: 180, backgroundColor: '#fff', borderRadius: 8, borderWidth: 1, borderColor: '#e9d5ff' }} nestedScrollEnabled>
+                      {filteredSiswaOptions.length === 0 ? (
+                        <Text style={{ textAlign: 'center', color: '#9ca3af', fontSize: 12, padding: 14, fontStyle: 'italic' }}>
+                          Tidak ada siswa yang cocok.
+                        </Text>
+                      ) : (
+                        filteredSiswaOptions.map((s: any) => {
+                          const isSelected = selectedSiswaIds.has(String(s.id));
                           return (
                             <TouchableOpacity
                               key={s.id}
@@ -406,11 +534,11 @@ export default function Pengumuman() {
                                 styles.siswaSelectItem,
                                 isSelected && { backgroundColor: '#f3e8ff' }
                               ]}
-                              onPress={() => {
-                                setSelectedSiswa(s);
-                                setTarget(`Siswa: [${s.id}] [${s.nipd}] ${s.nama} (${s.kelas || '-'})`);
-                              }}
+                              onPress={() => toggleSelectSiswa(s)}
                             >
+                              <View style={[styles.checkboxBox, isSelected && styles.checkboxBoxChecked]}>
+                                {isSelected && <Check size={12} color="#fff" strokeWidth={3} />}
+                              </View>
                               <View style={{ flex: 1 }}>
                                 <Text style={[styles.siswaSelectName, isSelected && { color: '#6b21a8', fontWeight: 'bold' }]}>{s.nama}</Text>
                                 <Text style={styles.siswaSelectMeta}>Kelas: {s.kelas || '-'} • NIPD: {s.nipd || '-'}</Text>
@@ -420,15 +548,33 @@ export default function Pengumuman() {
                               )}
                             </TouchableOpacity>
                           );
-                        })}
+                        })
+                      )}
                     </ScrollView>
-                    {selectedSiswa && (
+
+                    {selectedSiswaList.length > 0 && (
                       <View style={styles.selectedSiswaBadgeBox}>
                         <Text style={styles.selectedSiswaBadgeText}>
-                          Penerima Tertuju: {selectedSiswa.nama} (Kelas {selectedSiswa.kelas || '-'})
+                          Penerima Tertuju ({selectedSiswaList.length} siswa):
                         </Text>
+                        <View style={styles.chipsWrap}>
+                          {selectedSiswaList.map((s: any) => (
+                            <TouchableOpacity
+                              key={s.id}
+                              style={styles.selectedChip}
+                              onPress={() => toggleSelectSiswa(s)}
+                              activeOpacity={0.75}
+                            >
+                              <Text style={styles.selectedChipText}>{s.nama} ({s.kelas || '-'})</Text>
+                              <X size={12} color="#7e22ce" />
+                            </TouchableOpacity>
+                          ))}
+                        </View>
                       </View>
                     )}
+                    <Text style={[styles.subSelectorHint, { color: '#6b21a8' }]}>
+                      Pengumuman & notifikasi hanya dikirim ke siswa yang dipilih di atas.
+                    </Text>
                   </View>
                 )}
 
@@ -522,10 +668,21 @@ const styles = StyleSheet.create({
   subSelectorBox: { backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', borderRadius: 12, padding: 12, marginBottom: 16 },
   subSelectorLabel: { fontSize: 11, fontWeight: 'bold', color: '#92400e', marginBottom: 6, letterSpacing: 0.5 },
   subSelectorHint: { fontSize: 11, color: '#b45309', marginTop: 6 },
-  siswaSelectItem: { padding: 10, borderBottomWidth: 1, borderBottomColor: '#f3e8ff', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  multiHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 },
+  miniActionBtn: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#d8b4fe', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
+  miniActionBtnText: { fontSize: 11, fontWeight: 'bold', color: '#7e22ce' },
+  miniClearBtn: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#fecaca', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
+  miniClearBtnText: { fontSize: 11, fontWeight: 'bold', color: '#dc2626' },
+  siswaSelectItem: { padding: 10, borderBottomWidth: 1, borderBottomColor: '#f3e8ff', flexDirection: 'row', alignItems: 'center', gap: 10 },
+  checkboxBox: { width: 18, height: 18, borderRadius: 5, borderWidth: 1.5, borderColor: '#c084fc', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  checkboxBoxChecked: { backgroundColor: '#7e22ce', borderColor: '#7e22ce' },
   siswaSelectName: { fontSize: 13, color: '#1f2937' },
   siswaSelectMeta: { fontSize: 11, color: '#6b7280', marginTop: 2 },
   siswaSelectBadge: { fontSize: 10, backgroundColor: '#7e22ce', color: '#fff', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 10, fontWeight: 'bold' },
-  selectedSiswaBadgeBox: { backgroundColor: '#f3e8ff', padding: 8, borderRadius: 8, marginTop: 8 },
-  selectedSiswaBadgeText: { fontSize: 12, fontWeight: 'bold', color: '#6b21a8' },
+  selectedSiswaBadgeBox: { backgroundColor: '#f3e8ff', padding: 10, borderRadius: 10, marginTop: 8 },
+  selectedSiswaBadgeText: { fontSize: 12, fontWeight: 'bold', color: '#6b21a8', marginBottom: 6 },
+  chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  selectedChip: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#fff', borderWidth: 1, borderColor: '#d8b4fe', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999 },
+  selectedChipText: { fontSize: 11, fontWeight: '600', color: '#6b21a8' },
+  cardRecipientsPreview: { fontSize: 12, color: '#7e22ce', fontWeight: '600', marginBottom: 6 },
 });

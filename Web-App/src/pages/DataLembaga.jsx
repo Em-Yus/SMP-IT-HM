@@ -4,7 +4,7 @@ import {
   Building2, Save, RefreshCw, ShieldCheck, Landmark, UploadCloud, 
   Eye, Trash2, Download, ExternalLink, FileText, FileCheck, 
   AlertCircle, MapPin, Phone, Mail, Globe, Plus, X, Image as ImageIcon, 
-  CheckCircle2, File, Sparkles
+  CheckCircle2, File, Sparkles, KeyRound, EyeOff
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 
@@ -16,6 +16,8 @@ export default function DataLembaga() {
 
   // Modal Preview State
   const [previewDoc, setPreviewDoc] = useState(null); // { url, title, type }
+  const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
 
   // Form State
   const [data, setData] = useState({
@@ -75,6 +77,13 @@ export default function DataLembaga() {
       if (error) throw error;
       
       if (lembagaData) {
+        const dbGeminiKey =
+          (typeof lembagaData.gemini_api_key === 'string' && lembagaData.gemini_api_key.trim()) ||
+          (typeof lembagaData.legalitas_lembaga?.cbt_gemini_api_key === 'string' &&
+            lembagaData.legalitas_lembaga.cbt_gemini_api_key.trim()) ||
+          '';
+        setGeminiApiKey(dbGeminiKey);
+
         setData(prev => ({
           ...prev,
           ...lembagaData,
@@ -197,7 +206,10 @@ export default function DataLembaga() {
         kode_pos: data.kode_pos,
         nama_yayasan: data.nama_yayasan,
         ketua_yayasan: data.ketua_yayasan,
-        legalitas_lembaga: data.legalitas_lembaga,
+        legalitas_lembaga: {
+          ...(data.legalitas_lembaga || {}),
+          cbt_gemini_api_key: geminiApiKey.trim() || null,
+        },
         legalitas_yayasan: data.legalitas_yayasan,
         dokumen_tambahan_lembaga: data.dokumen_tambahan_lembaga,
         dokumen_tambahan_yayasan: data.dokumen_tambahan_yayasan
@@ -877,6 +889,51 @@ export default function DataLembaga() {
                         onChange={(e) => setData({...data, kode_pos: e.target.value})}
                       />
                     </div>
+                  </div>
+                </div>
+
+                {/* Konfigurasi AI Sekolah Terpusat (Khusus Operator / Admin) */}
+                <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 space-y-4">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-gray-100">
+                    <h3 className="text-sm font-black text-gray-800 uppercase tracking-wider flex items-center gap-2">
+                      <Sparkles size={16} className="text-primary" /> Konfigurasi AI Sekolah (CBT)
+                    </h3>
+                    {geminiApiKey.trim() ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-emerald-50 text-emerald-700 text-[11px] font-bold rounded-full border border-emerald-200">
+                        <CheckCircle2 size={12} /> Aktif Terpusat
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-amber-50 text-amber-700 text-[11px] font-bold rounded-full border border-amber-200">
+                        <AlertCircle size={12} /> Belum Diatur
+                      </span>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 mb-1.5 flex items-center gap-1.5">
+                      <KeyRound size={13} className="text-primary" />
+                      <span>Google Gemini API Key Sekolah</span>
+                    </label>
+                    <div className="relative flex items-center">
+                      <input
+                        type={showGeminiKey ? 'text' : 'password'}
+                        className="w-full pl-4 pr-11 py-2.5 bg-gray-50 focus:bg-white border border-gray-200 rounded-xl text-sm font-mono focus:ring-2 focus:ring-primary outline-none transition"
+                        placeholder="Tempel Google Gemini API Key (AIzaSy...) dari aistudio.google.com"
+                        value={geminiApiKey}
+                        onChange={(e) => setGeminiApiKey(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowGeminiKey((prev) => !prev)}
+                        className="absolute right-3 p-1 text-gray-400 hover:text-gray-700 transition"
+                        title={showGeminiKey ? 'Sembunyikan API Key' : 'Tampilkan API Key'}
+                      >
+                        {showGeminiKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-gray-500 mt-1.5">
+                      Cukup diatur 1 kali oleh Operator Sekolah di sini lalu klik <strong>Simpan Perubahan</strong>. Seluruh akun guru (Web-App & Mobile-App) otomatis menggunakannya untuk fitur Generate Soal AI tanpa perlu mengisi API Key lagi.
+                    </p>
                   </div>
                 </div>
               </div>

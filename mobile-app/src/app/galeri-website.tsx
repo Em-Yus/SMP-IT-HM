@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Image, Platform, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Image, Platform, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { ChevronLeft, Folder, Calendar, Trash2, Upload, RefreshCw, Image as ImageIcon, Camera } from 'lucide-react-native';
 import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export default function GaleriWebsite() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [albums, setAlbums] = useState<Record<string, { date: string, images: any[] }>>({});
   const [isLoading, setIsLoading] = useState(true);
   const [isUploading, setIsUploading] = useState(false);
@@ -259,7 +261,7 @@ export default function GaleriWebsite() {
         </View>
       </View>
 
-      <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 40 }}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content} contentContainerStyle={{ paddingBottom: 40 }}>
         <View style={styles.listHeaderRow}>
           <Text style={styles.sectionTitle}>Daftar Album</Text>
           <TouchableOpacity onPress={fetchGaleri} style={styles.btnRefresh}>

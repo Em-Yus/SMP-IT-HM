@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
 import Swal from 'sweetalert2';
 import { X, Save } from 'lucide-react';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function KelasFormModal({ isOpen, onClose, kelasData, onSuccess }) {
   const [formData, setFormData] = useState({});
@@ -63,7 +64,7 @@ export default function KelasFormModal({ isOpen, onClose, kelasData, onSuccess }
 
         if (error) throw error;
         if (!data || data.length === 0) {
-          throw new Error("Izin akses ditolak oleh RLS Supabase. Pastikan Anda telah mengaktifkan kebijakan UPDATE di tabel data_kelas.");
+          throw new Error(`Izin akses ditolak oleh RLS Supabase. Pastikan ${getSapaanPegawai()} telah mengaktifkan kebijakan UPDATE di tabel data_kelas.`);
         }
         Swal.fire({ icon: 'success', title: 'Berhasil', text: 'Data kelas diperbarui!', timer: 1500 });
       } else {
@@ -74,7 +75,7 @@ export default function KelasFormModal({ isOpen, onClose, kelasData, onSuccess }
 
         if (error) throw error;
         if (!data || data.length === 0) {
-          throw new Error("Izin akses ditolak oleh RLS Supabase. Pastikan Anda telah mengaktifkan kebijakan INSERT di tabel data_kelas.");
+          throw new Error(`Izin akses ditolak oleh RLS Supabase. Pastikan ${getSapaanPegawai()} telah mengaktifkan kebijakan INSERT di tabel data_kelas.`);
         }
         Swal.fire({ icon: 'success', title: 'Berhasil', text: 'Kelas baru ditambahkan!', timer: 1500 });
       }

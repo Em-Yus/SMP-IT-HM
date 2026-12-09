@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Modal, KeyboardAvoidingView, Platform, Switch } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Modal, KeyboardAvoidingView, Platform, Switch, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Picker } from '@react-native-picker/picker';
 import { ChevronLeft, Search, Plus, Edit, Trash2, BookOpen, Users, User, X, Save, Filter } from 'lucide-react-native';
 import { router } from 'expo-router';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export default function Kokurikuler() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh(() => fetchKokurikuler());
   const [dataKokurikuler, setDataKokurikuler] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -272,7 +274,7 @@ export default function Kokurikuler() {
         </TouchableOpacity>
       </View>
 
-      <ScrollView style={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content} keyboardShouldPersistTaps="handled">
         {isLoading ? (
           <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
         ) : dataKokurikuler.length === 0 ? (

@@ -138,7 +138,7 @@ export default function LoginGuru() {
               value={nik}
               onChange={(e) => setNik(e.target.value)}
               className="w-full px-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-accent focus:border-accent outline-none transition"
-              placeholder="Masukkan NIK/NIY Anda"
+              placeholder="Masukkan NIK/NIY Bapak/Ibu"
             />
           </div>
           <div>

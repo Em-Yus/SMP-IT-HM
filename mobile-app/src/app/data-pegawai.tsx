@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Linking, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Linking, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Search, ArrowLeft, UserCircle, X, Phone, Plus, Edit, UserMinus, Save, Book, CheckSquare, Square, Briefcase } from 'lucide-react-native';
 import { router } from 'expo-router';
@@ -7,6 +7,8 @@ import CustomDatePicker from '../components/CustomDatePicker';
 import { Picker } from '@react-native-picker/picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export type Pegawai = {
   id?: number;
@@ -34,6 +36,7 @@ const DEFAULT_FORM: Pegawai = {
 };
 
 export default function DataPegawai() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [dataPegawai, setDataPegawai] = useState<Array<Pegawai>>([]);
   const [filteredData, setFilteredData] = useState<Array<Pegawai>>([]);
   const [loading, setLoading] = useState(true);
@@ -489,7 +492,7 @@ export default function DataPegawai() {
       {loading ? (
         <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 20 }} />
       ) : (
-        <FlatList
+        <FlatList refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
           data={filteredData}
           keyExtractor={(item) => item.id!.toString()}
           renderItem={renderItem}
@@ -840,7 +843,7 @@ export default function DataPegawai() {
               </TouchableOpacity>
             </View>
             <Text style={{ fontSize: 14, color: '#6b7280', marginBottom: 16 }}>
-              Pilih kolom mana saja yang ingin Anda sertakan di dalam file CSV.
+              Pilih kolom mana saja yang ingin {getSapaanPegawai()} sertakan di dalam file CSV.
             </Text>
 
             <View style={{ flexDirection: 'row', gap: 12, marginBottom: 16 }}>

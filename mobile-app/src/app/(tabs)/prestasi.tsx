@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import {   View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity , DeviceEventEmitter , ToastAndroid, Platform } from 'react-native';
+import {   View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity , DeviceEventEmitter , ToastAndroid, Platform, RefreshControl } from 'react-native';
 import { supabase } from '../../../services/supabaseClient';
 import { Trophy, ChevronLeft, Medal, Star } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Animatable from 'react-native-animatable';
 import { router } from 'expo-router';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 export default function PrestasiScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [loading, setLoading] = useState(true);
   const [prestasiData, setPrestasiData] = useState<any[]>([]);
   const [ekskulData, setEkskulData] = useState<any[]>([]);
@@ -85,7 +87,7 @@ export default function PrestasiScreen() {
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
         {loading ? (
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color="#f59e0b" />
@@ -132,7 +134,7 @@ export default function PrestasiScreen() {
               <View style={styles.emptyBox}>
                 <Star size={48} color="#d1d5db" />
                 <Text style={styles.emptyTitle}>Belum Mengikuti Ekskul</Text>
-                <Text style={styles.emptyText}>Anda belum terdaftar dalam kegiatan ekstrakurikuler manapun.</Text>
+                <Text style={styles.emptyText}>Kamu belum terdaftar dalam kegiatan ekstrakurikuler manapun.</Text>
               </View>
             ) : (
               ekskulData.map((item, idx) => {

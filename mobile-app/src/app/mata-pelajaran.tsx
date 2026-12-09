@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Search, ArrowLeft, BookOpen, X, Plus, Edit, Trash2, Save } from 'lucide-react-native';
 import { router } from 'expo-router';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export type Mapel = {
   id?: number;
@@ -17,6 +18,7 @@ const DEFAULT_FORM: Mapel = {
 };
 
 export default function MataPelajaran() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [dataMapel, setDataMapel] = useState<Array<Mapel>>([]);
   const [filteredData, setFilteredData] = useState<Array<Mapel>>([]);
   const [loading, setLoading] = useState(true);
@@ -213,7 +215,7 @@ export default function MataPelajaran() {
       {loading ? (
         <ActivityIndicator size="large" color="#1E257F" style={{ marginTop: 20 }} />
       ) : (
-        <FlatList
+        <FlatList refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
           data={filteredData}
           keyExtractor={(item) => item.id!.toString()}
           renderItem={renderItem}

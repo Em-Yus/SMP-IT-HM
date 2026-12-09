@@ -13,6 +13,7 @@ import { FIELD_DEFINITIONS, generateTemplateWorkbook, autoMatchColumns } from '.
 import { useVervalFilterSort } from '../hooks/useVervalFilterSort';
 import VervalMappingModal from '../components/verval/VervalMappingModal';
 import VervalSideBySideModal from '../components/verval/VervalSideBySideModal';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function VerValDapoSis() {
   // State Data SIAKAD dari Supabase
@@ -316,7 +317,7 @@ export default function VerValDapoSis() {
               {isParsingFile ? 'Sedang Membaca dan Memvalidasi File...' : 'Unggah File Database Dapodik (XLSX / CSV)'}
             </h3>
             <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto mb-4">
-              Tarik & lepas file unduhan Dapodik ke area ini, atau klik tombol di bawah untuk memilih file dari komputer Anda.
+              Tarik & lepas file unduhan Dapodik ke area ini, atau klik tombol di bawah untuk memilih file dari komputer {getSapaanPegawai()}.
             </p>
 
             <button
@@ -689,7 +690,7 @@ export default function VerValDapoSis() {
             <h4 className="text-base font-bold text-slate-700">Tidak ada data siswa ditemukan</h4>
             <p className="text-xs text-slate-400 max-w-sm mx-auto">
               {searchTerm 
-                ? `Tidak ditemukan hasil yang cocok dengan kata kunci "${searchTerm}". Coba ubah pencarian Anda.`
+                ? `Tidak ditemukan hasil yang cocok dengan kata kunci "${searchTerm}". Coba ubah pencarian ${getSapaanPegawai()}.`
                 : 'Belum ada data siswa yang sesuai dengan filter yang aktif.'}
             </p>
           </div>

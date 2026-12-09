@@ -14,7 +14,7 @@ export function useEdgeFaceLandmarker({
   onViolation = null,
   enabled = true,
   sampleIntervalMs = 400,
-  debounceThresholdMs = 2500,
+  debounceThresholdMs = 3500,
 } = {}) {
   const videoRef = useRef(null);
   const landmarkerRef = useRef(null);
@@ -28,12 +28,14 @@ export function useEdgeFaceLandmarker({
   const [violationCount, setViolationCount] = useState(0);
   const [headAngles, setHeadAngles] = useState({ yaw: 0, pitch: 0, roll: 0 });
 
-  // Akumulator total waktu anomali (dalam ms) — tidak direset saat siswa kembali normal
+  // Akumulator total waktu anomali (dalam ms) — meluruh perlahan saat wajah kembali normal
   const accumulatedMsRef = useRef(0);
   // Batas akumulator untuk pelanggaran berikutnya (kelipatan debounceThresholdMs)
   const nextViolationThresholdRef = useRef(debounceThresholdMs);
   // Referensi violationCount agar bisa diakses dalam callback tanpa stale closure
   const violationCountRef = useRef(0);
+  // Kalibrasi postur netral awal sesi agar posisi duduk/laptop wajar tidak memicu false positive
+  const baselineRef = useRef({ samples: 0, yaw: 0, pitch: 0 });
 
   // Simpan onViolation & parameter ke ref agar tidak memicu re-running interval
   const onViolationRef = useRef(onViolation);
@@ -48,13 +50,14 @@ export function useEdgeFaceLandmarker({
     debounceThresholdMsRef.current = debounceThresholdMs;
   }, [sampleIntervalMs, debounceThresholdMs]);
 
-  // Hanya reset akumulator ketika 'enabled' pertama kali aktif (masuk ke pengerjaan soal)
+  // Hanya reset akumulator & kalibrasi ketika 'enabled' pertama kali aktif (masuk ke pengerjaan soal)
   const prevEnabledRef = useRef(false);
   useEffect(() => {
     if (!prevEnabledRef.current && enabled) {
       accumulatedMsRef.current = 0;
       nextViolationThresholdRef.current = debounceThresholdMsRef.current;
       violationCountRef.current = 0;
+      baselineRef.current = { samples: 0, yaw: 0, pitch: 0 };
       setViolationCount(0);
     }
     prevEnabledRef.current = enabled;
@@ -62,7 +65,11 @@ export function useEdgeFaceLandmarker({
 
   // 1. Inisialisasi Akses Kamera / Webcam Siswa
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      setFaceStatus('normal');
+      setCameraActive(false);
+      return;
+    }
     let localStream = null;
 
     const startCamera = async () => {
@@ -75,8 +82,8 @@ export function useEdgeFaceLandmarker({
 
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
-            width: { ideal: 320 },
-            height: { ideal: 240 },
+            width: { ideal: 480 },
+            height: { ideal: 360 },
             facingMode: 'user',
           },
           audio: false,
@@ -130,9 +137,9 @@ export function useEdgeFaceLandmarker({
           },
           runningMode: 'VIDEO',
           numFaces: 3,
-          minFaceDetectionConfidence: 0.5,
-          minFacePresenceConfidence: 0.5,
-          minTrackingConfidence: 0.5,
+          minFaceDetectionConfidence: 0.4,
+          minFacePresenceConfidence: 0.4,
+          minTrackingConfidence: 0.4,
           outputFaceBlendshapes: false,
           outputFacialTransformationMatrixes: true,
         });
@@ -199,20 +206,33 @@ export function useEdgeFaceLandmarker({
         } else if (results.faceLandmarks.length > 1) {
           currentAnomaly = 'multiple_faces';
         } else {
-          // 1 Wajah Terdeteksi → Cek Sudut Rotasi Kepala
+          // 1 Wajah Terdeteksi → Kalibrasi postur netral awal + Cek Sudut Rotasi Kepala Relatif
           if (results.facialTransformationMatrixes && results.facialTransformationMatrixes[0]) {
             const angles = computeEulerAngles(results.facialTransformationMatrixes[0].data);
             yaw = angles.yaw;
             pitch = angles.pitch;
             setHeadAngles(angles);
 
-            // Ambang Batas Toleransi:
-            // Yaw (Tengok Kiri / Kanan): > ±28°
-            // Pitch (Angguk / Menunduk): > +22° atau < -25°
-            if (Math.abs(yaw) > 28) {
-              currentAnomaly = 'look_left_right';
-            } else if (pitch < -25 || pitch > 22) {
-              currentAnomaly = 'tilt_up_down';
+            const base = baselineRef.current;
+            if (base.samples < 5) {
+              const nextN = base.samples + 1;
+              const avgYaw = (base.yaw * base.samples + yaw) / nextN;
+              const avgPitch = (base.pitch * base.samples + pitch) / nextN;
+              base.samples = nextN;
+              base.yaw = Math.max(-14, Math.min(14, avgYaw));
+              base.pitch = Math.max(-18, Math.min(18, avgPitch));
+            }
+
+            if (base.samples > 3) {
+              const relYaw = yaw - base.yaw;
+              const relPitch = pitch - base.pitch;
+
+              // Ambang batas seimbang & adil (menoleransi posisi duduk wajar, tetap menangkap menoleh/menunduk tajam)
+              if (Math.abs(relYaw) > 34 || Math.abs(yaw) > 42) {
+                currentAnomaly = 'look_left_right';
+              } else if (relPitch < -34 || relPitch > 30 || pitch < -42 || pitch > 38) {
+                currentAnomaly = 'tilt_up_down';
+              }
             }
           }
         }
@@ -264,8 +284,13 @@ export function useEdgeFaceLandmarker({
         }
       }
     } else {
-      // Normal: akumulator TIDAK direset — hanya hentikan penambahan sementara
+      // Normal: turunkan akumulator perlahan menuju dasar strike saat ini agar gerakan sesaat tidak menumpuk selamanya
       setFaceStatus(prev => (prev !== 'normal' ? 'normal' : prev));
+      const step = debounceThresholdMsRef.current;
+      const floorMs = violationCountRef.current * step;
+      if (accumulatedMsRef.current > floorMs) {
+        accumulatedMsRef.current = Math.max(floorMs, accumulatedMsRef.current - 150);
+      }
     }
   };
 

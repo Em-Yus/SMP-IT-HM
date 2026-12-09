@@ -4,6 +4,7 @@ import { Search, Plus, RefreshCw, Briefcase, FileDown, Info, Book, X, Save, Chec
 import { menusConfig } from '../utils/menuConfig';
 import Swal from 'sweetalert2';
 import { Link } from 'react-router-dom';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function DataPegawai() {
   const [dataPegawai, setDataPegawai] = useState([]);
@@ -97,7 +98,7 @@ export default function DataPegawai() {
   const handleDeactivate = (guru) => {
     Swal.fire({
       title: `Nonaktifkan Pegawai?`,
-      html: `Apakah Anda yakin ingin menonaktifkan <b>${guru.nama}</b>?<br><br>
+      html: `Apakah ${getSapaanPegawai()} yakin ingin menonaktifkan <b>${guru.nama}</b>?<br><br>
              Pegawai yang dinonaktifkan akan dipindahkan ke daftar Pegawai Nonaktif.
              <br><br>
              <div style="text-align: left;">
@@ -748,7 +749,7 @@ export default function DataPegawai() {
                               })}
                             </div>
                             {(pembelajaranSelection[idKelas] || []).length === 0 && (
-                              <p className="text-xs text-red-500 mt-2 font-medium">⚠️ Anda belum memilih mapel untuk kelas ini.</p>
+                              <p className="text-xs text-red-500 mt-2 font-medium">⚠️ {getSapaanPegawai()} belum memilih mapel untuk kelas ini.</p>
                             )}
                           </div>
                         )}

@@ -1,9 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { Megaphone, Plus, Trash2, Edit, Save, X, EyeOff, Eye, Search, UserCheck } from 'lucide-react';
+import { Megaphone, Plus, Trash2, Edit, Save, X, EyeOff, Eye, Search, Users, Check } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { sendAnnouncementPushNotification } from '../services/pushNotificationService';
-import { formatTargetBadge } from '../utils/pengumumanHelper';
+import {
+  formatTargetBadge,
+  buildTargetSiswaString,
+  parseTargetSiswaEntries,
+} from '../utils/pengumumanHelper';
 
 export default function CmsPengumuman() {
   const [dataPengumuman, setDataPengumuman] = useState([]);
@@ -22,7 +26,8 @@ export default function CmsPengumuman() {
   const [target, setTarget] = useState('Semua');
   const [targetType, setTargetType] = useState('Semua');
   const [selectedKelas, setSelectedKelas] = useState('7');
-  const [selectedSiswa, setSelectedSiswa] = useState(null);
+  const [selectedSiswaList, setSelectedSiswaList] = useState([]);
+  const [filterKelasSiswa, setFilterKelasSiswa] = useState('Semua');
   const [searchSiswaQuery, setSearchSiswaQuery] = useState('');
   const [status, setStatus] = useState('Aktif');
 
@@ -31,8 +36,13 @@ export default function CmsPengumuman() {
     try {
       const [pengumumanRes, kelasRes, siswaRes] = await Promise.all([
         supabase.from('cms_pengumuman').select('*').order('created_at', { ascending: false }),
-        supabase.from('data_kelas').select('id, nama_kelas').order('id'),
-        supabase.from('data_siswa').select('id, nama, nipd, nisn, kelas').order('nama'),
+        supabase.from('data_kelas').select('id, nama_kelas').order('nama_kelas', { ascending: true }),
+        supabase
+          .from('data_siswa')
+          .select('id, nama, nipd, nisn, kelas, status_keaktifan')
+          .eq('status_keaktifan', 'Aktif')
+          .neq('kelas', 'Calon Siswa')
+          .order('nama'),
       ]);
 
       if (pengumumanRes.error) throw pengumumanRes.error;
@@ -51,7 +61,60 @@ export default function CmsPengumuman() {
     fetchData();
   }, []);
 
+  const filteredSiswaOptions = useMemo(() => {
+    const q = searchSiswaQuery.trim().toLowerCase();
+    return siswaList.filter((s) => {
+      if (filterKelasSiswa !== 'Semua' && String(s.kelas || '').trim() !== filterKelasSiswa) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        (s.nama || '').toLowerCase().includes(q) ||
+        String(s.nipd || '').toLowerCase().includes(q) ||
+        String(s.nisn || '').toLowerCase().includes(q) ||
+        (s.kelas || '').toLowerCase().includes(q)
+      );
+    });
+  }, [siswaList, filterKelasSiswa, searchSiswaQuery]);
+
+  const selectedSiswaIds = useMemo(
+    () => new Set(selectedSiswaList.map((s) => String(s.id))),
+    [selectedSiswaList]
+  );
+
+  const updateSelectedSiswaList = (nextList) => {
+    setSelectedSiswaList(nextList);
+    setTarget(buildTargetSiswaString(nextList));
+  };
+
+  const toggleSelectSiswa = (siswa) => {
+    const key = String(siswa.id);
+    if (selectedSiswaIds.has(key)) {
+      updateSelectedSiswaList(selectedSiswaList.filter((s) => String(s.id) !== key));
+    } else {
+      updateSelectedSiswaList([...selectedSiswaList, siswa]);
+    }
+  };
+
+  const handleSelectAllFilteredSiswa = () => {
+    const merged = [...selectedSiswaList];
+    const existingIds = new Set(merged.map((s) => String(s.id)));
+    filteredSiswaOptions.forEach((s) => {
+      if (!existingIds.has(String(s.id))) {
+        merged.push(s);
+        existingIds.add(String(s.id));
+      }
+    });
+    updateSelectedSiswaList(merged);
+  };
+
+  const handleClearSelectedSiswa = () => {
+    updateSelectedSiswaList([]);
+  };
+
   const openModal = (item = null) => {
+    setSearchSiswaQuery('');
+    setFilterKelasSiswa('Semua');
     if (item) {
       setIsEditing(true);
       setEditId(item.id);
@@ -63,20 +126,46 @@ export default function CmsPengumuman() {
       const t = String(item.target || '').trim();
       if (t === 'Semua' || t === 'Publik') {
         setTargetType('Semua');
+        setSelectedSiswaList([]);
       } else if (t === 'Guru') {
         setTargetType('Guru');
+        setSelectedSiswaList([]);
       } else if (t === 'Siswa') {
         setTargetType('Siswa');
+        setSelectedSiswaList([]);
       } else if (t.startsWith('Kelas:')) {
         setTargetType('Kelas');
         setSelectedKelas(t.replace('Kelas:', '').trim());
+        setSelectedSiswaList([]);
       } else if (t.startsWith('Siswa:')) {
         setTargetType('Siswa_Spesifik');
-        const matchId = t.match(/\[(\d+)\]/);
-        if (matchId && matchId[1]) {
-          const found = siswaList.find((s) => String(s.id) === matchId[1]);
-          if (found) setSelectedSiswa(found);
-        }
+        const entries = parseTargetSiswaEntries(t);
+        const matched = [];
+        const seen = new Set();
+        entries.forEach((entry) => {
+          const found = siswaList.find(
+            (s) =>
+              (entry.id && String(s.id) === entry.id) ||
+              (entry.nipd && String(s.nipd || '').trim() === entry.nipd)
+          );
+          if (found && !seen.has(String(found.id))) {
+            matched.push(found);
+            seen.add(String(found.id));
+          } else if (entry.id && !seen.has(entry.id)) {
+            // Fallback jika siswa tidak lagi aktif namun tercatat pada pengumuman lama
+            matched.push({
+              id: Number(entry.id) || entry.id,
+              nipd: entry.nipd || '',
+              nama: entry.display.replace(/\s*\([^)]*\)\s*$/, ''),
+              kelas: (entry.display.match(/\(([^)]+)\)\s*$/) || [])[1] || '-',
+            });
+            seen.add(entry.id);
+          }
+        });
+        setSelectedSiswaList(matched);
+      } else {
+        setTargetType('Semua');
+        setSelectedSiswaList([]);
       }
     } else {
       setIsEditing(false);
@@ -87,8 +176,7 @@ export default function CmsPengumuman() {
       setTargetType('Semua');
       setStatus('Aktif');
       setSelectedKelas(kelasList[0]?.nama_kelas || '7');
-      setSelectedSiswa(null);
-      setSearchSiswaQuery('');
+      setSelectedSiswaList([]);
     }
     setIsModalOpen(true);
   };
@@ -104,13 +192,22 @@ export default function CmsPengumuman() {
       return;
     }
 
+    let finalTarget = target;
+    if (targetType === 'Siswa_Spesifik') {
+      if (selectedSiswaList.length === 0) {
+        Swal.fire('Perhatian', 'Pilih minimal 1 siswa penerima pengumuman terlebih dahulu!', 'warning');
+        return;
+      }
+      finalTarget = buildTargetSiswaString(selectedSiswaList);
+    }
+
     Swal.fire({ title: 'Menyimpan...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 
     try {
       const payload = {
         judul: judul.trim(),
         isi: isi.trim(),
-        target,
+        target: finalTarget,
         status
       };
 
@@ -129,8 +226,9 @@ export default function CmsPengumuman() {
             isi: payload.isi,
             target: payload.target,
           });
+          const targetLabel = formatTargetBadge(payload.target).label;
           if (pushRes.success && pushRes.sentCount > 0) {
-            let detailMsg = `Pengumuman berhasil disimpan & terkirim ke ${pushRes.sentCount} perangkat (${payload.target}).`;
+            let detailMsg = `Pengumuman berhasil disimpan & terkirim ke ${pushRes.sentCount} perangkat (${targetLabel}).`;
             if (pushRes.failedCount > 0) {
               detailMsg += `<br><small class="text-gray-500">${pushRes.failedCount} perangkat lain belum terkirim (kendala konfigurasi project/FCM).</small>`;
             }
@@ -146,7 +244,7 @@ export default function CmsPengumuman() {
               icon: 'warning',
             });
           } else {
-            Swal.fire('Berhasil', 'Pengumuman baru berhasil ditambahkan.', 'success');
+            Swal.fire('Berhasil', `Pengumuman baru berhasil ditambahkan (${targetLabel}).`, 'success');
           }
         } else {
           Swal.fire('Berhasil', 'Pengumuman baru berhasil ditambahkan (Status: Nonaktif/Arsip).', 'success');
@@ -293,10 +391,26 @@ export default function CmsPengumuman() {
                     <td className="px-6 py-4">
                       {(() => {
                         const badge = formatTargetBadge(item.target);
+                        const previewNames = badge.recipients?.length > 1
+                          ? `${badge.recipients.slice(0, 2).join(', ')}${badge.recipients.length > 2 ? `, +${badge.recipients.length - 2} lainnya` : ''}`
+                          : '';
                         return (
-                          <span className={`px-2.5 py-1 rounded-full text-xs font-bold border inline-flex items-center gap-1 ${badge.color}`}>
-                            {badge.label}
-                          </span>
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              title={badge.recipients?.length > 1 ? badge.recipients.join(', ') : badge.label}
+                              className={`px-2.5 py-1 rounded-full text-xs font-bold border inline-flex items-center gap-1 ${badge.color}`}
+                            >
+                              {badge.label}
+                            </span>
+                            {previewNames && (
+                              <span
+                                title={badge.recipients.join(', ')}
+                                className="text-[11px] text-gray-500 max-w-[260px] truncate"
+                              >
+                                {previewNames}
+                              </span>
+                            )}
+                          </div>
                         );
                       })()}
                     </td>
@@ -337,8 +451,8 @@ export default function CmsPengumuman() {
       {/* Modal Form */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden transform transition-all">
-            <div className="bg-[#2a2c87] px-6 py-4 flex justify-between items-center text-white">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden transform transition-all">
+            <div className="bg-[#2a2c87] px-6 py-4 flex justify-between items-center text-white shrink-0">
               <h3 className="font-bold text-lg flex items-center gap-2">
                 <Megaphone size={20} className="text-[#85c226]" /> {isEditing ? 'Edit Pengumuman' : 'Buat Pengumuman Baru'}
               </h3>
@@ -347,7 +461,7 @@ export default function CmsPengumuman() {
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="p-6">
+            <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-6 custom-scrollbar">
               <div className="space-y-5">
                 <div>
                   <label className="block text-sm font-bold text-gray-700 mb-1">Judul Pengumuman <span className="text-red-500">*</span></label>
@@ -377,11 +491,7 @@ export default function CmsPengumuman() {
                             const defK = selectedKelas || kelasList[0]?.nama_kelas || '7';
                             setTarget(`Kelas: ${defK}`);
                           } else if (val === 'Siswa_Spesifik') {
-                            const s = selectedSiswa || siswaList[0];
-                            if (s) {
-                              setSelectedSiswa(s);
-                              setTarget(`Siswa: [${s.id}] [${s.nipd}] ${s.nama} (${s.kelas || '-'})`);
-                            }
+                            setTarget(buildTargetSiswaString(selectedSiswaList));
                           }
                         }}
                         className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#85c226] focus:border-[#85c226] font-medium"
@@ -390,7 +500,7 @@ export default function CmsPengumuman() {
                         <option value="Guru">Khusus Guru</option>
                         <option value="Siswa">Semua Siswa (Seluruh Kelas)</option>
                         <option value="Kelas">Kelas Tertentu (Tingkat / Rombel)</option>
-                        <option value="Siswa_Spesifik">Siswa Tertentu (1 Penerima Tunggal)</option>
+                        <option value="Siswa_Spesifik">Siswa Terpilih (1 atau Beberapa Siswa)</option>
                       </select>
                     </div>
 
@@ -440,67 +550,141 @@ export default function CmsPengumuman() {
                     </div>
                   )}
 
-                  {/* Sub-Selector jika Target adalah 1 Siswa Spesifik */}
+                  {/* Sub-Selector jika Target adalah 1 atau Beberapa Siswa Terpilih */}
                   {targetType === 'Siswa_Spesifik' && (
                     <div className="p-4 bg-purple-50/80 border border-purple-200 rounded-2xl space-y-3 animate-in fade-in duration-150">
-                      <label className="block text-xs font-bold text-purple-900 uppercase tracking-wider">
-                        Pilih 1 Siswa Penerima :
-                      </label>
-                      <div className="relative">
-                        <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-purple-400" />
-                        <input
-                          type="text"
-                          placeholder="Cari nama siswa, NIPD, atau kelas..."
-                          value={searchSiswaQuery}
-                          onChange={(e) => setSearchSiswaQuery(e.target.value)}
-                          className="w-full pl-9 pr-3.5 py-2 text-xs bg-white border border-purple-200 rounded-xl focus:ring-2 focus:ring-purple-500 font-medium"
-                        />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="block text-xs font-bold text-purple-900 uppercase tracking-wider">
+                          Pilih Siswa Penerima ({selectedSiswaList.length} terpilih) :
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleSelectAllFilteredSiswa}
+                            disabled={filteredSiswaOptions.length === 0}
+                            className="text-[11px] font-bold text-purple-700 hover:text-purple-900 bg-white border border-purple-200 px-2.5 py-1 rounded-lg transition disabled:opacity-40"
+                          >
+                            Pilih Semua Tampil ({filteredSiswaOptions.length})
+                          </button>
+                          {selectedSiswaList.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={handleClearSelectedSiswa}
+                              className="text-[11px] font-bold text-red-600 hover:text-red-800 bg-white border border-red-200 px-2.5 py-1 rounded-lg transition"
+                            >
+                              Hapus Pilihan
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="max-h-40 overflow-y-auto border border-purple-200 rounded-xl bg-white divide-y divide-purple-50 custom-scrollbar">
-                        {siswaList
-                          .filter((s) => {
-                            if (!searchSiswaQuery.trim()) return true;
-                            const q = searchSiswaQuery.toLowerCase();
-                            return (
-                              (s.nama || '').toLowerCase().includes(q) ||
-                              (s.nipd || '').includes(q) ||
-                              (s.nisn || '').includes(q) ||
-                              (s.kelas || '').toLowerCase().includes(q)
-                            );
-                          })
-                          .map((s) => {
-                            const isSelected = selectedSiswa?.id === s.id;
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div className="relative sm:col-span-2">
+                          <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-purple-400" />
+                          <input
+                            type="text"
+                            placeholder="Cari nama siswa, NIPD, atau kelas..."
+                            value={searchSiswaQuery}
+                            onChange={(e) => setSearchSiswaQuery(e.target.value)}
+                            className="w-full pl-9 pr-8 py-2 text-xs bg-white border border-purple-200 rounded-xl focus:ring-2 focus:ring-purple-500 font-medium outline-none"
+                          />
+                          {searchSiswaQuery && (
+                            <button
+                              type="button"
+                              onClick={() => setSearchSiswaQuery('')}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
+                        </div>
+                        <select
+                          value={filterKelasSiswa}
+                          onChange={(e) => setFilterKelasSiswa(e.target.value)}
+                          className="w-full px-3 py-2 text-xs bg-white border border-purple-200 rounded-xl focus:ring-2 focus:ring-purple-500 font-semibold text-gray-700 outline-none"
+                        >
+                          <option value="Semua">Semua Kelas</option>
+                          {kelasList.map((k) => (
+                            <option key={k.id} value={k.nama_kelas}>
+                              Kelas {k.nama_kelas}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="max-h-48 overflow-y-auto border border-purple-200 rounded-xl bg-white divide-y divide-purple-50 custom-scrollbar">
+                        {filteredSiswaOptions.length === 0 ? (
+                          <div className="p-4 text-center text-xs text-gray-400 italic">
+                            Tidak ada siswa yang cocok dengan filter pencarian.
+                          </div>
+                        ) : (
+                          filteredSiswaOptions.map((s) => {
+                            const isSelected = selectedSiswaIds.has(String(s.id));
                             return (
                               <button
                                 key={s.id}
                                 type="button"
-                                onClick={() => {
-                                  setSelectedSiswa(s);
-                                  setTarget(`Siswa: [${s.id}] [${s.nipd}] ${s.nama} (${s.kelas || '-'})`);
-                                }}
-                                className={`w-full text-left p-2.5 flex items-center justify-between text-xs transition cursor-pointer ${
-                                  isSelected ? 'bg-purple-100 font-bold text-purple-900' : 'hover:bg-purple-50/60 text-gray-700'
+                                onClick={() => toggleSelectSiswa(s)}
+                                className={`w-full text-left p-2.5 flex items-center gap-3 text-xs transition cursor-pointer ${
+                                  isSelected ? 'bg-purple-100/80 text-purple-900' : 'hover:bg-purple-50/60 text-gray-700'
                                 }`}
                               >
-                                <div>
-                                  <p className="font-semibold text-gray-800">{s.nama}</p>
-                                  <p className="text-[11px] text-gray-500">Kelas: {s.kelas || '-'} • NIPD: {s.nipd || '-'}</p>
+                                <span
+                                  className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition ${
+                                    isSelected
+                                      ? 'bg-purple-600 border-purple-600 text-white'
+                                      : 'bg-white border-purple-300'
+                                  }`}
+                                >
+                                  {isSelected && <Check size={12} strokeWidth={3} />}
+                                </span>
+                                <div className="flex-1 min-w-0">
+                                  <p className="font-semibold text-gray-800 truncate">{s.nama}</p>
+                                  <p className="text-[11px] text-gray-500">
+                                    Kelas: {s.kelas || '-'} • NIPD: {s.nipd || '-'}
+                                  </p>
                                 </div>
                                 {isSelected && (
-                                  <span className="px-2 py-0.5 bg-purple-600 text-white text-[10px] rounded-full font-bold">
+                                  <span className="px-2 py-0.5 bg-purple-600 text-white text-[10px] rounded-full font-bold shrink-0">
                                     Terpilih
                                   </span>
                                 )}
                               </button>
                             );
-                          })}
+                          })
+                        )}
                       </div>
-                      {selectedSiswa && (
-                        <div className="flex items-center gap-2 text-xs font-bold text-purple-900 bg-purple-100 px-3 py-2 rounded-xl">
-                          <UserCheck size={16} className="text-purple-700" />
-                          <span>Penerima Tertuju: {selectedSiswa.nama} (Kelas {selectedSiswa.kelas || '-'})</span>
+
+                      {selectedSiswaList.length > 0 && (
+                        <div className="bg-purple-100/80 p-3 rounded-xl space-y-2">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-purple-900">
+                            <Users size={15} className="text-purple-700" />
+                            <span>Penerima Tertuju ({selectedSiswaList.length} siswa):</span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto custom-scrollbar">
+                            {selectedSiswaList.map((s) => (
+                              <span
+                                key={s.id}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-purple-200 text-purple-900 rounded-full text-[11px] font-semibold"
+                              >
+                                <span>{s.nama} ({s.kelas || '-'})</span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSelectSiswa(s)}
+                                  className="text-purple-400 hover:text-red-600 transition"
+                                  title="Hapus siswa ini"
+                                >
+                                  <X size={12} />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
                         </div>
                       )}
+
+                      <p className="text-[11.5px] text-purple-800 font-medium">
+                        Pengumuman & notifikasi hanya dikirim ke siswa yang dipilih di atas. Siswa lain tidak dapat melihat pengumuman ini.
+                      </p>
                     </div>
                   )}
                 </div>
@@ -511,13 +695,13 @@ export default function CmsPengumuman() {
                     value={isi}
                     onChange={(e) => setIsi(e.target.value)}
                     placeholder="Ketikkan detail pengumuman di sini..."
-                    className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#85c226] focus:border-[#85c226] min-h-[150px]"
+                    className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#85c226] focus:border-[#85c226] min-h-[140px]"
                     required
                   ></textarea>
                 </div>
               </div>
 
-              <div className="mt-8 flex justify-end gap-3">
+              <div className="mt-6 flex justify-end gap-3">
                 <button type="button" onClick={closeModal} className="px-5 py-2.5 text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-xl font-bold transition">
                   Batal
                 </button>

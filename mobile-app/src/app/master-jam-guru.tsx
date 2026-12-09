@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Modal, TextInput, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, Switch } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Modal, TextInput, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, Switch, RefreshControl } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../services/supabaseClient';
 import { Clock, Plus, X, Edit, Trash2, Save, ChevronLeft, CheckCircle, AlertCircle, RefreshCw, DollarSign, ShieldAlert } from 'lucide-react-native';
 import { router } from 'expo-router';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 type MasterJamGuruForm = {
   id?: number;
@@ -28,6 +30,7 @@ const DEFAULT_FORM: MasterJamGuruForm = {
 };
 
 export default function MasterJamGuruScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [isAuthorized, setIsAuthorized] = useState<boolean | null>(null);
@@ -232,7 +235,7 @@ export default function MasterJamGuruScreen() {
   const handleDelete = (item: any) => {
     Alert.alert(
       'Konfirmasi Hapus',
-      `Apakah Anda yakin ingin menghapus opsi "${item.tipe_hari}"?`,
+      `Apakah ${getSapaanPegawai()} yakin ingin menghapus opsi "${item.tipe_hari}"?`,
       [
         { text: 'Batal', style: 'cancel' },
         {
@@ -282,12 +285,10 @@ export default function MasterJamGuruScreen() {
           <ChevronLeft color="#fff" size={24} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Jam Kerja & Standar Honor</Text>
-        <TouchableOpacity onPress={checkRoleAndFetch} style={styles.refreshButton}>
-          <RefreshCw color="#fff" size={20} />
-        </TouchableOpacity>
+        <View style={{ width: 36 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.content}>
         {/* Banner Ketentuan */}
         <View style={styles.banner}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>

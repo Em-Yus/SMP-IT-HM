@@ -7,10 +7,65 @@ import {
   Trash2, Video, Award, FileText, CheckCircle2, AlertTriangle, AlertCircle,
   FileCheck, Printer, ArrowUpDown, Filter, LayoutGrid, List,
   Settings, Eye, ShieldCheck, X, Building, Shuffle, Check,
-  Search, RotateCcw, ChevronDown, UserCheck
+  Search, RotateCcw, ChevronDown, UserCheck, ClipboardList, Sparkles
 } from 'lucide-react';
 import CbtPengaturanUjianModal from '../../components/cbt/CbtPengaturanUjianModal';
+import CbtKisiKisiModal from '../../components/cbt/CbtKisiKisiModal';
+import {
+  parseBankDeskripsiMeta,
+  isKisiKisiOutdated,
+} from '../../utils/cbtKisiKisiHelper';
 import { getOperationalDate, getOperationalDayName, getLocalDate } from '../../utils/dateUtils';
+import {
+  distributeStudentsEvenlyByClass,
+  buildRoomSeatingOrder,
+  buildRoomsForPrint,
+  generateDenahTempatDudukHtml,
+  generateKartuMejaHtml,
+} from '../../utils/cbtRuangHelper';
+import { getSapaanPegawai } from '../../utils/sapaanHelper';
+
+// Komponen Teks Berjalan Kanan -> Kiri (hanya bergerak jika teks melebihi lebar kontainer)
+function MarqueeText({ text, className = '', align = 'left' }) {
+  const containerRef = useRef(null);
+  const measureRef = useRef(null);
+  const [isOverflowing, setIsOverflowing] = useState(false);
+
+  useEffect(() => {
+    const checkOverflow = () => {
+      if (!containerRef.current || !measureRef.current) return;
+      setIsOverflowing(measureRef.current.scrollWidth > containerRef.current.clientWidth + 2);
+    };
+    checkOverflow();
+    window.addEventListener('resize', checkOverflow);
+    return () => window.removeEventListener('resize', checkOverflow);
+  }, [text]);
+
+  return (
+    <div ref={containerRef} className={`relative overflow-hidden whitespace-nowrap ${align === 'center' ? 'text-center' : 'text-left'}`}>
+      <style>{`
+        @keyframes cbtMarqueeRtl {
+          0% { transform: translateX(100%); }
+          100% { transform: translateX(-100%); }
+        }
+      `}</style>
+      <span
+        ref={measureRef}
+        className={`inline-block whitespace-nowrap ${className}`}
+        style={
+          isOverflowing
+            ? {
+                animation: `cbtMarqueeRtl ${Math.max(8, Math.min(18, String(text || '').length * 0.24))}s linear infinite`,
+              }
+            : undefined
+        }
+        title={text}
+      >
+        {text}
+      </span>
+    </div>
+  );
+}
 
 // Komponen Dropdown dengan Fitur Pencarian Real-Time (Searchable Select)
 function SearchableSelect({
@@ -179,6 +234,7 @@ export default function CbtJadwalUjian() {
   const [ruangList, setRuangList] = useState([]);
   const [bankSoalList, setBankSoalList] = useState([]);
   const [pembelajaranList, setPembelajaranList] = useState([]);
+  const [taughtMapelIds, setTaughtMapelIds] = useState([]);
   const [activePanitia, setActivePanitia] = useState(null);
   const [activeSop, setActiveSop] = useState(null);
   const [currentUser, setCurrentUser] = useState(null);
@@ -187,21 +243,61 @@ export default function CbtJadwalUjian() {
   const [loading, setLoading] = useState(true);
   const [isPengaturanModalOpen, setIsPengaturanModalOpen] = useState(false);
 
-  // View & Filter States (Rollover 18.00)
-  const [viewMode, setViewMode] = useState('card'); // 'card' | 'list'
+  // View & Search States (Rollover 18.00)
   const [filterHari, setFilterHari] = useState(() => getOperationalDayName());
-  const [filterGuru, setFilterGuru] = useState('');
-  const [sortBy, setSortBy] = useState('jam_asc');
+  const prevFilterHariRef = useRef(null);
+  const [searchQuery, setSearchQuery] = useState('');
 
-  // Filter Status Kelengkapan Soal (Guru Pengampu & Mata Pelajaran)
-  const [filterStatusGuru, setFilterStatusGuru] = useState('');
-  const [filterStatusMapel, setFilterStatusMapel] = useState('');
+  const handleSearchFocus = () => {
+    if (filterHari !== 'Semua') {
+      prevFilterHariRef.current = filterHari;
+      setFilterHari('Semua');
+    }
+  };
+
+  const handleSearchChange = (val) => {
+    setSearchQuery(val);
+    if (val.trim().length > 0) {
+      if (filterHari !== 'Semua') {
+        if (!prevFilterHariRef.current) prevFilterHariRef.current = filterHari;
+        setFilterHari('Semua');
+      }
+    } else if (prevFilterHariRef.current) {
+      setFilterHari(prevFilterHariRef.current);
+      prevFilterHariRef.current = null;
+    }
+  };
+
+  const handleSearchBlur = () => {
+    if (!searchQuery.trim() && prevFilterHariRef.current) {
+      setFilterHari(prevFilterHariRef.current);
+      prevFilterHariRef.current = null;
+    }
+  };
+
+  const handleClearSearch = () => {
+    setSearchQuery('');
+    if (prevFilterHariRef.current) {
+      setFilterHari(prevFilterHariRef.current);
+      prevFilterHariRef.current = null;
+    }
+  };
+
+  const handleSelectHari = (hari) => {
+    prevFilterHariRef.current = null;
+    setFilterHari(hari);
+  };
+
+  // Pencarian Status Kelengkapan Soal (Tanpa Filter Dropdown)
+  const [searchStatusSoal, setSearchStatusSoal] = useState('');
 
   // States Pengaturan Ruang Peserta
   const [isRuangPesertaModalOpen, setIsRuangPesertaModalOpen] = useState(false);
   const [targetJadwalForRuang, setTargetJadwalForRuang] = useState(null);
   const [applyToAllJadwal, setApplyToAllJadwal] = useState(true);
   const [modeRuang, setModeRuang] = useState('default'); // 'default' | 'acak' | 'custom'
+  const [alokasiSeatMap, setAlokasiSeatMap] = useState({}); // { [siswaId]: nomor_meja }
+  const [selectedExamKelasNames, setSelectedExamKelasNames] = useState([]); // Kelas yang diceklis ikut ujian
   const [selectedActiveRuangIds, setSelectedActiveRuangIds] = useState([]);
   const [siswaPesertaList, setSiswaPesertaList] = useState([]);
   const [alokasiRuangMap, setAlokasiRuangMap] = useState({});
@@ -210,6 +306,10 @@ export default function CbtJadwalUjian() {
   const [savingRuangPeserta, setSavingRuangPeserta] = useState(false);
   const [searchSiswaRuang, setSearchSiswaRuang] = useState('');
   const [filterKelasRuang, setFilterKelasRuang] = useState('Semua');
+  // Pop-up filter ruangan sebelum cetak Denah Duduk / Kartu Meja (ringan per 1 ruangan)
+  const [printRoomPickerDocType, setPrintRoomPickerDocType] = useState(null); // null | 'denah' | 'kartu'
+  const [printRoomPickerRooms, setPrintRoomPickerRooms] = useState([]);
+  const [printingRoomId, setPrintingRoomId] = useState(null);
 
   // States Pengaturan Pengawas Setiap Ruangan
   const [isPengawasRuangModalOpen, setIsPengawasRuangModalOpen] = useState(false);
@@ -219,6 +319,47 @@ export default function CbtJadwalUjian() {
   const [savingPengawasRuang, setSavingPengawasRuang] = useState(false);
   const [globalPengawasId, setGlobalPengawasId] = useState('');
   const [jadwalPengawasRuangMap, setJadwalPengawasRuangMap] = useState({});
+  const [jadwalMengajarList, setJadwalMengajarList] = useState([]);
+  const [expandedPengampuMap, setExpandedPengampuMap] = useState({});
+  const [expandedPengawasMap, setExpandedPengawasMap] = useState({});
+  const [activeMainTab, setActiveMainTab] = useState('jadwal'); // 'jadwal' | 'kelengkapan' | 'kisi_kisi'
+  const [searchKisiKisi, setSearchKisiKisi] = useState('');
+  const [filterKisiStatus, setFilterKisiStatus] = useState('semua'); // 'semua' | 'published' | 'draft' | 'belum'
+  const [selectedBankForKisi, setSelectedBankForKisi] = useState(null);
+  const [isKisiModalOpen, setIsKisiModalOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Status dinamis mengikuti waktu sekarang: sebelum -> 'terjadwal', saat -> 'berlangsung', selesai -> 'selesai'
+  const getDynamicJadwalStatus = (j) => {
+    if (!j?.tanggal_ujian || !j?.jam_mulai || !j?.jam_selesai) {
+      return j?.status || 'terjadwal';
+    }
+    const [y, m, d] = String(j.tanggal_ujian).slice(0, 10).split('-').map(Number);
+    const [sh, sm] = String(j.jam_mulai).split(':').map(Number);
+    const [eh, em] = String(j.jam_selesai).split(':').map(Number);
+    if (!y || !m || !d || Number.isNaN(sh) || Number.isNaN(sm) || Number.isNaN(eh) || Number.isNaN(em)) {
+      return j?.status || 'terjadwal';
+    }
+    const startMs = new Date(y, m - 1, d, sh, sm, 0, 0).getTime();
+    const endMs = new Date(y, m - 1, d, eh, em, 59, 999).getTime();
+    if (nowMs < startMs) return 'terjadwal';
+    if (nowMs <= endMs) return 'berlangsung';
+    return 'selesai';
+  };
+
+  const formatDateIndo = (dateStr) => {
+    if (!dateStr) return '-';
+    const d = new Date(dateStr);
+    if (Number.isNaN(d.getTime())) return String(dateStr);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+    return `${days[d.getDay()]}, ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
+  };
 
   // States Modal Pilih Ruangan Sebelum Masuk Pengawasan Ujian
   const [isPilihRuangAwasiModalOpen, setIsPilihRuangAwasiModalOpen] = useState(false);
@@ -226,8 +367,9 @@ export default function CbtJadwalUjian() {
   const [selectedRuangIdForAwasi, setSelectedRuangIdForAwasi] = useState('');
   const [availableRuangForAwasi, setAvailableRuangForAwasi] = useState([]);
 
-  // Modal Pilih Kelas (Untuk Tombol Soal Ujian)
+  // Modal Pilih Kelas (Untuk Tombol Soal Ujian & Daftar Nilai)
   const [isKelasModalOpen, setIsKelasModalOpen] = useState(false);
+  const [targetKelasAction, setTargetKelasAction] = useState('soal'); // 'soal' | 'nilai'
   const [selectedJadwalForSoal, setSelectedJadwalForSoal] = useState(null);
   const [selectedKelasId, setSelectedKelasId] = useState('');
   const [availableKelasList, setAvailableKelasList] = useState([]);
@@ -252,13 +394,11 @@ export default function CbtJadwalUjian() {
     status: 'terjadwal',
     acak_soal: true,
     acak_opsi: true,
-    wajib_dijawab: false,
-    mode_berkelanjutan: true,
-    skema_konversi: 'asli',
+    wajib_dijawab: null,
+    mode_berkelanjutan: null,
+    skema_konversi: null,
     menit_tombol_selesai_aktif: 15,
   });
-
-
 
   useEffect(() => {
     initPage();
@@ -267,9 +407,11 @@ export default function CbtJadwalUjian() {
   const initPage = async () => {
     setLoading(true);
     try {
+      let loggedInUser = null;
       const userSession = localStorage.getItem('user_guru');
       if (userSession) {
         const u = JSON.parse(userSession);
+        loggedInUser = u;
         setCurrentUser(u);
 
         // Ambil hak akses jabatan terkini dari jabatan_guru
@@ -291,7 +433,7 @@ export default function CbtJadwalUjian() {
         setUserRoles(prev => Array.from(new Set([...prev, ...JSON.parse(storedRoles)])));
       }
 
-      await fetchInitialData();
+      await fetchInitialData(loggedInUser);
     } catch (err) {
       console.error('Error init page:', err);
     } finally {
@@ -299,9 +441,10 @@ export default function CbtJadwalUjian() {
     }
   };
 
-  const fetchInitialData = async () => {
+  const fetchInitialData = async (userParam = null) => {
     try {
-      const [jadwals, panitiaRes, sopRes, kelasRes, mapelRes, guruRes, ruangRes, bankRes, pemRes] =
+      const activeUser = userParam || currentUser;
+      const [jadwals, panitiaRes, sopRes, kelasRes, mapelRes, guruRes, ruangRes, bankRes, pemRes, jadPelRes] =
         await Promise.all([
           supabase
             .from('cbt_jadwal_ujian')
@@ -332,8 +475,9 @@ export default function CbtJadwalUjian() {
           supabase.from('data_mapel').select('id, nama_mapel').order('nama_mapel'),
           supabase.from('data_guru').select('id, nama').is('tanggal_keluar', null).order('nama'),
           supabase.from('data_ruang').select('id, nama_ruang').order('nama_ruang'),
-          supabase.from('cbt_bank_soal').select('id, judul, total_soal, tingkat_kelas, mapel_id, jenis_ujian, pengawas_guru_id, pengawas:data_guru!cbt_bank_soal_pengawas_guru_id_fkey(nama)').order('judul'),
-          supabase.from('pembelajaran').select('kelas_id, mapel_id, guru_id'),
+          supabase.from('cbt_bank_soal').select('*').order('judul'),
+          supabase.from('pembelajaran').select('kelas_id, mapel_id, guru_id, data_kelas(id, nama_kelas), data_guru(id, nama, tanggal_keluar)'),
+          supabase.from('jadwal_pelajaran').select('kelas_id, mapel_id, guru_id, is_istirahat, data_kelas(id, nama_kelas), data_guru(id, nama, tanggal_keluar)'),
         ]);
 
       if (jadwals.data) setJadwalList(jadwals.data);
@@ -344,7 +488,23 @@ export default function CbtJadwalUjian() {
       if (guruRes.data) setGuruList(guruRes.data);
       if (ruangRes.data) setRuangList(ruangRes.data);
       if (bankRes.data) setBankSoalList(bankRes.data);
-      if (pemRes.data) setPembelajaranList(pemRes.data);
+
+      // Simpan khusus data jadwal_pelajaran (database jadwal mengajar) untuk daftar Guru Pengampu per kelas
+      setJadwalMengajarList(jadPelRes.data || []);
+
+      // Gabungkan data pengampu dari pembelajaran & jadwal_pelajaran
+      const combinedPem = [...(pemRes.data || []), ...(jadPelRes.data || [])];
+      setPembelajaranList(combinedPem);
+
+      if (activeUser?.id) {
+        const myMapelSet = new Set();
+        combinedPem.forEach((p) => {
+          if (Number(p.guru_id) === Number(activeUser.id) && p.mapel_id) {
+            myMapelSet.add(String(p.mapel_id));
+          }
+        });
+        setTaughtMapelIds(Array.from(myMapelSet));
+      }
 
       // Fetch penugasan pengawas per ruangan dari cbt_berita_acara (hanya guru yang berstatus aktif)
       const { data: baData } = await supabase
@@ -377,50 +537,71 @@ export default function CbtJadwalUjian() {
     return days[d.getDay()] || 'Senin';
   };
 
-  // Handler Buka Modal Pilih Kelas untuk Soal Ujian (Sama persis seperti Mobile App)
-  const handleOpenSoalModal = (jadwal) => {
-    setSelectedJadwalForSoal(jadwal);
-    let filtered = [];
-    if (isOPSOrPanitia) {
-      filtered = kelasList;
-    } else {
-      const taughtKelasIds = (pembelajaranList || [])
-        .filter(p => Number(p.guru_id) === Number(currentUser?.id) && Number(p.mapel_id) === Number(jadwal.mapel_id))
-        .map(p => Number(p.kelas_id));
-      filtered = kelasList.filter(k => taughtKelasIds.includes(Number(k.id)));
-      if (filtered.length === 0) {
-        filtered = kelasList.filter(k => Number(k.id) === Number(jadwal.kelas_id));
-        if (filtered.length === 0) filtered = kelasList;
+  // Pemetaan Guru Pengampu per Kelas untuk setiap Mapel langsung dari database Jadwal Mengajar (jadwal_pelajaran)
+  const mapelPengampuPerKelasMap = useMemo(() => {
+    const kelasById = new Map();
+    (kelasList || []).forEach((k) => kelasById.set(Number(k.id), k.nama_kelas));
+
+    const guruById = new Map();
+    (guruList || []).forEach((g) => guruById.set(Number(g.id), g.nama || g.nama_guru || '-'));
+
+    const temp = {}; // { [mapelId]: Map<kelasId, { kelas_id, nama_kelas, guruNames: Set<string> }> }
+
+    (jadwalMengajarList || []).forEach((row) => {
+      if (row?.is_istirahat === true) return;
+      if (!row?.mapel_id || !row?.kelas_id || !row?.guru_id) return;
+      const guruRel = Array.isArray(row.data_guru) ? row.data_guru[0] : row.data_guru;
+      const kelasRel = Array.isArray(row.data_kelas) ? row.data_kelas[0] : row.data_kelas;
+      if (guruRel?.tanggal_keluar) return; // Abaikan guru non-aktif
+
+      const mId = String(row.mapel_id);
+      const kId = Number(row.kelas_id);
+      const gId = Number(row.guru_id);
+      const namaKelas = kelasRel?.nama_kelas || kelasById.get(kId) || `Kelas ${kId}`;
+      const namaGuru = guruRel?.nama || guruById.get(gId);
+      if (!namaKelas || !namaGuru) return;
+
+      if (!temp[mId]) temp[mId] = new Map();
+      if (!temp[mId].has(kId)) {
+        temp[mId].set(kId, { kelas_id: kId, nama_kelas: namaKelas, guruNames: new Set() });
       }
-    }
-    setAvailableKelasList(filtered);
-    setSelectedKelasId(filtered[0]?.id ? String(filtered[0].id) : (jadwal.kelas_id ? String(jadwal.kelas_id) : ''));
-    setIsKelasModalOpen(true);
+      temp[mId].get(kId).guruNames.add(namaGuru);
+    });
+
+    const result = {};
+    Object.entries(temp).forEach(([mId, kelasMap]) => {
+      result[mId] = Array.from(kelasMap.values())
+        .map((item) => ({
+          kelas_id: item.kelas_id,
+          nama_kelas: item.nama_kelas,
+          guru_nama: Array.from(item.guruNames).join(', '),
+        }))
+        .sort((a, b) =>
+          String(a.nama_kelas).localeCompare(String(b.nama_kelas), 'id', { numeric: true })
+        );
+    });
+
+    return result;
+  }, [jadwalMengajarList, kelasList, guruList]);
+
+  const togglePengampuCard = (jadwalId) => {
+    const key = String(jadwalId);
+    setExpandedPengampuMap((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const handleConfirmKelasSoal = () => {
-    if (!selectedKelasId) {
-      Swal.fire('Peringatan', 'Silakan pilih kelas terlebih dahulu.', 'warning');
-      return;
-    }
-    setIsKelasModalOpen(false);
-    const kObj = kelasList.find(k => String(k.id) === String(selectedKelasId));
-    let tingkat = kObj?.tingkat ? String(kObj.tingkat) : '';
-    if (!tingkat && kObj?.nama_kelas) {
-      const u = kObj.nama_kelas.toUpperCase();
-      if (u.includes('VII') && !u.includes('VIII')) tingkat = '7';
-      else if (u.includes('VIII')) tingkat = '8';
-      else if (u.includes('IX')) tingkat = '9';
-    }
-    const jenisUjian = selectedJadwalForSoal?.jenis_ujian || 'PSTS';
-    const matchingBank = bankSoalList.find(b =>
-      Number(b.mapel_id) === Number(selectedJadwalForSoal?.mapel_id) &&
-      (String(b.tingkat_kelas) === tingkat || String(b.tingkat_kelas) === 'Semua') &&
-      (!b.jenis_ujian || String(b.jenis_ujian).toUpperCase() === String(jenisUjian).toUpperCase())
-    );
-    const bankIdToUse = matchingBank?.id || '';
-    navigate(`/cbt/bank-soal?bankId=${bankIdToUse}&mapelId=${selectedJadwalForSoal?.mapel_id || ''}&kelasId=${selectedKelasId}&tingkat=${tingkat}&jenisUjian=${encodeURIComponent(jenisUjian)}&jadwalId=${selectedJadwalForSoal?.id || ''}`);
+  const togglePengawasCard = (jadwalId) => {
+    const key = String(jadwalId);
+    setExpandedPengawasMap((prev) => ({ ...prev, [key]: !prev[key] }));
   };
+
+  // Cek Role Khusus Operator Sekolah / Admin (untuk akses penuh lintas mapel di Tab Kisi-Kisi)
+  const isOperatorOnly = Boolean(
+    currentUser?.role === 'admin' ||
+    userRoles.some((r) => {
+      const l = (r || '').toLowerCase();
+      return l.includes('operator') || l.includes('admin');
+    })
+  );
 
   // Cek Role OPS / Waka Kurikulum / Panitia CBT (Ketua & Sekretaris)
   const isOPSOrPanitia = Boolean(
@@ -438,23 +619,94 @@ export default function CbtJadwalUjian() {
     (activePanitia?.ketua_panitia_guru_id && Number(activePanitia.ketua_panitia_guru_id) === Number(currentUser?.id))
   );
 
-  // Auto-detect Guru Pengampu saat Mapel dipilih
-  const autoDetectGuruPengampu = async (mapelId) => {
-    if (!mapelId) return;
-    try {
-      const { data: jg } = await supabase
-        .from('jadwal_guru')
-        .select('guru_id')
-        .eq('mapel_id', mapelId)
-        .limit(1)
-        .maybeSingle();
+  // Cek apakah suatu mata pelajaran / jadwal diampu oleh guru yang sedang login
+  const isMapelDiampuOlehSaya = (mapelId, jadwalGuruId = null) => {
+    if (!currentUser?.id) return false;
+    if (jadwalGuruId && Number(jadwalGuruId) === Number(currentUser.id)) return true;
+    return taughtMapelIds.includes(String(mapelId));
+  };
 
-      if (jg?.guru_id) {
-        setFormData(prev => ({ ...prev, guru_id: jg.guru_id }));
+  // Handler Buka Modal Pilih Kelas untuk Tombol Soal Ujian & Daftar Nilai
+  const handleOpenKelasModal = (jadwal, action = 'soal') => {
+    setSelectedJadwalForSoal(jadwal);
+    setTargetKelasAction(action);
+
+    const mapelId = Number(jadwal.mapel_id);
+    const pembForMapel = (pembelajaranList || []).filter(p => Number(p.mapel_id) === mapelId);
+    let filtered = kelasList;
+
+    if (!isOPSOrPanitia && currentUser?.id) {
+      const myClasses = pembForMapel
+        .filter(p => Number(p.guru_id) === Number(currentUser.id))
+        .map(p => Number(p.kelas_id));
+      if (myClasses.length > 0) {
+        filtered = kelasList.filter(k => myClasses.includes(Number(k.id)));
+      } else if (pembForMapel.length > 0) {
+        const allMapelClasses = pembForMapel.map(p => Number(p.kelas_id));
+        filtered = kelasList.filter(k => allMapelClasses.includes(Number(k.id)));
       }
-    } catch (e) {
-      console.error('Error autodetect guru:', e);
+    } else if (pembForMapel.length > 0) {
+      const allMapelClasses = pembForMapel.map(p => Number(p.kelas_id));
+      const matched = kelasList.filter(k => allMapelClasses.includes(Number(k.id)));
+      if (matched.length > 0) filtered = matched;
     }
+
+    if (filtered.length === 0) {
+      filtered = kelasList;
+    }
+
+    setAvailableKelasList(filtered);
+    setSelectedKelasId(filtered[0]?.id ? String(filtered[0].id) : (jadwal.kelas_id ? String(jadwal.kelas_id) : ''));
+    setIsKelasModalOpen(true);
+  };
+
+  const handleConfirmKelasModal = () => {
+    if (!selectedKelasId) {
+      Swal.fire('Peringatan', 'Silakan pilih kelas terlebih dahulu.', 'warning');
+      return;
+    }
+    setIsKelasModalOpen(false);
+    const kObj = kelasList.find(k => String(k.id) === String(selectedKelasId));
+
+    if (targetKelasAction === 'nilai') {
+      navigate(`/cbt/nilai/${selectedJadwalForSoal?.id}?kelasId=${selectedKelasId}&namaKelas=${encodeURIComponent(kObj?.nama_kelas || '')}`);
+      return;
+    }
+
+    let tingkat = kObj?.tingkat ? String(kObj.tingkat) : '';
+    if (!tingkat && kObj?.nama_kelas) {
+      const u = kObj.nama_kelas.toUpperCase();
+      if (u.includes('VII') && !u.includes('VIII')) tingkat = '7';
+      else if (u.includes('VIII')) tingkat = '8';
+      else if (u.includes('IX')) tingkat = '9';
+    }
+    const getAcademicPeriodFromDate = (dateInput = null) => {
+      const d = dateInput ? new Date(dateInput) : new Date();
+      const safeDate = Number.isNaN(d.getTime()) ? new Date() : d;
+      const y = safeDate.getFullYear();
+      const isGanjil = safeDate.getMonth() >= 6;
+      return {
+        semester: isGanjil ? 'Ganjil' : 'Genap',
+        tahunPelajaran: isGanjil ? `${y}/${y + 1}` : `${y - 1}/${y}`,
+      };
+    };
+    const isBankInPeriod = (bank, period) => {
+      if (!bank || !period) return true;
+      if (bank.tahun_pelajaran && String(bank.tahun_pelajaran).trim() !== period.tahunPelajaran) return false;
+      if (bank.semester && String(bank.semester).trim().toLowerCase() !== period.semester.toLowerCase()) return false;
+      return true;
+    };
+
+    const jenisUjian = selectedJadwalForSoal?.jenis_ujian || 'PSTS';
+    const targetPeriod = getAcademicPeriodFromDate(selectedJadwalForSoal?.tanggal_ujian);
+    const matchingBank = bankSoalList.find(b =>
+      Number(b.mapel_id) === Number(selectedJadwalForSoal?.mapel_id) &&
+      (String(b.tingkat_kelas) === tingkat || String(b.tingkat_kelas) === 'Semua') &&
+      (!b.jenis_ujian || String(b.jenis_ujian).toUpperCase() === String(jenisUjian).toUpperCase()) &&
+      isBankInPeriod(b, targetPeriod)
+    );
+    const bankIdToUse = matchingBank?.id || '';
+    navigate(`/cbt/bank-soal?bankId=${bankIdToUse}&mapelId=${selectedJadwalForSoal?.mapel_id || ''}&kelasId=${selectedKelasId}&tingkat=${tingkat}&jenisUjian=${encodeURIComponent(jenisUjian)}&jadwalId=${selectedJadwalForSoal?.id || ''}`);
   };
 
   const handleTanggalChange = (e) => {
@@ -471,17 +723,25 @@ export default function CbtJadwalUjian() {
     setFormData(prev => ({ ...prev, mapel_id: val }));
   };
 
-  // Komputasi Status Kelengkapan Soal Seluruh Mata Pelajaran Ujian
+  // Daftar Jadwal yang Berhak Dilihat: Semua guru (apapun jabatannya) dapat mengakses seluruh jadwal ujian
+  const accessibleJadwal = useMemo(() => {
+    return jadwalList || [];
+  }, [jadwalList]);
+
+  // Komputasi Status Kelengkapan Soal (Hanya Mata Pelajaran yang Diampunya untuk Guru Mapel)
   const statusKelengkapanSoalSemua = useMemo(() => {
-    if (!jadwalList || jadwalList.length === 0) return null;
+    if (!accessibleJadwal || accessibleJadwal.length === 0) return null;
 
     const sudahAda = [];
     const belumAda = [];
 
-    // Kumpulkan seluruh mapel unik yang ada dalam jadwal ujian
+    // Kumpulkan mapel unik dari jadwal (untuk Guru Mapel: hanya mata pelajaran yang diampunya saja)
     const mapelInJadwal = [];
     const seenMapel = new Set();
-    jadwalList.forEach(j => {
+    accessibleJadwal.forEach(j => {
+      if (!isOPSOrPanitia && !isMapelDiampuOlehSaya(j.mapel_id, j.guru_id)) {
+        return;
+      }
       if (j.mapel_id && !seenMapel.has(Number(j.mapel_id))) {
         seenMapel.add(Number(j.mapel_id));
         mapelInJadwal.push({
@@ -498,16 +758,51 @@ export default function CbtJadwalUjian() {
 
     mapelInJadwal.forEach(({ mapelId, mapelNama, jadwal }) => {
       const jenisUjian = jadwal.jenis_ujian || 'PSTS';
+
+      // Tentukan tingkat kelas yang diampu oleh guru login untuk mapel ini
+      const myClassesForMapel = (pembelajaranList || [])
+        .filter(p => Number(p.mapel_id) === mapelId && Number(p.guru_id) === Number(currentUser?.id))
+        .map(p => Number(p.kelas_id));
+
+      const myTingkatSet = new Set();
+      (kelasList || []).forEach(k => {
+        if (myClassesForMapel.includes(Number(k.id))) {
+          let grade = k.tingkat ? String(k.tingkat) : '';
+          if (!grade && k.nama_kelas) {
+            const u = k.nama_kelas.toUpperCase();
+            if (u.includes('VII') && !u.includes('VIII')) grade = '7';
+            else if (u.includes('VIII')) grade = '8';
+            else if (u.includes('IX')) grade = '9';
+          }
+          if (grade) myTingkatSet.add(grade);
+        }
+      });
+
       tingkatList.forEach(tk => {
+        // Jika bukan OPS/Panitia dan guru hanya mengampu tingkat tertentu pada mapel ini, tampilkan hanya tingkat yang diampunya
+        if (!isOPSOrPanitia && myTingkatSet.size > 0 && !myTingkatSet.has(tk)) {
+          return;
+        }
+
+        const jadwalDateObj = jadwal?.tanggal_ujian ? new Date(jadwal.tanggal_ujian) : new Date();
+        const safeJDate = Number.isNaN(jadwalDateObj.getTime()) ? new Date() : jadwalDateObj;
+        const jYear = safeJDate.getFullYear();
+        const jIsGanjil = safeJDate.getMonth() >= 6;
+        const jPeriod = {
+          semester: jIsGanjil ? 'Ganjil' : 'Genap',
+          tahunPelajaran: jIsGanjil ? `${jYear}/${jYear + 1}` : `${jYear - 1}/${jYear}`,
+        };
+
         const matchedBanks = (bankSoalList || []).filter(b =>
           Number(b.mapel_id) === mapelId &&
           (String(b.tingkat_kelas) === tk || String(b.tingkat_kelas) === 'Semua') &&
-          (!b.jenis_ujian || String(b.jenis_ujian).toUpperCase() === String(jenisUjian).toUpperCase())
+          (!b.jenis_ujian || String(b.jenis_ujian).toUpperCase() === String(jenisUjian).toUpperCase()) &&
+          (!b.tahun_pelajaran || String(b.tahun_pelajaran).trim() === jPeriod.tahunPelajaran) &&
+          (!b.semester || String(b.semester).trim().toLowerCase() === jPeriod.semester.toLowerCase())
         );
 
         const totalSoal = matchedBanks.reduce((sum, b) => sum + (Number(b.total_soal) || 0), 0);
         const bankUtama = matchedBanks[0];
-        const pengawasNama = bankUtama?.pengawas?.nama || bankUtama?.data_guru?.nama || null;
 
         // Cari kelas yang sesuai dengan tingkat tk
         const classesInTingkat = (kelasList || []).filter(k => {
@@ -551,7 +846,6 @@ export default function CbtJadwalUjian() {
           bankId: bankUtama?.id || null,
           bankJudul: bankUtama?.judul || null,
           totalSoal,
-          pengawasNama,
           guruPengampuArr,
           guruPengampuNama,
           guruIds: Array.from(guruIdsSet),
@@ -573,66 +867,151 @@ export default function CbtJadwalUjian() {
       sudahAda,
       belumAda
     };
-  }, [jadwalList, bankSoalList, kelasList, pembelajaranList, guruList]);
+  }, [accessibleJadwal, bankSoalList, kelasList, pembelajaranList, guruList, isOPSOrPanitia, currentUser]);
 
-  // Pilihan Dropdown Filter Mata Pelajaran pada Status Kelengkapan Soal
-  const statusMapelFilterOptions = useMemo(() => {
-    if (!statusKelengkapanSoalSemua) return [];
-    const all = [...statusKelengkapanSoalSemua.sudahAda, ...statusKelengkapanSoalSemua.belumAda];
-    const map = new Map();
-    all.forEach(item => {
-      if (!map.has(String(item.mapelId))) {
-        map.set(String(item.mapelId), item.mapelNama);
-      }
-    });
-    return Array.from(map.entries())
-      .map(([value, label]) => ({ value, label }))
-      .sort((a, b) => a.label.localeCompare(b.label));
-  }, [statusKelengkapanSoalSemua]);
+  // Pencarian Status Kelengkapan Soal (Hanya Pencarian Teks Tanpa Filter Dropdown)
+  const filterStatusItemBySearch = (item) => {
+    if (!searchStatusSoal.trim()) return true;
+    const q = searchStatusSoal.toLowerCase();
+    const matchMapel = (item.mapelNama || '').toLowerCase().includes(q);
+    const matchKelas = `kelas ${item.tingkat}`.includes(q) || String(item.tingkat).includes(q);
+    const matchGuru = (item.guruPengampuNama || '').toLowerCase().includes(q);
+    const matchJudul = (item.bankJudul || '').toLowerCase().includes(q);
+    return matchMapel || matchKelas || matchGuru || matchJudul;
+  };
 
-  // Pilihan Dropdown Filter Guru Pengampu pada Status Kelengkapan Soal
-  const statusGuruFilterOptions = useMemo(() => {
-    if (!statusKelengkapanSoalSemua) return [];
-    const all = [...statusKelengkapanSoalSemua.sudahAda, ...statusKelengkapanSoalSemua.belumAda];
-    const map = new Map();
-    all.forEach(item => {
-      (item.guruPengampuArr || []).forEach(g => {
-        if (!map.has(String(g.id))) {
-          map.set(String(g.id), g.nama);
-        }
-      });
-    });
-    // Jika ada guru di data_guru yang belum muncul di item, tetap sediakan dari guruList
-    if (guruList && guruList.length > 0) {
-      guruList.forEach(g => {
-        if (!map.has(String(g.id))) {
-          map.set(String(g.id), g.nama || g.nama_guru);
-        }
-      });
-    }
-    return Array.from(map.entries())
-      .map(([value, label]) => ({ value, label }))
-      .sort((a, b) => a.label.localeCompare(b.label));
-  }, [statusKelengkapanSoalSemua, guruList]);
-
-  // Item yang telah difilter berdasarkan Guru Pengampu & Mapel
   const filteredStatusSudahAda = useMemo(() => {
     if (!statusKelengkapanSoalSemua) return [];
-    return statusKelengkapanSoalSemua.sudahAda.filter(item => {
-      if (filterStatusMapel && String(item.mapelId) !== String(filterStatusMapel)) return false;
-      if (filterStatusGuru && !item.guruIds.includes(Number(filterStatusGuru))) return false;
-      return true;
-    });
-  }, [statusKelengkapanSoalSemua, filterStatusMapel, filterStatusGuru]);
+    return statusKelengkapanSoalSemua.sudahAda.filter(filterStatusItemBySearch);
+  }, [statusKelengkapanSoalSemua, searchStatusSoal]);
 
   const filteredStatusBelumAda = useMemo(() => {
     if (!statusKelengkapanSoalSemua) return [];
-    return statusKelengkapanSoalSemua.belumAda.filter(item => {
-      if (filterStatusMapel && String(item.mapelId) !== String(filterStatusMapel)) return false;
-      if (filterStatusGuru && !item.guruIds.includes(Number(filterStatusGuru))) return false;
-      return true;
+    return statusKelengkapanSoalSemua.belumAda.filter(filterStatusItemBySearch);
+  }, [statusKelengkapanSoalSemua, searchStatusSoal]);
+
+  // Daftar Paket Soal untuk Tab ke-3: Kisi-Kisi Ujian
+  // Aturan: Hanya Operator Sekolah yang melihat semua mapel; guru lainnya hanya melihat mapel & tingkat kelas yang diampunya saja.
+  const kisiKisiTabData = useMemo(() => {
+    const items = [];
+    const seenBankIds = new Set();
+
+    const mapelNameById = new Map((mapelList || []).map((m) => [Number(m.id), m.nama_mapel]));
+    const guruNameById = new Map((guruList || []).map((g) => [Number(g.id), g.nama]));
+    const kelasById = new Map((kelasList || []).map((k) => [Number(k.id), k]));
+
+    const resolveGrade = (kelasObj) => {
+      if (!kelasObj) return '';
+      if (kelasObj.tingkat) return String(kelasObj.tingkat).trim();
+      const upper = String(kelasObj.nama_kelas || '').toUpperCase().trim();
+      if (upper.includes('VII') && !upper.includes('VIII')) return '7';
+      if (upper.includes('VIII')) return '8';
+      if (upper.includes('IX')) return '9';
+      const m = upper.match(/\b([789])\b/);
+      return m ? m[1] : '';
+    };
+
+    // Peta ketat pasangan (mapel_id -> Set<tingkat>) yang benar-benar diampu oleh guru login
+    const myMapelTingkatMap = new Map();
+    if (currentUser?.id) {
+      (pembelajaranList || []).forEach((p) => {
+        if (Number(p.guru_id) !== Number(currentUser.id) || !p.mapel_id) return;
+        const mId = Number(p.mapel_id);
+        if (!myMapelTingkatMap.has(mId)) myMapelTingkatMap.set(mId, new Set());
+        const kObj = p.data_kelas || kelasById.get(Number(p.kelas_id));
+        const grade = resolveGrade(kObj);
+        if (grade) myMapelTingkatMap.get(mId).add(grade);
+      });
+    }
+
+    const canAccessBankForKisi = (bank) => {
+      if (isOperatorOnly) return true;
+      if (!currentUser?.id || !bank) return false;
+      const mId = Number(bank.mapel_id);
+      const bankTingkat = String(bank.tingkat_kelas || '').trim();
+      if (myMapelTingkatMap.size > 0) {
+        const tingkatSet = myMapelTingkatMap.get(mId);
+        if (!tingkatSet) return false;
+        if (!bankTingkat || bankTingkat.toLowerCase() === 'semua' || tingkatSet.size === 0) return true;
+        return tingkatSet.has(bankTingkat);
+      }
+      return Number(bank.guru_id) === Number(currentUser.id);
+    };
+
+    // 1. Dari mapel terjadwal yang sudah memiliki soal
+    (statusKelengkapanSoalSemua?.sudahAda || []).forEach((it) => {
+      if (!it.bankId || seenBankIds.has(Number(it.bankId))) return;
+      const fullBank = (bankSoalList || []).find((b) => Number(b.id) === Number(it.bankId));
+      if (!fullBank || !canAccessBankForKisi(fullBank)) return;
+      seenBankIds.add(Number(fullBank.id));
+      const { kisiKisi } = parseBankDeskripsiMeta(fullBank.deskripsi);
+      const kisiStatus = !kisiKisi ? 'belum' : kisiKisi.status === 'published' ? 'published' : 'draft';
+      items.push({
+        bank: { ...fullBank, data_mapel: { nama_mapel: it.mapelNama } },
+        bankId: fullBank.id,
+        mapelId: it.mapelId,
+        mapelNama: it.mapelNama,
+        tingkat: String(fullBank.tingkat_kelas || it.tingkat || '-'),
+        jenisUjian: fullBank.jenis_ujian || it.jenisUjian || 'PSTS',
+        totalSoal: Number(fullBank.total_soal) || it.totalSoal || 0,
+        guruPengampuNama: it.guruPengampuNama || guruNameById.get(Number(fullBank.guru_id)) || null,
+        jadwalId: it.jadwalId || null,
+        kisiKisi,
+        kisiStatus,
+        isOutdated: isKisiKisiOutdated(kisiKisi, Number(fullBank.total_soal) || 0),
+      });
     });
-  }, [statusKelengkapanSoalSemua, filterStatusMapel, filterStatusGuru]);
+
+    // 2. Sertakan juga paket soal lain yang sudah bersoal meski jadwalnya belum dibuat
+    (bankSoalList || []).forEach((b) => {
+      if ((Number(b.total_soal) || 0) <= 0 || seenBankIds.has(Number(b.id))) return;
+      if (!canAccessBankForKisi(b)) return;
+      seenBankIds.add(Number(b.id));
+      const mNama = mapelNameById.get(Number(b.mapel_id)) || b.judul || 'Mata Pelajaran';
+      const { kisiKisi } = parseBankDeskripsiMeta(b.deskripsi);
+      const kisiStatus = !kisiKisi ? 'belum' : kisiKisi.status === 'published' ? 'published' : 'draft';
+      items.push({
+        bank: { ...b, data_mapel: { nama_mapel: mNama } },
+        bankId: b.id,
+        mapelId: b.mapel_id,
+        mapelNama: mNama,
+        tingkat: String(b.tingkat_kelas || '-'),
+        jenisUjian: b.jenis_ujian || 'PSAS',
+        totalSoal: Number(b.total_soal) || 0,
+        guruPengampuNama: guruNameById.get(Number(b.guru_id)) || null,
+        jadwalId: null,
+        kisiKisi,
+        kisiStatus,
+        isOutdated: isKisiKisiOutdated(kisiKisi, Number(b.total_soal) || 0),
+      });
+    });
+
+    items.sort((a, b) => {
+      const mCmp = a.mapelNama.localeCompare(b.mapelNama);
+      if (mCmp !== 0) return mCmp;
+      return String(a.tingkat).localeCompare(String(b.tingkat));
+    });
+
+    const terbitCount = items.filter((i) => i.kisiStatus === 'published').length;
+    const draftCount = items.filter((i) => i.kisiStatus === 'draft').length;
+    const belumCount = items.filter((i) => i.kisiStatus === 'belum').length;
+
+    return { items, terbitCount, draftCount, belumCount, totalCount: items.length };
+  }, [statusKelengkapanSoalSemua, bankSoalList, mapelList, guruList, kelasList, pembelajaranList, isOperatorOnly, currentUser]);
+
+  const filteredKisiKisiList = useMemo(() => {
+    return (kisiKisiTabData.items || []).filter((item) => {
+      if (filterKisiStatus !== 'semua' && item.kisiStatus !== filterKisiStatus) return false;
+      if (!searchKisiKisi.trim()) return true;
+      const q = searchKisiKisi.toLowerCase();
+      return (
+        (item.mapelNama || '').toLowerCase().includes(q) ||
+        `kelas ${item.tingkat}`.toLowerCase().includes(q) ||
+        (item.bank?.judul || '').toLowerCase().includes(q) ||
+        (item.guruPengampuNama || '').toLowerCase().includes(q)
+      );
+    });
+  }, [kisiKisiTabData, filterKisiStatus, searchKisiKisi]);
 
   const handleSaveJadwal = async (e) => {
     e.preventDefault();
@@ -654,9 +1033,9 @@ export default function CbtJadwalUjian() {
         status: formData.status,
         acak_soal: formData.acak_soal,
         acak_opsi: formData.acak_opsi,
-        wajib_dijawab: formData.wajib_dijawab,
-        mode_berkelanjutan: formData.mode_berkelanjutan,
-        skema_konversi: formData.skema_konversi,
+        wajib_dijawab: formData.wajib_dijawab ?? null,
+        mode_berkelanjutan: formData.mode_berkelanjutan ?? null,
+        skema_konversi: formData.skema_konversi || null,
         menit_tombol_selesai_aktif: parseInt(formData.menit_tombol_selesai_aktif, 10) || 15,
         sop_id: activeSop?.id || null,
       };
@@ -699,30 +1078,24 @@ export default function CbtJadwalUjian() {
     }
   };
 
-  // Filter & Urutan Jadwal
-  const filteredJadwal = jadwalList
+  // Pencarian Jadwal (Tanpa Filter Dropdown)
+  const filteredJadwal = accessibleJadwal
     .filter((j) => {
       if (filterHari !== 'Semua') {
         const itemHari = j.hari || calculateHari(j.tanggal_ujian);
         if (itemHari.toLowerCase() !== filterHari.toLowerCase()) return false;
       }
-      if (filterGuru && String(j.guru_id) !== String(filterGuru)) return false;
+      if (searchQuery.trim() !== '') {
+        const q = searchQuery.toLowerCase();
+        const nama = (j.nama_ujian || '').toLowerCase();
+        const mapel = (j.data_mapel?.nama_mapel || '').toLowerCase();
+        const guru = (j.guru_pengampu?.nama || '').toLowerCase();
+        if (!nama.includes(q) && !mapel.includes(q) && !guru.includes(q)) return false;
+      }
       return true;
     })
     .sort((a, b) => {
-      if (sortBy === 'jam_asc') {
-        return a.tanggal_ujian.localeCompare(b.tanggal_ujian) || a.jam_mulai.localeCompare(b.jam_mulai);
-      }
-      if (sortBy === 'jam_desc') {
-        return b.tanggal_ujian.localeCompare(a.tanggal_ujian) || b.jam_mulai.localeCompare(a.jam_mulai);
-      }
-      if (sortBy === 'mapel_asc') {
-        return (a.data_mapel?.nama_mapel || '').localeCompare(b.data_mapel?.nama_mapel || '');
-      }
-      if (sortBy === 'mapel_desc') {
-        return (b.data_mapel?.nama_mapel || '').localeCompare(a.data_mapel?.nama_mapel || '');
-      }
-      return 0;
+      return (a.tanggal_ujian || '').localeCompare(b.tanggal_ujian || '') || (a.jam_mulai || '').localeCompare(b.jam_mulai || '');
     });
 
   // Grouping berdasarkan Hari & Tanggal
@@ -978,7 +1351,7 @@ export default function CbtJadwalUjian() {
     try {
       const { data: sData } = await supabase
         .from('data_siswa')
-        .select('id, nama, nipd, nisn, kelas, status_keaktifan')
+        .select('id, nama, nipd, nisn, kelas, foto_url, status_keaktifan')
         .eq('status_keaktifan', 'Aktif')
         .neq('kelas', 'Calon Siswa')
         .order('kelas', { ascending: true })
@@ -990,14 +1363,14 @@ export default function CbtJadwalUjian() {
       // Coba ambil alokasi untuk target spesifik terlebih dahulu
       let { data: existingAlloc } = await supabase
         .from('cbt_peserta_ruang')
-        .select('siswa_id, ruang_id, jadwal_id')
+        .select('siswa_id, ruang_id, jadwal_id, nomor_meja')
         .eq('jadwal_id', target.id);
 
       // Jika jadwal spesifik ini belum memiliki alokasi, cari alokasi yang sudah pernah diatur dari jadwal mana pun
       if (!existingAlloc || existingAlloc.length === 0) {
         const { data: anyAlloc } = await supabase
           .from('cbt_peserta_ruang')
-          .select('siswa_id, ruang_id, jadwal_id')
+          .select('siswa_id, ruang_id, jadwal_id, nomor_meja')
           .order('id', { ascending: false });
         if (anyAlloc && anyAlloc.length > 0) {
           const fallbackJId = anyAlloc[0].jadwal_id;
@@ -1012,17 +1385,36 @@ export default function CbtJadwalUjian() {
       setSelectedActiveRuangIds(allRIds);
 
       const newMap = {};
+      const seatMap = {};
+      const allDistinctKelas = Array.from(
+        new Set(allSiswa.map((s) => s.kelas).filter(Boolean))
+      ).sort((a, b) => String(a).localeCompare(String(b), 'id', { numeric: true }));
+
       if (existingAlloc && existingAlloc.length > 0) {
+        const allocSiswaIds = new Set();
         existingAlloc.forEach((a) => {
           newMap[String(a.siswa_id)] = String(a.ruang_id);
+          allocSiswaIds.add(String(a.siswa_id));
+          if (a.nomor_meja) seatMap[String(a.siswa_id)] = Number(a.nomor_meja);
         });
+        const allocatedKelas = Array.from(
+          new Set(
+            allSiswa
+              .filter((s) => allocSiswaIds.has(String(s.id)))
+              .map((s) => s.kelas)
+              .filter(Boolean)
+          )
+        );
+        setSelectedExamKelasNames(allocatedKelas.length > 0 ? allocatedKelas : allDistinctKelas);
       } else {
+        setSelectedExamKelasNames(allDistinctKelas);
         allSiswa.forEach((s) => {
           const targetRId = getRuangDefaultForSiswa(s, kelasList, ruangList);
           newMap[String(s.id)] = String(targetRId);
         });
       }
       setAlokasiRuangMap(newMap);
+      setAlokasiSeatMap(seatMap);
 
       // Inisialisasi ruangan target untuk mode custom (prioritas ruang kelas non kantor)
       const firstClassroom = (ruangList || []).find((r) => !r.nama_ruang.toLowerCase().includes('kantor')) || ruangList?.[0];
@@ -1036,37 +1428,190 @@ export default function CbtJadwalUjian() {
     }
   };
 
+  const availableExamKelasNames = useMemo(() => {
+    return Array.from(
+      new Set((siswaPesertaList || []).map((s) => s.kelas).filter(Boolean))
+    ).sort((a, b) => String(a).localeCompare(String(b), 'id', { numeric: true }));
+  }, [siswaPesertaList]);
+
+  const eligibleSiswaPesertaList = useMemo(() => {
+    const allowedSet = new Set(selectedExamKelasNames);
+    return (siswaPesertaList || []).filter((s) => allowedSet.has(s.kelas));
+  }, [siswaPesertaList, selectedExamKelasNames]);
+
+  const handleToggleExamKelas = (kelasName) => {
+    const isCurrentlyChecked = selectedExamKelasNames.includes(kelasName);
+    const nextKelas = isCurrentlyChecked
+      ? selectedExamKelasNames.filter((k) => k !== kelasName)
+      : [...selectedExamKelasNames, kelasName];
+    setSelectedExamKelasNames(nextKelas);
+
+    if (isCurrentlyChecked) {
+      // Hapus siswa kelas yang di-uncheck dari alokasi ruang & kursi
+      const removedIds = new Set(
+        siswaPesertaList.filter((s) => s.kelas === kelasName).map((s) => String(s.id))
+      );
+      setAlokasiRuangMap((prev) => {
+        const next = { ...prev };
+        removedIds.forEach((id) => delete next[id]);
+        return next;
+      });
+      setAlokasiSeatMap((prev) => {
+        const next = { ...prev };
+        removedIds.forEach((id) => delete next[id]);
+        return next;
+      });
+    } else {
+      // Tambahkan kembali ke ruang default jika belum dialokasikan
+      const addedSiswa = siswaPesertaList.filter((s) => s.kelas === kelasName);
+      setAlokasiRuangMap((prev) => {
+        const next = { ...prev };
+        addedSiswa.forEach((s) => {
+          if (!next[String(s.id)]) {
+            next[String(s.id)] = String(getRuangDefaultForSiswa(s, kelasList, ruangList));
+          }
+        });
+        return next;
+      });
+    }
+  };
+
+  const handleToggleAllExamKelas = (selectAll) => {
+    if (selectAll) {
+      setSelectedExamKelasNames(availableExamKelasNames);
+      setAlokasiRuangMap((prev) => {
+        const next = { ...prev };
+        siswaPesertaList.forEach((s) => {
+          if (!next[String(s.id)]) {
+            next[String(s.id)] = String(getRuangDefaultForSiswa(s, kelasList, ruangList));
+          }
+        });
+        return next;
+      });
+    } else {
+      setSelectedExamKelasNames([]);
+      setAlokasiRuangMap({});
+      setAlokasiSeatMap({});
+    }
+  };
+
   const handleAcakRuangan = () => {
     if (selectedActiveRuangIds.length === 0) {
       Swal.fire('Peringatan', 'Silakan pilih minimal 1 ruangan untuk pengacakan.', 'warning');
       return;
     }
-    const shuffled = [...siswaPesertaList];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    if (eligibleSiswaPesertaList.length === 0) {
+      Swal.fire('Peringatan', 'Silakan ceklis minimal 1 kelas peserta ujian terlebih dahulu.', 'warning');
+      return;
     }
-
-    const newMap = {};
-    shuffled.forEach((s, idx) => {
-      const rId = selectedActiveRuangIds[idx % selectedActiveRuangIds.length];
-      newMap[String(s.id)] = String(rId);
+    // 1b. Distribusi merata per kelas ke semua ruangan aktif (hanya kelas yang diceklis)
+    const newMap = distributeStudentsEvenlyByClass(eligibleSiswaPesertaList, selectedActiveRuangIds);
+    // 2a. Sekaligus acak urutan kursi antar kelas di tiap ruangan
+    const seatedRooms = buildRoomSeatingOrder(eligibleSiswaPesertaList, newMap, ruangList, 'acak');
+    const newSeatMap = {};
+    seatedRooms.forEach((rm) => {
+      rm.seats.forEach((st) => {
+        newSeatMap[String(st.id)] = st.nomor_meja;
+      });
     });
+
     setAlokasiRuangMap(newMap);
-    Swal.fire('Berhasil Diacak', `${shuffled.length} peserta telah diacak merata ke ${selectedActiveRuangIds.length} ruangan aktif.`, 'success');
+    setAlokasiSeatMap(newSeatMap);
+    Swal.fire(
+      'Berhasil Diacak Merata',
+      `${eligibleSiswaPesertaList.length} peserta (${selectedExamKelasNames.length} kelas terpilih) telah diacak merata ke ${selectedActiveRuangIds.length} ruangan aktif.`,
+      'success'
+    );
   };
 
   const handleResetToDefault = () => {
     const defMap = {};
-    siswaPesertaList.forEach((s) => {
+    eligibleSiswaPesertaList.forEach((s) => {
       const targetRId = getRuangDefaultForSiswa(s, kelasList, ruangList);
       defMap[String(s.id)] = String(targetRId);
     });
     setAlokasiRuangMap(defMap);
+    setAlokasiSeatMap({});
+  };
+
+  const handleOpenPrintRoomPicker = (docType = 'denah') => {
+    const roomsWithSeats = buildRoomsForPrint(
+      eligibleSiswaPesertaList,
+      alokasiRuangMap,
+      ruangList,
+      modeRuang,
+      alokasiSeatMap
+    );
+    if (roomsWithSeats.length === 0) {
+      Swal.fire('Info', 'Belum ada peserta yang dialokasikan ke ruangan.', 'info');
+      return;
+    }
+    setPrintRoomPickerRooms(roomsWithSeats);
+    setPrintRoomPickerDocType(docType);
+  };
+
+  const handlePrintRuangDocument = async (docType = 'denah', targetRuangId = null) => {
+    try {
+      setPrintingRoomId(String(targetRuangId || 'all'));
+      const allRooms = buildRoomsForPrint(
+        eligibleSiswaPesertaList,
+        alokasiRuangMap,
+        ruangList,
+        modeRuang,
+        alokasiSeatMap
+      );
+      const roomsWithSeats = targetRuangId
+        ? allRooms.filter((r) => String(r.ruangId) === String(targetRuangId))
+        : allRooms;
+
+      if (roomsWithSeats.length === 0) {
+        Swal.fire('Info', 'Belum ada peserta yang dialokasikan pada ruangan tersebut.', 'info');
+        return;
+      }
+
+      const { data: lembagaData } = await supabase
+        .from('data_lembaga')
+        .select('*')
+        .limit(1)
+        .maybeSingle();
+
+      const jenisUjian = targetJadwalForRuang?.jenis_ujian || activeSop?.jenis_ujian || 'UJIAN CBT';
+      const tahunAjaran = activePanitia?.tahun_ajaran || '';
+
+      const html =
+        docType === 'denah'
+          ? generateDenahTempatDudukHtml({ roomsWithSeats, lembaga: lembagaData, jenisUjian, tahunAjaran })
+          : generateKartuMejaHtml({ roomsWithSeats, lembaga: lembagaData, jenisUjian, tahunAjaran });
+
+      const winSize = docType === 'denah' ? 'width=1220,height=860' : 'width=960,height=780';
+      const printWin = window.open('', '_blank', winSize);
+      if (!printWin) {
+        Swal.fire('Pop-up Diblokir', 'Izinkan pop-up pada browser untuk mencetak dokumen.', 'warning');
+        return;
+      }
+      printWin.document.open();
+      printWin.document.write(html);
+      printWin.document.close();
+      printWin.onload = () => {
+        setTimeout(() => {
+          printWin.focus();
+          printWin.print();
+        }, 350);
+      };
+    } catch (err) {
+      console.error('Error print ruang document:', err);
+      Swal.fire('Gagal Mencetak', err.message || 'Terjadi kesalahan saat menyiapkan cetakan.', 'error');
+    } finally {
+      setPrintingRoomId(null);
+    }
   };
 
   const handleSavePengaturanRuang = async () => {
     if (!targetJadwalForRuang?.id && (!jadwalList || jadwalList.length === 0)) return;
+    if (eligibleSiswaPesertaList.length === 0) {
+      Swal.fire('Peringatan', 'Pilih minimal 1 kelas peserta ujian sebelum menyimpan.', 'warning');
+      return;
+    }
     try {
       setSavingRuangPeserta(true);
 
@@ -1086,19 +1631,29 @@ export default function CbtJadwalUjian() {
         .delete()
         .in('jadwal_id', targetJadwalIds);
 
+      // 2a. Bangun nomor_meja 1..N per ruangan (hanya untuk siswa dari kelas yang diceklis)
+      const seatedRooms =
+        modeRuang === 'acak' && Object.keys(alokasiSeatMap).length > 0
+          ? buildRoomsForPrint(eligibleSiswaPesertaList, alokasiRuangMap, ruangList, modeRuang, alokasiSeatMap)
+          : buildRoomSeatingOrder(eligibleSiswaPesertaList, alokasiRuangMap, ruangList, modeRuang);
+
+      const newSeatMap = {};
       const payload = [];
       targetJadwalIds.forEach((jId) => {
-        Object.entries(alokasiRuangMap)
-          .filter(([_, rId]) => Boolean(rId))
-          .forEach(([sId, rId], idx) => {
+        seatedRooms.forEach((room) => {
+          room.seats.forEach((seat, idx) => {
+            const seatNo = idx + 1;
+            newSeatMap[String(seat.id)] = seatNo;
             payload.push({
               jadwal_id: jId,
-              siswa_id: Number(sId),
-              ruang_id: Number(rId),
-              nomor_meja: idx + 1,
+              siswa_id: Number(seat.id),
+              ruang_id: Number(room.ruangId),
+              nomor_meja: seatNo,
             });
           });
+        });
       });
+      setAlokasiSeatMap(newSeatMap);
 
       if (payload.length > 0) {
         const batchSize = 500;
@@ -1303,113 +1858,190 @@ export default function CbtJadwalUjian() {
   const todayName = getOperationalDayName();
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
-      {/* Header Halaman */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-        <div className="flex items-center gap-3">
-          <div className="p-3 bg-primary/10 text-primary rounded-xl">
-            <Calendar size={28} />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-black text-primary">Jadwal Pelaksanaan CBT</h1>
-              {activeSop?.is_approved ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-emerald-50 text-emerald-700 text-xs font-bold rounded-full border border-emerald-200">
-                  <CheckCircle2 size={13} /> SOP Aktif: {activeSop.jenis_ujian}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-amber-50 text-amber-700 text-xs font-bold rounded-full border border-amber-200">
-                  <AlertTriangle size={13} /> {activeSop?.jenis_ujian || 'CBT'} Aktif
-                </span>
-              )}
+    <div className="max-w-7xl mx-auto px-4 pb-6 space-y-5">
+      {/* Header Halaman (Fixed / Sticky di Atas Layar) */}
+      <div className="sticky -top-4 md:-top-8 z-30 bg-bgSoft/95 backdrop-blur-sm pt-2 pb-2 print:static">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-5 rounded-2xl shadow-sm border border-gray-200">
+          <div className="flex items-center gap-3">
+            <div className="p-3 bg-primary/10 text-primary rounded-xl">
+              <Calendar size={28} />
             </div>
-            <p className="text-xs text-gray-500 mt-0.5">
-              Penjadwalan komprehensif ujian, pengawasan AI, berita acara, dan daftar hadir resmi
-            </p>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl font-black text-primary">Jadwal Pelaksanaan CBT</h1>
+                {activeSop?.is_approved ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-emerald-50 text-emerald-700 text-xs font-bold rounded-full border border-emerald-200">
+                    <CheckCircle2 size={13} /> SOP Aktif: {activeSop.jenis_ujian}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-amber-50 text-amber-700 text-xs font-bold rounded-full border border-amber-200">
+                    <AlertTriangle size={13} /> {activeSop?.jenis_ujian || 'CBT'} Aktif
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Penjadwalan komprehensif ujian, pengawasan AI, berita acara, dan daftar hadir resmi
+              </p>
+            </div>
           </div>
-        </div>
 
-        {/* Tombol Kanan (Pada mobile terletak di bawah judul) */}
-        <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto justify-start md:justify-end">
-          {/* Tombol Tambah Jadwal: Khusus OPS / Waka Kurikulum / Panitia */}
-          {isOPSOrPanitia && (
-            <button
-              onClick={() => {
-                const today = getLocalDate();
-                setFormData({
-                  id: null,
-                  nama_ujian: `${activeSop?.jenis_ujian || 'Ujian'} Mata Pelajaran`,
-                  jenis_ujian: activeSop?.jenis_ujian || 'PSTS',
-                  tanggal_ujian: today,
-                  hari: getOperationalDayName(),
-                  jam_mulai: '07:30',
-                  jam_selesai: '09:00',
-                  durasi_menit: 90,
-                  kelas_id: '',
-                  mapel_id: mapelList[0]?.id || '',
-                  guru_id: '',
-                  ruang_id: '',
-                  pengawas_guru_id: '',
-                  bank_soal_id: '',
-                  status: 'terjadwal',
-                  acak_soal: true,
-                  acak_opsi: true,
-                  wajib_dijawab: false,
-                  mode_berkelanjutan: true,
-                  skema_konversi: 'asli',
-                  menit_tombol_selesai_aktif: 15,
-                });
-                setIsModalOpen(true);
-              }}
-              className="flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-blue-900 text-white font-bold text-xs rounded-xl shadow-md transition"
-            >
-              <Plus size={16} />
-              <span>Tambah Jadwal</span>
-            </button>
-          )}
+          {/* Tombol Kanan (Pada mobile terletak di bawah judul) */}
+          <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto justify-start md:justify-end">
+            {/* Tombol Tambah Jadwal: Khusus OPS / Waka Kurikulum / Panitia */}
+            {isOPSOrPanitia && (
+              <button
+                onClick={() => {
+                  const today = getLocalDate();
+                  setFormData({
+                    id: null,
+                    nama_ujian: `${activeSop?.jenis_ujian || 'Ujian'} Mata Pelajaran`,
+                    jenis_ujian: activeSop?.jenis_ujian || 'PSTS',
+                    tanggal_ujian: today,
+                    hari: getOperationalDayName(),
+                    jam_mulai: '07:30',
+                    jam_selesai: '09:00',
+                    durasi_menit: 90,
+                    kelas_id: '',
+                    mapel_id: mapelList[0]?.id || '',
+                    guru_id: '',
+                    ruang_id: '',
+                    pengawas_guru_id: '',
+                    bank_soal_id: '',
+                    status: 'terjadwal',
+                    acak_soal: true,
+                    acak_opsi: true,
+                    wajib_dijawab: null,
+                    mode_berkelanjutan: null,
+                    skema_konversi: null,
+                    menit_tombol_selesai_aktif: 15,
+                  });
+                  setIsModalOpen(true);
+                }}
+                className="flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-blue-900 text-white font-bold text-xs rounded-xl shadow-md transition"
+              >
+                <Plus size={16} />
+                <span>Tambah Jadwal</span>
+              </button>
+            )}
 
-          {/* Tombol Pengaturan Ujian - Khusus Operator, Waka Kurikulum, & Panitia */}
-          {isOPSOrPanitia && (
-            <button
-              onClick={() => setIsPengaturanModalOpen(true)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-gray-700 font-bold text-xs rounded-xl border border-gray-200 transition"
-            >
-              <Settings size={16} className="text-gray-600" />
-              <span>Pengaturan Ujian</span>
-            </button>
-          )}
+            {/* Tombol Pengaturan Ujian - Khusus Operator, Waka Kurikulum, & Panitia */}
+            {isOPSOrPanitia && (
+              <button
+                onClick={() => setIsPengaturanModalOpen(true)}
+                className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-gray-700 font-bold text-xs rounded-xl border border-gray-200 transition"
+              >
+                <Settings size={16} className="text-gray-600" />
+                <span>Pengaturan Ujian</span>
+              </button>
+            )}
 
-          {/* Tombol Pengaturan Ruang Peserta */}
-          {isOPSOrPanitia && (
-            <button
-              onClick={() => handleOpenRuangPesertaModal(null)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold text-xs rounded-xl border border-blue-200 shadow-sm transition"
-              title="Pengaturan Ruang Peserta Ujian"
-            >
-              <Building size={16} className="text-blue-600" />
-              <span>Ruang Peserta</span>
-            </button>
-          )}
+            {/* Tombol Pengaturan Ruang Peserta */}
+            {isOPSOrPanitia && (
+              <button
+                onClick={() => handleOpenRuangPesertaModal(null)}
+                className="flex items-center gap-2 px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold text-xs rounded-xl border border-blue-200 shadow-sm transition"
+                title="Pengaturan Ruang Peserta Ujian"
+              >
+                <Building size={16} className="text-blue-600" />
+                <span>Ruang Peserta</span>
+              </button>
+            )}
 
-          {/* Tombol Cetak Rekap */}
-          {isOPSOrPanitia && (
-            <button
-              onClick={handlePrintRekap}
-              className="flex items-center gap-2 px-4 py-2.5 bg-secondary hover:bg-lime-500 text-gray-900 font-bold text-xs rounded-xl shadow-sm transition"
-            >
-              <Printer size={16} />
-              <span>Cetak</span>
-            </button>
-          )}
+            {/* Tombol Cetak Rekap */}
+            {isOPSOrPanitia && (
+              <button
+                onClick={handlePrintRekap}
+                className="flex items-center gap-2 px-4 py-2.5 bg-secondary hover:bg-lime-500 text-gray-900 font-bold text-xs rounded-xl shadow-sm transition"
+              >
+                <Printer size={16} />
+                <span>Cetak</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Tab Navigasi Hari Ujian (Senin s/d Sabtu) */}
+      {/* Tab Utama di bawah Header: Jadwal Ujian vs Status Kelengkapan Soal */}
+      <div className="bg-white p-1.5 rounded-2xl shadow-sm border border-gray-100 flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setActiveMainTab('jadwal')}
+          className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+            activeMainTab === 'jadwal'
+              ? 'bg-primary text-white shadow-sm'
+              : 'text-gray-600 hover:bg-gray-50'
+          }`}
+        >
+          <Calendar size={15} />
+          <span>Jadwal Ujian</span>
+          <span
+            className={`text-[11px] px-2 py-0.5 rounded-full ${
+              activeMainTab === 'jadwal' ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600'
+            }`}
+          >
+            {accessibleJadwal.length}
+          </span>
+        </button>
+
+        {statusKelengkapanSoalSemua && (
+          <button
+            type="button"
+            onClick={() => setActiveMainTab('kelengkapan')}
+            className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+              activeMainTab === 'kelengkapan'
+                ? 'bg-primary text-white shadow-sm'
+                : 'text-gray-600 hover:bg-gray-50'
+            }`}
+          >
+            <FileCheck size={15} />
+            <span>Status Kelengkapan Soal</span>
+            <span
+              className={`text-[11px] px-2 py-0.5 rounded-full ${
+                activeMainTab === 'kelengkapan'
+                  ? 'bg-white/20 text-white'
+                  : (statusKelengkapanSoalSemua.belumAda?.length || 0) > 0
+                  ? 'bg-rose-100 text-rose-700'
+                  : 'bg-emerald-100 text-emerald-700'
+              }`}
+            >
+              {statusKelengkapanSoalSemua.sudahAda?.length || 0}/{(statusKelengkapanSoalSemua.sudahAda?.length || 0) + (statusKelengkapanSoalSemua.belumAda?.length || 0)}
+            </span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setActiveMainTab('kisi_kisi')}
+          className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+            activeMainTab === 'kisi_kisi'
+              ? 'bg-primary text-white shadow-sm'
+              : 'text-gray-600 hover:bg-gray-50'
+          }`}
+        >
+          <ClipboardList size={15} />
+          <span>Kisi-Kisi</span>
+          <span
+            className={`text-[11px] px-2 py-0.5 rounded-full ${
+              activeMainTab === 'kisi_kisi'
+                ? 'bg-white/20 text-white'
+                : kisiKisiTabData.totalCount > 0 && kisiKisiTabData.terbitCount === kisiKisiTabData.totalCount
+                ? 'bg-emerald-100 text-emerald-700'
+                : 'bg-amber-100 text-amber-800'
+            }`}
+          >
+            {kisiKisiTabData.terbitCount}/{kisiKisiTabData.totalCount}
+          </span>
+        </button>
+      </div>
+
+      {/* Tab Navigasi Hari Ujian (Senin s/d Sabtu) — Khusus saat Tab Jadwal Ujian aktif */}
+      {activeMainTab === 'jadwal' && (
+      <>
       <div className="bg-white p-2.5 rounded-2xl shadow-sm border border-gray-100 flex items-center gap-2 overflow-x-auto">
         {['Semua', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'].map((hari) => {
           const count = hari === 'Semua'
-            ? jadwalList.length
-            : jadwalList.filter(j => (String(j?.hari || calculateHari(j?.tanggal_ujian) || '')).toLowerCase() === hari.toLowerCase()).length;
+            ? accessibleJadwal.length
+            : accessibleJadwal.filter(j => (String(j?.hari || calculateHari(j?.tanggal_ujian) || '')).toLowerCase() === hari.toLowerCase()).length;
 
           const isActive = filterHari === hari;
           const isHariIni = todayName.toLowerCase() === hari.toLowerCase();
@@ -1417,7 +2049,7 @@ export default function CbtJadwalUjian() {
           return (
             <button
               key={hari}
-              onClick={() => setFilterHari(hari)}
+              onClick={() => handleSelectHari(hari)}
               className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
                 isActive
                   ? 'bg-primary text-white shadow-md'
@@ -1446,65 +2078,29 @@ export default function CbtJadwalUjian() {
         })}
       </div>
 
-      {/* Filter & Sub-Header */}
-      <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-        {/* Filter Guru */}
-        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-gray-500">
-            <Filter size={14} /> Filter:
-          </div>
-
-          <select
-            value={filterGuru}
-            onChange={(e) => setFilterGuru(e.target.value)}
-            className="text-xs border border-gray-200 rounded-xl p-2 bg-gray-50 font-medium outline-none focus:ring-2 focus:ring-primary"
-          >
-            <option value="">Semua Guru Pengampu</option>
-            {guruList.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.nama || g.nama_guru}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Urutan & Tampilan Mode */}
-        <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
-          <div className="flex items-center gap-1.5 text-xs text-gray-500 font-semibold">
-            <ArrowUpDown size={14} /> Urutan:
-          </div>
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
-            className="text-xs border border-gray-200 rounded-xl p-2 bg-gray-50 font-medium outline-none focus:ring-2 focus:ring-primary"
-          >
-            <option value="jam_asc">Jam (Paling Awal)</option>
-            <option value="jam_desc">Jam (Paling Akhir)</option>
-            <option value="mapel_asc">Mata Pelajaran (A - Z)</option>
-            <option value="mapel_desc">Mata Pelajaran (Z - A)</option>
-          </select>
-
-          {/* Toggle Card vs List */}
-          <div className="flex items-center border border-gray-200 rounded-xl p-1 bg-gray-50">
+      {/* Pencarian Jadwal (Tanpa Filter Dropdown) */}
+      <div className="bg-white p-3.5 rounded-2xl shadow-sm border border-gray-100">
+        <div className="relative flex items-center">
+          <Search size={16} className="absolute left-3.5 text-gray-400 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onFocus={handleSearchFocus}
+            onBlur={handleSearchBlur}
+            onChange={(e) => handleSearchChange(e.target.value)}
+            placeholder="Cari nama sesi ujian atau mata pelajaran..."
+            className="w-full pl-10 pr-9 py-2.5 text-xs font-medium bg-gray-50 border border-gray-200 rounded-xl outline-none focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+          />
+          {searchQuery && (
             <button
-              onClick={() => setViewMode('card')}
-              className={`p-1.5 rounded-lg transition ${
-                viewMode === 'card' ? 'bg-white shadow text-primary' : 'text-gray-400 hover:text-gray-700'
-              }`}
-              title="Tampilan Kartu"
+              type="button"
+              onClick={handleClearSearch}
+              className="absolute right-3 p-1 text-gray-400 hover:text-gray-600 rounded-full hover:bg-gray-100 transition"
+              title="Hapus pencarian"
             >
-              <LayoutGrid size={15} />
+              <X size={14} />
             </button>
-            <button
-              onClick={() => setViewMode('list')}
-              className={`p-1.5 rounded-lg transition ${
-                viewMode === 'list' ? 'bg-white shadow text-primary' : 'text-gray-400 hover:text-gray-700'
-              }`}
-              title="Tampilan Daftar"
-            >
-              <List size={15} />
-            </button>
-          </div>
+          )}
         </div>
       </div>
 
@@ -1520,7 +2116,7 @@ export default function CbtJadwalUjian() {
           <p className="text-xs text-gray-400 mt-1 max-w-sm mx-auto">
             {isOPSOrPanitia
               ? 'Silakan klik tombol Tambah Jadwal di atas untuk memasukkan jadwal ujian baru.'
-              : 'Jadwal ujian belum dipublikasikan oleh Panitia atau Operator.'}
+              : `Tidak ada jadwal ujian untuk mata pelajaran yang ${getSapaanPegawai()} ampu pada filter ini.`}
           </p>
         </div>
       ) : (
@@ -1535,174 +2131,311 @@ export default function CbtJadwalUjian() {
               <span className="text-xs text-gray-400 font-semibold">({items.length} Sesi Ujian)</span>
             </div>
 
-            {/* Render Kartu / List */}
-            <div className={viewMode === 'card' ? 'grid grid-cols-1 md:grid-cols-2 gap-4' : 'space-y-3'}>
+            {/* Render Kartu */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {items.map((j) => {
-                const isDiampu = Number(j.guru_id) === Number(currentUser?.id);
-                const isDiawasi = Number(j.pengawas_guru_id) === Number(currentUser?.id);
+                const isDiampu = isMapelDiampuOlehSaya(j.mapel_id, j.guru_id);
+                const isDiawasi =
+                  Number(j.pengawas_guru_id) === Number(currentUser?.id) ||
+                  (jadwalPengawasRuangMap[j.id] || []).some((rp) => Number(rp.guru_id) === Number(currentUser?.id));
+                const dynamicStatus = getDynamicJadwalStatus(j);
+                const mapelTitle = j.data_mapel?.nama_mapel || j.nama_ujian || '-';
+                const jDateObj = j.tanggal_ujian ? new Date(j.tanggal_ujian) : new Date();
+                const safeCardDate = Number.isNaN(jDateObj.getTime()) ? new Date() : jDateObj;
+                const cardYear = safeCardDate.getFullYear();
+                const cardIsGanjil = safeCardDate.getMonth() >= 6;
+                const cardTahun = cardIsGanjil ? `${cardYear}/${cardYear + 1}` : `${cardYear - 1}/${cardYear}`;
+                const cardSem = cardIsGanjil ? 'ganjil' : 'genap';
+                const mapelBanks = (bankSoalList || [])
+                  .filter((b) =>
+                    Number(b.mapel_id) === Number(j.mapel_id) &&
+                    (!b.jenis_ujian || !j.jenis_ujian || String(b.jenis_ujian).toUpperCase() === String(j.jenis_ujian).toUpperCase()) &&
+                    (!b.tahun_pelajaran || String(b.tahun_pelajaran).trim() === cardTahun) &&
+                    (!b.semester || String(b.semester).trim().toLowerCase() === cardSem)
+                  )
+                  .sort((a, b) => Number(a.tingkat_kelas || 0) - Number(b.tingkat_kelas || 0));
+                const totalSoalAll = mapelBanks.reduce((sum, b) => sum + (Number(b.total_soal) || 0), 0);
+                const soalSummaryText =
+                  mapelBanks.length > 0
+                    ? `${mapelBanks.map((b) => `Kls ${b.tingkat_kelas} (${b.total_soal || 0})`).join(' • ')} • Total ${totalSoalAll} butir`
+                    : j.cbt_bank_soal?.judul
+                    ? `${j.cbt_bank_soal.judul} (${j.cbt_bank_soal.total_soal || 0} butir)`
+                    : 'Belum ada paket soal';
 
                 return (
                   <div
                     key={j.id}
-                    className="bg-white rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition p-5 flex flex-col justify-between space-y-4"
+                    className="bg-white rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition p-4 flex flex-col justify-between space-y-2.5"
                   >
                     <div>
-                      {/* Baris Status & Kelas */}
-                      <div className="flex justify-between items-start mb-2">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2.5 py-1 bg-blue-50 text-primary text-xs font-black rounded-lg">
-                            {j.data_kelas?.nama_kelas || 'Semua Kelas'}
-                          </span>
-                          <span className="px-2 py-0.5 bg-gray-100 text-gray-600 text-[10px] font-bold rounded">
-                            {j.data_ruang?.nama_ruang || 'Ruang CBT'}
-                          </span>
-                          {(String(j?.hari || calculateHari(j?.tanggal_ujian) || '')).toLowerCase() === todayName.toLowerCase() && (
-                            <span className="px-2 py-0.5 bg-[#85c226] text-white text-[10px] font-black rounded-full uppercase tracking-wider shadow-xs animate-pulse">
-                              Hari Ini
-                            </span>
-                          )}
+                      {/* Baris Atas (Disamakan dengan Mobile-App): [PSAS/CBT] — [Nama Mapel di tengah, marquee jika panjang] — [Status Dinamis] */}
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className="shrink-0 px-2.5 py-0.5 bg-indigo-50 text-primary text-[11px] font-black rounded-lg uppercase">
+                          {j.jenis_ujian || 'CBT'}
+                        </span>
+
+                        <div className="flex-1 min-w-0 px-1">
+                          <MarqueeText
+                            text={mapelTitle}
+                            align="center"
+                            className="text-sm font-black text-gray-900"
+                          />
                         </div>
+
                         <span
-                          className={`px-2.5 py-1 text-[11px] font-bold rounded-lg ${
-                            j.status === 'berlangsung'
+                          className={`shrink-0 px-2 py-0.5 text-[10px] font-extrabold rounded-lg uppercase ${
+                            dynamicStatus === 'berlangsung'
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 animate-pulse'
-                              : j.status === 'selesai'
-                              ? 'bg-gray-100 text-gray-600'
-                              : 'bg-amber-50 text-amber-700'
+                              : dynamicStatus === 'selesai'
+                              ? 'bg-slate-100 text-slate-600'
+                              : 'bg-blue-50 text-blue-700'
                           }`}
                         >
-                          ● {j.status.toUpperCase()}
+                          ● {dynamicStatus.toUpperCase()}
                         </span>
                       </div>
 
-                      <h3 className="text-base font-bold text-gray-900 line-clamp-1">{j.nama_ujian}</h3>
-                      <p className="text-xs font-semibold text-primary mt-0.5">
-                        Mapel: {j.data_mapel?.nama_mapel || '-'}
-                      </p>
-
-                      {/* Metadata Waktu & Guru Pengampu */}
-                      <div className="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-gray-50 text-xs text-gray-600">
-                        <div className="flex items-center gap-1.5">
-                          <Clock size={14} className="text-blue-500 shrink-0" />
-                          <span className="truncate">
-                            {j.jam_mulai?.slice(0, 5)} - {j.jam_selesai?.slice(0, 5)} ({j.durasi_menit} mnt)
-                          </span>
+                      {/* Kotak Tanggal & Waktu Ringkas (Sama dengan Mobile-App) */}
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-slate-50 border border-slate-100 rounded-xl text-[11px] font-semibold text-slate-700">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Calendar size={13} className="text-primary shrink-0" />
+                          <span className="truncate">{formatDateIndo(j.tanggal_ujian)}</span>
                         </div>
-                        <div className="flex items-center gap-1.5">
-                          <Users size={14} className="text-amber-500 shrink-0" />
-                          <span className="truncate" title={j.guru_pengampu?.nama || j.guru_pengampu?.nama_guru || '-'}>
-                            Pengampu: {j.guru_pengampu?.nama || j.guru_pengampu?.nama_guru || '-'}
+                        <div className="h-3.5 w-px bg-slate-200 shrink-0" />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Clock size={13} className="text-sky-600 shrink-0" />
+                          <span>
+                            {j.jam_mulai?.slice(0, 5)} - {j.jam_selesai?.slice(0, 5)} ({j.durasi_menit}m)
                           </span>
                         </div>
                       </div>
 
-                      {/* Daftar Pengawas Ruang (Bentuk Poin-poin) */}
-                      <div className="mt-2.5 p-2 bg-slate-50/80 border border-slate-200/80 rounded-xl">
-                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-teal-800 mb-1">
-                          <UserCheck size={13} className="text-teal-600 shrink-0" />
-                          <span>Pengawas Ruangan:</span>
-                        </div>
-                        <div className="space-y-1 pl-1">
-                          {(() => {
-                            const rProctors = jadwalPengawasRuangMap[j.id];
-                            if (rProctors && rProctors.length > 0) {
-                              return rProctors.map((rp, idx) => (
-                                <div key={idx} className="flex items-start gap-1.5 text-[11px] text-slate-700">
-                                  <span className="text-teal-600 font-bold leading-none select-none">•</span>
-                                  <div className="flex-1 min-w-0">
-                                    <span className="font-bold text-slate-800">{rp.nama_ruang}: </span>
-                                    <span className="text-slate-600">{rp.guru_nama}</span>
-                                  </div>
-                                </div>
-                              ));
-                            }
-                            return (
-                              <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                                <span className="text-teal-600 font-bold leading-none select-none">•</span>
-                                <span>{j.pengawas?.nama || j.pengawas?.nama_guru || 'Belum diatur'}</span>
-                              </div>
-                            );
-                          })()}
-                        </div>
-                      </div>
-
-                      {/* Bank Soal Terhubung (Dinamis per tingkat untuk 1 Card Semua Kelas) */}
+                      {/* Daftar Guru Pengampu per Kelas (Expand/Collapse — diambil dari database Jadwal Mengajar) */}
                       {(() => {
-                        const mapelBanks = (bankSoalList || []).filter(b => Number(b.mapel_id) === Number(j.mapel_id));
-                        const totalSoalAll = mapelBanks.reduce((sum, b) => sum + (Number(b.total_soal) || 0), 0);
+                        const pengampuRows = mapelPengampuPerKelasMap[String(j.mapel_id)] || [];
+                        const isPengampuOpen = Boolean(expandedPengampuMap[String(j.id)]);
                         return (
-                          <div className="mt-2 text-[11px] text-gray-500 flex items-center gap-1.5">
-                            <BookOpen size={13} className="text-purple-500 shrink-0" />
-                            <span className="truncate">
-                              Bank Soal:{' '}
-                              {mapelBanks.length > 0 ? (
-                                <>
-                                  <strong>{mapelBanks.map(b => `Kls ${b.tingkat_kelas} (${b.total_soal || 0} butir)`).join(' • ')}</strong>
-                                  <span className="text-gray-400 ml-1">({totalSoalAll} butir)</span>
-                                </>
-                              ) : j.cbt_bank_soal?.judul ? (
-                                <strong>{j.cbt_bank_soal.judul} ({j.cbt_bank_soal.total_soal || 0} butir)</strong>
-                              ) : (
-                                <span className="text-rose-500 font-medium">Belum ada paket bank soal</span>
-                              )}
-                            </span>
+                          <div className="mt-2 bg-indigo-50/60 border border-indigo-200/80 rounded-xl overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => togglePengampuCard(j.id)}
+                              className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-indigo-100/50 transition cursor-pointer"
+                            >
+                              <div className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-900 min-w-0">
+                                <Users size={13} className="text-indigo-600 shrink-0" />
+                                <span>Guru Pengampu</span>
+                                <span className="px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-700 text-[10px] font-extrabold">
+                                  {pengampuRows.length > 0 ? `${pengampuRows.length} Kelas` : 'Belum diatur'}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1 text-[10px] font-bold text-indigo-600 shrink-0">
+                                <span>{isPengampuOpen ? 'Tutup' : 'Lihat'}</span>
+                                <ChevronDown
+                                  size={14}
+                                  className={`transition-transform duration-200 ${isPengampuOpen ? 'rotate-180' : ''}`}
+                                />
+                              </div>
+                            </button>
+                            {isPengampuOpen && (
+                              <div className="px-2.5 pb-2 pt-1 border-t border-indigo-200/60 space-y-0.5 pl-3.5">
+                                {pengampuRows.length > 0 ? (
+                                  pengampuRows.map((pg) => (
+                                    <div key={pg.kelas_id} className="flex items-start gap-1.5 text-[11px] text-slate-700">
+                                      <span className="text-indigo-600 font-bold leading-none select-none">•</span>
+                                      <div className="flex-1 min-w-0">
+                                        <span className="font-bold text-slate-800">{pg.nama_kelas}: </span>
+                                        <span className="text-slate-600">{pg.guru_nama}</span>
+                                      </div>
+                                    </div>
+                                  ))
+                                ) : (
+                                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                                    <span className="text-indigo-600 font-bold leading-none select-none">•</span>
+                                    <span>{j.guru_pengampu?.nama || j.guru_pengampu?.nama_guru || 'Belum ada di jadwal mengajar'}</span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                      {/* Daftar Pengawas Ruang (Expand/Collapse — Bentuk Poin-poin) */}
+                      {(() => {
+                        const rProctors = jadwalPengawasRuangMap[j.id] || [];
+                        const isPengawasOpen = Boolean(expandedPengawasMap[String(j.id)]);
+                        return (
+                          <div className="mt-1.5 bg-slate-50/80 border border-slate-200/80 rounded-xl overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => togglePengawasCard(j.id)}
+                              className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/80 transition cursor-pointer"
+                            >
+                              <div className="flex items-center gap-1.5 text-[11px] font-bold text-teal-800 min-w-0">
+                                <UserCheck size={13} className="text-teal-600 shrink-0" />
+                                <span>Pengawas Ruangan</span>
+                                <span className="px-1.5 py-0.5 rounded-md bg-teal-100/80 text-teal-800 text-[10px] font-extrabold">
+                                  {rProctors.length > 0 ? `${rProctors.length} Ruang` : 'Belum diatur'}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1 text-[10px] font-bold text-teal-700 shrink-0">
+                                <span>{isPengawasOpen ? 'Tutup' : 'Lihat'}</span>
+                                <ChevronDown
+                                  size={14}
+                                  className={`transition-transform duration-200 ${isPengawasOpen ? 'rotate-180' : ''}`}
+                                />
+                              </div>
+                            </button>
+                            {isPengawasOpen && (
+                              <div className="px-2.5 pb-2 pt-1 border-t border-slate-200/70 space-y-0.5 pl-3.5">
+                                {rProctors.length > 0 ? (
+                                  rProctors.map((rp, idx) => (
+                                    <div key={idx} className="flex items-start gap-1.5 text-[11px] text-slate-700">
+                                      <span className="text-teal-600 font-bold leading-none select-none">•</span>
+                                      <div className="flex-1 min-w-0">
+                                        <span className="font-bold text-slate-800">{rp.nama_ruang}: </span>
+                                        <span className="text-slate-600">{rp.guru_nama}</span>
+                                      </div>
+                                    </div>
+                                  ))
+                                ) : (
+                                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                                    <span className="text-teal-600 font-bold leading-none select-none">•</span>
+                                    <span>{j.pengawas?.nama || j.pengawas?.nama_guru || 'Belum diatur'}</span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
                         );
                       })()}
                     </div>
 
                     {/* HAK AKSES PER ROLE PADA TOMBOL CARD JADWAL */}
-                    <div className="pt-3 border-t border-gray-100 space-y-2">
+                    <div className="pt-2 border-t border-gray-100 space-y-1.5">
                       {/* Skenario 1: OPS / Waka Kurikulum / Panitia -> 2 Tombol 2 Tombol */}
                       {isOPSOrPanitia ? (
-                        <div className="space-y-2">
-                          {/* 2 Baris Tombol: Baris 1: Soal Ujian & Daftar Nilai, Baris 2: Pengawas & Awasi Ujian */}
-                          <div className="space-y-1.5">
-                            {/* Baris 1: Soal Ujian (Kiri) & Daftar Nilai (Kanan) */}
-                            <div className="grid grid-cols-2 gap-1.5">
-                              <button
-                                onClick={() => handleOpenSoalModal(j)}
-                                className="py-2 px-2 bg-purple-600 hover:bg-purple-700 text-white font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
-                                title="Soal Ujian"
-                              >
-                                <BookOpen size={13} />
-                                <span>Soal Ujian</span>
-                              </button>
+                        <div className="space-y-1.5">
+                          {/* Baris 1: Soal Ujian (Kiri) & Daftar Nilai (Kanan) */}
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              onClick={() => handleOpenKelasModal(j, 'soal')}
+                              className="py-1.5 px-2 bg-purple-600 hover:bg-purple-700 text-white font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
+                              title="Soal Ujian"
+                            >
+                              <BookOpen size={13} />
+                              <span>Soal Ujian</span>
+                            </button>
 
-                              <button
-                                onClick={() => navigate(`/cbt/nilai/${j.id}`)}
-                                className="py-2 px-2 bg-primary hover:bg-blue-900 text-white font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
-                                title="Daftar Nilai"
-                              >
-                                <Award size={13} />
-                                <span>Daftar Nilai</span>
-                              </button>
-                            </div>
-
-                            {/* Baris 2: Pengawas (Kiri) & Awasi Ujian (Kanan) */}
-                            <div className="grid grid-cols-2 gap-1.5">
-                              <button
-                                onClick={() => handleOpenPengawasRuangModal(j)}
-                                className="py-2 px-2 bg-teal-600 hover:bg-teal-700 text-white font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
-                                title="Atur Pengawas Setiap Ruangan"
-                              >
-                                <UserCheck size={13} />
-                                <span>Pengawas</span>
-                              </button>
-
-                              <button
-                                onClick={() => handleOpenAwasiModal(j)}
-                                className="py-2 px-2 bg-red-600 hover:bg-red-700 text-white font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
-                                title="Awasi Ujian"
-                              >
-                                <Video size={13} />
-                                <span>Awasi Ujian</span>
-                              </button>
-                            </div>
+                            <button
+                              onClick={() => handleOpenKelasModal(j, 'nilai')}
+                              className="py-1.5 px-2 bg-primary hover:bg-blue-900 text-white font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
+                              title="Daftar Nilai"
+                            >
+                              <Award size={13} />
+                              <span>Daftar Nilai</span>
+                            </button>
                           </div>
 
-                          {/* Row CRUD (Edit, Hapus) */}
-                          <div className="flex items-center justify-end gap-2 pt-1">
+                          {/* Baris 2: Pengawas (Kiri) & Awasi Ujian (Kanan) */}
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              onClick={() => handleOpenPengawasRuangModal(j)}
+                              className="py-1.5 px-2 bg-teal-600 hover:bg-teal-700 text-white font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
+                              title="Atur Pengawas Setiap Ruangan"
+                            >
+                              <UserCheck size={13} />
+                              <span>Pengawas</span>
+                            </button>
+
+                            <button
+                              onClick={() => handleOpenAwasiModal(j)}
+                              className="py-1.5 px-2 bg-red-600 hover:bg-red-700 text-white font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
+                              title="Awasi Ujian"
+                            >
+                              <Video size={13} />
+                              <span>Awasi Ujian</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : isDiampu ? (
+                        /* Skenario 2: Guru Mapel Diampu -> Soal Ujian, Daftar Nilai & Awasi Ujian */
+                        <div className="space-y-1.5">
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              onClick={() => handleOpenKelasModal(j, 'soal')}
+                              className="py-1.5 px-2 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
+                              title="Soal Ujian"
+                            >
+                              <BookOpen size={14} />
+                              <span>Soal Ujian</span>
+                            </button>
+
+                            <button
+                              onClick={() => handleOpenKelasModal(j, 'nilai')}
+                              className="py-1.5 px-2 bg-primary hover:bg-blue-900 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
+                              title="Daftar Nilai"
+                            >
+                              <Award size={14} />
+                              <span>Daftar Nilai</span>
+                            </button>
+                          </div>
+
+                          <button
+                            onClick={() => handleOpenAwasiModal(j)}
+                            className="w-full py-1.5 px-2 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
+                            title="Awasi Ujian"
+                          >
+                            <Video size={14} />
+                            <span>Awasi Ujian</span>
+                          </button>
+                        </div>
+                      ) : isDiawasi ? (
+                        /* Skenario 3: Guru Pengawas -> Nilai & Awasi */
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            onClick={() => handleOpenKelasModal(j, 'nilai')}
+                            className="py-1.5 px-2 bg-primary hover:bg-blue-900 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
+                            title="Daftar Nilai"
+                          >
+                            <Award size={14} />
+                            <span>Daftar Nilai</span>
+                          </button>
+
+                          <button
+                            onClick={() => handleOpenAwasiModal(j)}
+                            className="py-1.5 px-2 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
+                            title="Awasi Ujian"
+                          >
+                            <Video size={14} />
+                            <span>Awasi Ujian</span>
+                          </button>
+                        </div>
+                      ) : (
+                        /* Guru Umum / Pengunjung Jadwal */
+                        <div className="text-center py-0.5 text-[11px] text-gray-400 font-medium">
+                          Readonly Jadwal Ujian
+                        </div>
+                      )}
+
+                      {/* Baris Paling Bawah: Keterangan Jumlah Soal (Kiri, marquee jika panjang) sejajar dengan Edit & Hapus (Kanan) */}
+                      <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-gray-100">
+                        <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                          <BookOpen size={12} className="text-purple-600 shrink-0" />
+                          <div className="flex-1 min-w-0">
+                            <MarqueeText
+                              text={soalSummaryText}
+                              className={`text-[11px] font-semibold ${
+                                mapelBanks.length > 0 || j.cbt_bank_soal?.judul
+                                  ? 'text-slate-600'
+                                  : 'text-rose-500'
+                              }`}
+                            />
+                          </div>
+                        </div>
+
+                        {isOPSOrPanitia && (
+                          <div className="flex items-center gap-1 shrink-0">
                             <button
                               onClick={() => {
                                 setFormData({
@@ -1723,102 +2456,27 @@ export default function CbtJadwalUjian() {
                                   status: j.status,
                                   acak_soal: j.acak_soal,
                                   acak_opsi: j.acak_opsi,
-                                  wajib_dijawab: j.wajib_dijawab,
-                                  mode_berkelanjutan: j.mode_berkelanjutan,
-                                  skema_konversi: j.skema_konversi,
+                                  wajib_dijawab: j.wajib_dijawab ?? null,
+                                  mode_berkelanjutan: j.mode_berkelanjutan ?? null,
+                                  skema_konversi: j.skema_konversi || null,
                                   menit_tombol_selesai_aktif: j.menit_tombol_selesai_aktif,
                                 });
                                 setIsModalOpen(true);
                               }}
-                              className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-primary hover:bg-blue-50 rounded-lg transition"
+                              className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-primary hover:bg-blue-50 rounded-lg transition cursor-pointer"
                             >
-                              <Edit3 size={13} /> Edit
+                              <Edit3 size={12} /> Edit
                             </button>
 
                             <button
                               onClick={() => handleDeleteJadwal(j.id)}
-                              className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50 rounded-lg transition"
+                              className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
                             >
-                              <Trash2 size={13} /> Hapus
+                              <Trash2 size={12} /> Hapus
                             </button>
                           </div>
-                        </div>
-                      ) : isDiampu ? (
-                        /* Skenario 2: Guru Mapel Diampu -> 2 Tombol 2 Tombol */
-                        <div className="space-y-1.5">
-                          {/* Baris 1: Soal Ujian (Kiri) & Daftar Nilai (Kanan) */}
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <button
-                              onClick={() => handleOpenSoalModal(j)}
-                              className="py-2 px-2 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
-                              title="Soal Ujian"
-                            >
-                              <BookOpen size={14} />
-                              <span>Soal Ujian</span>
-                            </button>
-
-                            <button
-                              onClick={() => navigate(`/cbt/nilai/${j.id}`)}
-                              className="py-2 px-2 bg-primary hover:bg-blue-900 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
-                              title="Daftar Nilai"
-                            >
-                              <Award size={14} />
-                              <span>Daftar Nilai</span>
-                            </button>
-                          </div>
-
-                          {/* Baris 2: Pengawas (Kiri) & Awasi (Kanan) */}
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <button
-                              onClick={() => handleOpenPengawasRuangModal(j)}
-                              className="py-2 px-2 bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
-                              title="Atur Pengawas Setiap Ruangan"
-                            >
-                              <UserCheck size={14} />
-                              <span>Pengawas</span>
-                            </button>
-
-                            {isDiawasi ? (
-                              <button
-                                onClick={() => handleOpenAwasiModal(j)}
-                                className="py-2 px-2 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
-                                title="Awasi Ujian"
-                              >
-                                <Video size={14} />
-                                <span>Awasi Ujian</span>
-                              </button>
-                            ) : (
-                              <div />
-                            )}
-                          </div>
-                        </div>
-                      ) : isDiawasi ? (
-                        /* Skenario 3: Guru Pengawas -> Nilai & Awasi */
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <button
-                            onClick={() => navigate(`/cbt/nilai/${j.id}`)}
-                            className="py-2 px-2 bg-primary hover:bg-blue-900 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
-                            title="Daftar Nilai"
-                          >
-                            <Award size={14} />
-                            <span>Daftar Nilai</span>
-                          </button>
-
-                          <button
-                            onClick={() => handleOpenAwasiModal(j)}
-                            className="py-2 px-2 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
-                            title="Awasi Ujian"
-                          >
-                            <Video size={14} />
-                            <span>Awasi Ujian</span>
-                          </button>
-                        </div>
-                      ) : (
-                        /* Guru Umum / Pengunjung Jadwal */
-                        <div className="text-center py-1 text-[11px] text-gray-400 font-medium">
-                          Readonly Jadwal Ujian
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -1827,9 +2485,11 @@ export default function CbtJadwalUjian() {
           </div>
         ))
       )}
+      </>
+      )}
 
-      {/* Widget Pemantauan Kelengkapan Soal Seluruh Mata Pelajaran Ujian (Diletakkan di Urutan Terakhir Halaman) */}
-      {statusKelengkapanSoalSemua && (
+      {/* Tab 2: Widget Pemantauan Kelengkapan Soal (Hanya tampil saat Tab Status Kelengkapan Soal aktif) */}
+      {activeMainTab === 'kelengkapan' && statusKelengkapanSoalSemua && (
         <div className="bg-white rounded-3xl p-6 border border-indigo-100 shadow-sm space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
             <div className="flex items-center gap-3">
@@ -1839,14 +2499,14 @@ export default function CbtJadwalUjian() {
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="text-base font-black text-gray-900">
-                    Status Kelengkapan Soal Seluruh Mata Pelajaran Ujian
+                    Status Kelengkapan Soal Mata Pelajaran Ujian
                   </h3>
                   <span className="text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
                     {statusKelengkapanSoalSemua.totalMapel} Mapel Terjadwal
                   </span>
                 </div>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Monitoring kesiapan paket bank soal per tingkat kelas (7, 8, 9) untuk seluruh mata pelajaran yang diujikan
+                  Monitoring kesiapan paket soal per tingkat kelas untuk mata pelajaran yang diujikan
                 </p>
               </div>
             </div>
@@ -1863,49 +2523,28 @@ export default function CbtJadwalUjian() {
             </div>
           </div>
 
-          {/* Filter Bar Pencarian Guru Pengampu & Mata Pelajaran */}
-          <div className="bg-slate-50/90 p-3.5 rounded-2xl border border-slate-200/80 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs font-extrabold text-slate-700 shrink-0">
-              <Filter size={15} className="text-indigo-600" />
-              <span>Filter Status Soal:</span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 max-w-2xl">
-              {/* Filter Guru Pengampu (Searchable Dropdown) */}
-              <SearchableSelect
-                placeholder="Semua Guru Pengampu"
-                searchPlaceholder="Ketik untuk mencari nama guru..."
-                icon={Users}
-                options={statusGuruFilterOptions}
-                value={filterStatusGuru}
-                onChange={setFilterStatusGuru}
+          {/* Pencarian Status Kelengkapan Soal (Tanpa Filter Dropdown) */}
+          <div className="bg-slate-50/90 p-3 rounded-2xl border border-slate-200/80">
+            <div className="relative flex items-center">
+              <Search size={15} className="absolute left-3.5 text-slate-400 pointer-events-none" />
+              <input
+                type="text"
+                value={searchStatusSoal}
+                onChange={(e) => setSearchStatusSoal(e.target.value)}
+                placeholder="Cari mata pelajaran, tingkat kelas, atau nama guru pengampu..."
+                className="w-full pl-9 pr-8 py-2 text-xs font-medium bg-white border border-slate-200 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
               />
-
-              {/* Filter Mata Pelajaran (Searchable Dropdown) */}
-              <SearchableSelect
-                placeholder="Semua Mata Pelajaran"
-                searchPlaceholder="Ketik untuk mencari mata pelajaran..."
-                icon={BookOpen}
-                options={statusMapelFilterOptions}
-                value={filterStatusMapel}
-                onChange={setFilterStatusMapel}
-              />
+              {searchStatusSoal && (
+                <button
+                  type="button"
+                  onClick={() => setSearchStatusSoal('')}
+                  className="absolute right-2.5 p-1 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-100 transition"
+                  title="Hapus pencarian"
+                >
+                  <X size={13} />
+                </button>
+              )}
             </div>
-
-            {/* Tombol Reset Filter */}
-            {(filterStatusGuru || filterStatusMapel) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setFilterStatusGuru('');
-                  setFilterStatusMapel('');
-                }}
-                className="px-3.5 py-2.5 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-2xs shrink-0 cursor-pointer"
-              >
-                <RotateCcw size={13} />
-                <span>Reset Filter</span>
-              </button>
-            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -1923,8 +2562,8 @@ export default function CbtJadwalUjian() {
 
               {filteredStatusSudahAda.length === 0 ? (
                 <div className="text-center py-8 border border-dashed border-gray-200 rounded-2xl text-xs text-gray-400">
-                  {filterStatusGuru || filterStatusMapel
-                    ? 'Tidak ada paket soal siap yang cocok dengan filter pencarian.'
+                  {searchStatusSoal
+                    ? 'Tidak ada paket soal siap yang cocok dengan kata kunci pencarian.'
                     : 'Belum ada paket soal yang selesai dibuat.'}
                 </div>
               ) : (
@@ -1948,9 +2587,6 @@ export default function CbtJadwalUjian() {
                               • Guru: {item.guruPengampuNama}
                             </span>
                           )}
-                          {item.pengawasNama && (
-                            <span className="text-indigo-600 font-semibold">• Pengawas: {item.pengawasNama}</span>
-                          )}
                         </div>
                       </div>
                       <div className="shrink-0 flex items-center gap-2">
@@ -1961,7 +2597,7 @@ export default function CbtJadwalUjian() {
                           type="button"
                           onClick={() => navigate(`/cbt/bank-soal?bankId=${item.bankId || ''}&mapelId=${item.mapelId}&tingkat=${item.tingkat}&jadwalId=${item.jadwalId}&jenisUjian=${encodeURIComponent(item.jenisUjian || 'PSTS')}`)}
                           className="p-1.5 text-gray-400 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition cursor-pointer"
-                          title="Lihat Bank Soal"
+                          title="Lihat Paket Soal"
                         >
                           <BookOpen size={14} />
                         </button>
@@ -1986,8 +2622,8 @@ export default function CbtJadwalUjian() {
 
               {filteredStatusBelumAda.length === 0 ? (
                 <div className="text-center py-8 border border-dashed border-emerald-200 rounded-2xl text-xs text-emerald-700 font-semibold bg-emerald-50/30">
-                  {filterStatusGuru || filterStatusMapel
-                    ? 'Tidak ada mata pelajaran belum ada soal yang cocok dengan filter pencarian.'
+                  {searchStatusSoal
+                    ? 'Tidak ada mata pelajaran belum ada soal yang cocok dengan kata kunci pencarian.'
                     : '🎉 Luar biasa! Seluruh mata pelajaran dan kelas telah memiliki butir soal lengkap.'}
                 </div>
               ) : (
@@ -2005,7 +2641,7 @@ export default function CbtJadwalUjian() {
                           <span className="text-xs font-bold text-gray-800">{item.mapelNama}</span>
                         </div>
                         <div className="text-[11px] text-rose-600 font-medium mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span>{item.bankJudul ? `Paket ada (${item.totalSoal} butir soal)` : 'Paket bank soal belum dibuat'}</span>
+                          <span>{item.bankJudul ? `Paket ada (${item.totalSoal} butir soal)` : 'Paket soal belum dibuat'}</span>
                           {item.guruPengampuNama && (
                             <span className="text-amber-700 font-semibold">
                               • Guru: {item.guruPengampuNama}
@@ -2031,6 +2667,213 @@ export default function CbtJadwalUjian() {
           </div>
         </div>
       )}
+
+      {/* Tab 3: Pengelolaan & Pemantauan Kisi-Kisi Ujian Siswa */}
+      {activeMainTab === 'kisi_kisi' && (
+        <div className="bg-white rounded-3xl p-6 border border-indigo-100 shadow-sm space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-gray-100 pb-4">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-[#ECEEFF] text-[#1E257F] flex items-center justify-center shadow-sm shrink-0">
+                <ClipboardList size={22} />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-black text-gray-900">
+                    Kisi-Kisi Ujian CBT untuk Siswa
+                  </h3>
+                  <span className="text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-indigo-50 text-[#1E257F] border border-indigo-200">
+                    {kisiKisiTabData.totalCount} Paket Siap Soal
+                  </span>
+                </div>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Susun kisi-kisi otomatis dari soal dengan AI, tinjau/edit manual, lalu terbitkan ke HP & Portal Web siswa (aman anti-bocor soal).
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+              <span className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">
+                ✓ {kisiKisiTabData.terbitCount} Terbit
+              </span>
+              <span className="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200">
+                {kisiKisiTabData.draftCount} Draf
+              </span>
+              <span className="px-3 py-1.5 rounded-xl bg-gray-100 text-gray-600 border border-gray-200">
+                {kisiKisiTabData.belumCount} Belum Dibuat
+              </span>
+            </div>
+          </div>
+
+          {/* Filter Status & Pencarian */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-slate-50/90 p-3 rounded-2xl border border-slate-200/80">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { key: 'semua', label: `Semua (${kisiKisiTabData.totalCount})` },
+                { key: 'published', label: `Terbit (${kisiKisiTabData.terbitCount})` },
+                { key: 'draft', label: `Draf (${kisiKisiTabData.draftCount})` },
+                { key: 'belum', label: `Belum Dibuat (${kisiKisiTabData.belumCount})` },
+              ].map((st) => (
+                <button
+                  key={st.key}
+                  type="button"
+                  onClick={() => setFilterKisiStatus(st.key)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    filterKisiStatus === st.key
+                      ? 'bg-[#1E257F] text-white shadow-sm'
+                      : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-100'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative flex items-center sm:w-72">
+              <Search size={15} className="absolute left-3.5 text-slate-400 pointer-events-none" />
+              <input
+                type="text"
+                value={searchKisiKisi}
+                onChange={(e) => setSearchKisiKisi(e.target.value)}
+                placeholder="Cari mapel, kelas, atau guru..."
+                className="w-full pl-9 pr-8 py-2 text-xs font-medium bg-white border border-slate-200 rounded-xl outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition"
+              />
+              {searchKisiKisi && (
+                <button
+                  type="button"
+                  onClick={() => setSearchKisiKisi('')}
+                  className="absolute right-2.5 p-1 text-slate-400 hover:text-slate-600 rounded-full"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {filteredKisiKisiList.length === 0 ? (
+            <div className="py-12 text-center rounded-2xl border border-dashed border-gray-200 bg-gray-50/50 space-y-1.5">
+              <p className="text-sm font-bold text-gray-600">
+                {kisiKisiTabData.totalCount === 0
+                  ? 'Belum ada paket soal yang terisi butir soal.'
+                  : 'Tidak ada kisi-kisi yang cocok dengan filter.'}
+              </p>
+              <p className="text-xs text-gray-400">
+                Buat butir soal terlebih dahulu di menu Paket Soal CBT, lalu susun kisi-kisinya di tab ini.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {filteredKisiKisiList.map((item) => (
+                <div
+                  key={item.bankId}
+                  className="p-4 rounded-2xl bg-white border border-gray-200 hover:border-indigo-300 shadow-sm flex flex-col justify-between gap-3 transition"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-[#ECEEFF] text-[#1E257F]">
+                          Kelas {item.tingkat}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                          {item.jenisUjian}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-gray-100 text-gray-700">
+                          {item.totalSoal} Soal
+                        </span>
+                      </div>
+
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                          item.kisiStatus === 'published'
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                            : item.kisiStatus === 'draft'
+                            ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                            : 'bg-gray-100 text-gray-500 border border-gray-200'
+                        }`}
+                      >
+                        {item.kisiStatus === 'published'
+                          ? '✓ Terbit ke Siswa'
+                          : item.kisiStatus === 'draft'
+                          ? 'Draf (Belum Tayang)'
+                          : 'Belum Ada Kisi-Kisi'}
+                      </span>
+                    </div>
+
+                    <h4 className="text-sm font-extrabold text-gray-900">
+                      {item.mapelNama}
+                    </h4>
+                    <p className="text-xs text-gray-500">
+                      {item.bank?.judul || item.bank?.kode_bank}
+                      {item.guruPengampuNama ? ` • Guru: ${item.guruPengampuNama}` : ''}
+                    </p>
+
+                    {item.kisiKisi && (
+                      <p className="text-[11px] text-gray-600 line-clamp-2 bg-gray-50 px-2.5 py-1.5 rounded-lg border border-gray-100">
+                        {item.kisiKisi.items?.length || 0} pokok bahasan
+                        {item.kisiKisi.ringkasan ? ` — ${item.kisiKisi.ringkasan}` : ''}
+                      </p>
+                    )}
+
+                    {item.isOutdated && (
+                      <p className="text-[11px] font-semibold text-amber-700 flex items-center gap-1">
+                        <AlertTriangle size={12} /> Jumlah soal berubah sejak kisi-kisi terakhir disusun.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="pt-2 border-t border-gray-100 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedBankForKisi(item.bank);
+                        setIsKisiModalOpen(true);
+                      }}
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer ${
+                        item.kisiStatus === 'belum'
+                          ? 'bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white'
+                          : 'bg-[#1E257F] hover:bg-blue-900 text-white'
+                      }`}
+                    >
+                      {item.kisiStatus === 'belum' ? <Sparkles size={14} /> : <ClipboardList size={14} />}
+                      <span>
+                        {item.kisiStatus === 'belum'
+                          ? 'Susun Kisi-Kisi AI'
+                          : 'Kelola / Edit Kisi-Kisi'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(
+                          `/cbt/bank-soal?bankId=${item.bankId}&mapelId=${item.mapelId || ''}&tingkat=${item.tingkat}&jadwalId=${item.jadwalId || ''}&jenisUjian=${encodeURIComponent(item.jenisUjian || 'PSTS')}`
+                        )
+                      }
+                      className="p-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-600 transition cursor-pointer"
+                      title="Buka Paket & Butir Soal"
+                    >
+                      <BookOpen size={15} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Modal Editor & Generator Kisi-Kisi */}
+      <CbtKisiKisiModal
+        isOpen={isKisiModalOpen}
+        onClose={() => setIsKisiModalOpen(false)}
+        bank={selectedBankForKisi}
+        canEdit={true}
+        onSaved={(updatedBank) => {
+          setBankSoalList((prev) =>
+            prev.map((b) => (Number(b.id) === Number(updatedBank.id) ? { ...b, ...updatedBank } : b))
+          );
+          setSelectedBankForKisi((prev) => (prev ? { ...prev, ...updatedBank } : prev));
+        }}
+      />
 
       {/* Modal Pengaturan Ujian CBT */}
       <CbtPengaturanUjianModal
@@ -2160,14 +3003,16 @@ export default function CbtJadwalUjian() {
         </div>
       )}
 
-      {/* Modal Pilih Kelas sebelum Masuk ke Soal Ujian (Sama seperti Mobile App) */}
+      {/* Modal Pilih Kelas sebelum Masuk ke Soal Ujian atau Daftar Nilai */}
       {isKelasModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in">
           <div className="bg-white rounded-2xl p-6 w-full max-w-md shadow-2xl animate-in zoom-in-95">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div className="flex items-center gap-2 text-primary font-bold">
-                <BookOpen size={20} />
-                <span>Pilih Kelas untuk Soal Ujian</span>
+                {targetKelasAction === 'nilai' ? <Award size={20} /> : <BookOpen size={20} />}
+                <span>
+                  {targetKelasAction === 'nilai' ? 'Pilih Kelas - Daftar Nilai' : 'Pilih Kelas - Paket Soal'}
+                </span>
               </div>
               <button
                 onClick={() => setIsKelasModalOpen(false)}
@@ -2187,7 +3032,7 @@ export default function CbtJadwalUjian() {
 
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1.5">
-                  Pilih Kelas yang Diampu / Dituju:
+                  Pilih Kelas Siswa:
                 </label>
                 <select
                   value={selectedKelasId}
@@ -2202,7 +3047,9 @@ export default function CbtJadwalUjian() {
                 </select>
               </div>
               <p className="text-[11px] text-gray-400">
-                Memilih kelas akan mengarahkan Anda ke pengelolaan bank soal & butir soal untuk kelas tersebut.
+                {targetKelasAction === 'nilai'
+                  ? 'Memilih kelas akan menampilkan leger daftar nilai dan hasil ujian siswa untuk kelas tersebut.'
+                  : `Memilih kelas akan mengarahkan ${getSapaanPegawai()} ke pengelolaan paket soal & butir soal untuk kelas tersebut.`}
               </p>
             </div>
 
@@ -2216,11 +3063,11 @@ export default function CbtJadwalUjian() {
               </button>
               <button
                 type="button"
-                onClick={handleConfirmKelasSoal}
+                onClick={handleConfirmKelasModal}
                 className="px-5 py-2 bg-primary hover:bg-blue-900 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center gap-1.5"
               >
-                <BookOpen size={14} />
-                <span>Lanjut ke Soal</span>
+                {targetKelasAction === 'nilai' ? <Award size={14} /> : <BookOpen size={14} />}
+                <span>{targetKelasAction === 'nilai' ? 'Lihat Daftar Nilai' : 'Lanjut ke Soal'}</span>
               </button>
             </div>
           </div>
@@ -2261,6 +3108,59 @@ export default function CbtJadwalUjian() {
                 </div>
               ) : (
                 <>
+                  {/* Checklist Kelas Peserta Ujian */}
+                  <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold text-[#1E257F]">
+                          Kelas Peserta Ujian ({selectedExamKelasNames.length}/{availableExamKelasNames.length} Kelas • {eligibleSiswaPesertaList.length} Siswa)
+                        </p>
+                        <p className="text-[11px] text-gray-500">
+                          Ceklis kelas yang mengikuti ujian. Kelas yang tidak diceklis tidak termasuk peserta ujian.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleToggleAllExamKelas(selectedExamKelasNames.length < availableExamKelasNames.length)
+                        }
+                        className="text-[11px] font-bold text-primary hover:underline shrink-0 cursor-pointer"
+                      >
+                        {selectedExamKelasNames.length < availableExamKelasNames.length ? 'Pilih Semua' : 'Kosongkan'}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {availableExamKelasNames.map((kName) => {
+                        const checked = selectedExamKelasNames.includes(kName);
+                        const kelasCount = siswaPesertaList.filter((s) => s.kelas === kName).length;
+                        return (
+                          <button
+                            key={kName}
+                            type="button"
+                            onClick={() => handleToggleExamKelas(kName)}
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                              checked
+                                ? 'bg-[#1E257F] text-white border-[#1E257F] shadow-2xs'
+                                : 'bg-white text-gray-500 border-gray-200 hover:border-gray-300'
+                            }`}
+                          >
+                            <span
+                              className={`w-3.5 h-3.5 rounded flex items-center justify-center text-[10px] ${
+                                checked ? 'bg-white text-[#1E257F]' : 'border border-gray-300'
+                              }`}
+                            >
+                              {checked && <Check size={10} strokeWidth={3} />}
+                            </span>
+                            <span>{kName}</span>
+                            <span className={`text-[10px] ${checked ? 'text-indigo-200' : 'text-gray-400'}`}>
+                              ({kelasCount})
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   {/* Mode Tabs */}
                   <div className="grid grid-cols-3 gap-2 bg-gray-100 p-1.5 rounded-xl text-xs font-bold">
                     <button
@@ -2322,11 +3222,13 @@ export default function CbtJadwalUjian() {
                           </button>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {kelasList.map((k) => {
-                            const count = siswaPesertaList.filter(
+                          {kelasList
+                            .filter((k) => selectedExamKelasNames.includes(k.nama_kelas))
+                            .map((k) => {
+                            const count = eligibleSiswaPesertaList.filter(
                               (s) => (s.kelas || '').toLowerCase() === (k.nama_kelas || '').toLowerCase()
                             ).length;
-                            const sampleSiswa = siswaPesertaList.find(
+                            const sampleSiswa = eligibleSiswaPesertaList.find(
                               (s) => (s.kelas || '').toLowerCase() === (k.nama_kelas || '').toLowerCase()
                             );
                             const rId = sampleSiswa
@@ -2519,7 +3421,7 @@ export default function CbtJadwalUjian() {
 
                       {/* Tabel Siswa dengan Checklist */}
                       {(() => {
-                        const filteredSiswa = siswaPesertaList.filter((s) => {
+                        const filteredSiswa = eligibleSiswaPesertaList.filter((s) => {
                           const matchKls =
                             filterKelasRuang === 'Semua' ||
                             (s.kelas || '').toLowerCase() === filterKelasRuang.toLowerCase();
@@ -2645,23 +3547,48 @@ export default function CbtJadwalUjian() {
             </div>
 
             {/* Footer Modal */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-4 border-t border-gray-100 bg-gray-50 rounded-b-2xl">
-              <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-gray-700 bg-blue-50/70 hover:bg-blue-100/70 px-3 py-1.5 rounded-xl border border-blue-200 transition">
-                <input
-                  type="checkbox"
-                  checked={applyToAllJadwal}
-                  onChange={(e) => setApplyToAllJadwal(e.target.checked)}
-                  className="w-4 h-4 text-primary rounded focus:ring-primary cursor-pointer"
-                />
-                <span>Terapkan ke <b>Semua Jadwal Ujian CBT</b> ({jadwalList.length} jadwal)</span>
-              </label>
+            <div className="flex flex-col gap-3 p-4 border-t border-gray-100 bg-gray-50 rounded-b-2xl">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-gray-700 bg-blue-50/70 hover:bg-blue-100/70 px-3 py-1.5 rounded-xl border border-blue-200 transition">
+                  <input
+                    type="checkbox"
+                    checked={applyToAllJadwal}
+                    onChange={(e) => setApplyToAllJadwal(e.target.checked)}
+                    className="w-4 h-4 text-primary rounded focus:ring-primary cursor-pointer"
+                  />
+                  <span>Terapkan ke <b>Semua Jadwal Ujian CBT</b> ({jadwalList.length} jadwal)</span>
+                </label>
 
-              <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenPrintRoomPicker('denah')}
+                    disabled={loadingRuangPeserta}
+                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition flex items-center gap-1.5 cursor-pointer"
+                    title="Pilih Ruangan untuk Cetak Denah Tempat Duduk (1 Ruang = 1 Lembar + Foto)"
+                  >
+                    <Printer size={14} />
+                    <span>Cetak Denah Duduk</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenPrintRoomPicker('kartu')}
+                    disabled={loadingRuangPeserta}
+                    className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-sm transition flex items-center gap-1.5 cursor-pointer"
+                    title="Pilih Ruangan untuk Cetak Kartu Tempel Meja"
+                  >
+                    <LayoutGrid size={14} />
+                    <span>Cetak Kartu Meja</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 justify-end border-t border-gray-200/70 pt-2.5">
                 <button
                   type="button"
                   onClick={() => setIsRuangPesertaModalOpen(false)}
                   disabled={savingRuangPeserta}
-                  className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-200 rounded-xl transition"
+                  className="px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-200 rounded-xl transition cursor-pointer"
                 >
                   Batal
                 </button>
@@ -2669,13 +3596,92 @@ export default function CbtJadwalUjian() {
                   type="button"
                   onClick={handleSavePengaturanRuang}
                   disabled={savingRuangPeserta}
-                  className="px-5 py-2 bg-primary hover:bg-blue-900 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center gap-1.5"
+                  className="px-5 py-2 bg-primary hover:bg-blue-900 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center gap-1.5 cursor-pointer"
                 >
                   {savingRuangPeserta ? 'Menyimpan...' : 'Simpan Alokasi Ruang'}
                 </button>
               </div>
             </div>
           </div>
+
+          {/* Pop-up Filter Ruangan untuk Cetak Denah Duduk / Kartu Meja (Per Ruang agar ringan) */}
+          {printRoomPickerDocType && (
+            <div className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+              <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-gray-200 overflow-hidden animate-in zoom-in-95">
+                <div
+                  className={`px-5 py-4 text-white flex items-center justify-between ${
+                    printRoomPickerDocType === 'denah' ? 'bg-emerald-700' : 'bg-amber-600'
+                  }`}
+                >
+                  <div>
+                    <h4 className="text-sm font-black flex items-center gap-2">
+                      {printRoomPickerDocType === 'denah' ? <Printer size={16} /> : <LayoutGrid size={16} />}
+                      <span>
+                        {printRoomPickerDocType === 'denah'
+                          ? 'Pilih Ruangan — Cetak Denah Duduk'
+                          : 'Pilih Ruangan — Cetak Kartu Meja'}
+                      </span>
+                    </h4>
+                    <p className="text-[11px] text-white/85 mt-0.5">
+                      Cetak dilakukan per ruangan agar lebih ringan dan cepat diproses.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPrintRoomPickerDocType(null)}
+                    className="p-1.5 rounded-lg hover:bg-white/15 transition cursor-pointer"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="p-4 max-h-[60vh] overflow-y-auto space-y-2">
+                  {printRoomPickerRooms.map((room) => {
+                    const isPrintingThis = printingRoomId === String(room.ruangId);
+                    return (
+                      <div
+                        key={room.ruangId}
+                        className="flex items-center justify-between gap-3 p-3 rounded-xl border border-gray-200 bg-gray-50/70 hover:bg-white hover:border-indigo-300 transition"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-gray-900 truncate flex items-center gap-1.5">
+                            <Building size={14} className="text-[#1E257F] shrink-0" />
+                            <span>{room.ruangNama}</span>
+                          </div>
+                          <p className="text-[11px] text-gray-500 mt-0.5">
+                            {room.seats.length} Peserta dialokasikan
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={Boolean(printingRoomId)}
+                          onClick={() => handlePrintRuangDocument(printRoomPickerDocType, room.ruangId)}
+                          className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white rounded-xl shadow-xs transition cursor-pointer disabled:opacity-50 ${
+                            printRoomPickerDocType === 'denah'
+                              ? 'bg-emerald-600 hover:bg-emerald-700'
+                              : 'bg-amber-600 hover:bg-amber-700'
+                          }`}
+                        >
+                          <Printer size={13} />
+                          <span>{isPrintingThis ? 'Menyiapkan...' : 'Cetak'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="px-4 py-3 bg-gray-50 border-t border-gray-200 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setPrintRoomPickerDocType(null)}
+                    className="px-4 py-2 text-xs font-bold text-gray-600 hover:bg-gray-200 rounded-xl transition cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -2907,7 +3913,7 @@ export default function CbtJadwalUjian() {
                   </select>
                 </div>
                 <p className="text-[11.5px] text-slate-500 mt-2">
-                  Anda akan masuk ke monitor pengawasan khusus ruangan ini sehingga sistem bekerja sangat ringan dan cepat.
+                  {getSapaanPegawai()} akan masuk ke monitor pengawasan khusus ruangan ini sehingga sistem bekerja sangat ringan dan cepat.
                 </p>
               </div>
             </div>

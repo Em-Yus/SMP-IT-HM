@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity, ActivityIndicator, Modal, ScrollView, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Search, ArrowLeft, X, Plus, Edit, Trash2, Save, Building } from 'lucide-react-native';
 import { router } from 'expo-router';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export type Ruang = {
   id?: number;
@@ -15,6 +17,7 @@ const DEFAULT_FORM: Ruang = {
 };
 
 export default function DataRuang() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [dataRuang, setDataRuang] = useState<Array<Ruang>>([]);
   const [filteredData, setFilteredData] = useState<Array<Ruang>>([]);
   const [loading, setLoading] = useState(true);
@@ -97,7 +100,7 @@ export default function DataRuang() {
     if (!selectedRuang) return;
     Alert.alert(
       "Hapus Data",
-      "Apakah Anda yakin ingin menghapus ruang ini?",
+      `Apakah ${getSapaanPegawai()} yakin ingin menghapus ruang ini?`,
       [
         { text: "Batal", style: "cancel" },
         {
@@ -187,7 +190,7 @@ export default function DataRuang() {
           <ActivityIndicator size="large" color="#2a2c87" />
         </View>
       ) : (
-        <FlatList
+        <FlatList refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
           data={filteredData}
           keyExtractor={(item) => item.id!.toString()}
           renderItem={renderItem}

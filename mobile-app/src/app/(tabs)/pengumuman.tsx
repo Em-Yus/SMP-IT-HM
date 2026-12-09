@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import {   View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity , DeviceEventEmitter , ToastAndroid, Platform } from 'react-native';
+import {   View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity , DeviceEventEmitter , ToastAndroid, Platform, RefreshControl } from 'react-native';
 import { supabase } from '../../../services/supabaseClient';
 import { Bell, ChevronLeft } from 'lucide-react-native';
 import { router } from 'expo-router';
 import * as Animatable from 'react-native-animatable';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isPengumumanVisibleForSiswa } from '../../utils/pengumumanHelper';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 export default function PengumumanScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [loading, setLoading] = useState(true);
   const [pengumumanData, setPengumumanData] = useState<any[]>([]);
 
@@ -69,7 +71,7 @@ export default function PengumumanScreen() {
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
         {loading ? (
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color="#f59e0b" />

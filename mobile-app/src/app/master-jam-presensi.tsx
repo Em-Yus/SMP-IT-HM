@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Modal, TextInput, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, Switch } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Modal, TextInput, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, Switch, RefreshControl } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import { Clock, Plus, X, Edit, Trash2, Save, ChevronLeft, CheckCircle, AlertCircle, RefreshCw } from 'lucide-react-native';
 import { router } from 'expo-router';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { getSapaanPegawai } from '../utils/sapaanHelper';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 type MasterOpsiForm = {
   id?: number;
@@ -23,6 +25,7 @@ const DEFAULT_FORM: MasterOpsiForm = {
 };
 
 export default function MasterJamPresensiScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [tableMissing, setTableMissing] = useState(false);
@@ -201,7 +204,7 @@ export default function MasterJamPresensiScreen() {
 
     Alert.alert(
       'Hapus Opsi?',
-      `Anda yakin ingin menghapus opsi "${item.tipe_hari}"?`,
+      `${getSapaanPegawai()} yakin ingin menghapus opsi "${item.tipe_hari}"?`,
       [
         { text: 'Batal', style: 'cancel' },
         {
@@ -235,7 +238,7 @@ export default function MasterJamPresensiScreen() {
         </TouchableOpacity>
       </View>
 
-      <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 40 }}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content} contentContainerStyle={{ paddingBottom: 40 }}>
         <Text style={styles.subdesc}>
           Atur aturan jam masuk & jam pulang presensi siswa secara terpusat untuk seluruh aplikasi web dan HP.
         </Text>
@@ -247,7 +250,7 @@ export default function MasterJamPresensiScreen() {
               <Text style={styles.warningTitle}>Tabel Belum Tersedia di Supabase</Text>
             </View>
             <Text style={styles.warningDesc}>
-              Silakan jalankan script SQL pembatas jam presensi (<Text style={{ fontWeight: 'bold' }}>setup_master_jam_presensi.sql</Text>) melalui menu SQL Editor Supabase Anda.
+              Silakan jalankan script SQL pembatas jam presensi (<Text style={{ fontWeight: 'bold' }}>setup_master_jam_presensi.sql</Text>) melalui menu SQL Editor Supabase {getSapaanPegawai()}.
             </Text>
           </View>
         )}

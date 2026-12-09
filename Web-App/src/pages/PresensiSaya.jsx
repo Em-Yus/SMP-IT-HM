@@ -270,7 +270,7 @@ export default function PresensiSaya() {
               <CheckSquare className="text-primary" /> Presensi Saya
             </h2>
             <p className="text-gray-500 text-sm mt-1">
-              Riwayat kehadiran Anda • Periode: <span className="font-semibold text-primary">{dateRange.label}</span>
+              Riwayat kehadiran kamu • Periode: <span className="font-semibold text-primary">{dateRange.label}</span>
             </p>
           </div>
 

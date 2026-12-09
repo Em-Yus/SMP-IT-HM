@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import {   View, Text, TextInput, StyleSheet, ScrollView, TouchableOpacity, Alert, Image, ActivityIndicator , DeviceEventEmitter , ToastAndroid, Platform } from 'react-native';
+import {   View, Text, TextInput, StyleSheet, ScrollView, TouchableOpacity, Alert, Image, ActivityIndicator , DeviceEventEmitter , ToastAndroid, Platform, RefreshControl } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Picker } from '@react-native-picker/picker';
 import * as ImagePicker from 'expo-image-picker';
@@ -7,8 +7,10 @@ import { supabase } from '../../services/supabaseClient';
 import { ArrowLeft, Send, Camera } from 'lucide-react-native';
 import { decode } from 'base64-arraybuffer';
 import CustomDatePicker from '../components/CustomDatePicker';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export default function PendaftaranScreen() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [kelasList, setKelasList] = useState<any[]>([]);
@@ -276,7 +278,7 @@ export default function PendaftaranScreen() {
         <View style={{ width: 24 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} contentContainerStyle={styles.scrollContent}>
         <View style={styles.introBox}>
           <Text style={styles.introTitle}>Formulir Pendaftaran Siswa</Text>
           <Text style={styles.introDesc}>Mohon isi data di bawah ini dengan benar dan lengkap sesuai dokumen asli.</Text>

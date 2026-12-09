@@ -207,7 +207,7 @@ export default function MainLayout() {
     }
 
     // Akses Keuangan: Bendahara, Kepala Sekolah, Operator, Admin
-    if (path === '/pengeluaran' || path === '/rekap-keuangan') {
+    if (path === '/pengeluaran' || path === '/rekap-keuangan' || path === '/cetak-surat-tagihan' || path === '/surat-tagihan') {
       const userSession = localStorage.getItem('user_guru');
       const userObj = userSession ? JSON.parse(userSession) : null;
       if (userObj?.role === 'admin') return true;

@@ -11,7 +11,8 @@ import {
   Alert,
   Modal,
   DeviceEventEmitter,
-  PanResponder
+  PanResponder,
+  RefreshControl,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
@@ -38,6 +39,8 @@ import {
   RotateCcw
 } from 'lucide-react-native';
 import { supabase } from '../../../services/supabaseClient';
+import { getSapaanPegawai } from '../../utils/sapaanHelper';
+import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 function MobileSignatureCanvas({
   onSave,
@@ -134,7 +137,7 @@ function MobileSignatureCanvas({
       {!hasDrawn && !currentPath && (
         <View style={styles.canvasPlaceholder} pointerEvents="none">
           <FileSignature size={22} color="#94a3b8" />
-          <Text style={styles.canvasPlaceholderText}>Goreskan tanda tangan Anda di sini</Text>
+          <Text style={styles.canvasPlaceholderText}>Goreskan tanda tangan {getSapaanPegawai()} di sini</Text>
         </View>
       )}
 
@@ -149,6 +152,7 @@ function MobileSignatureCanvas({
 }
 
 export default function UjianTataTertib() {
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh(() => fetchSop());
   const insets = useSafeAreaInsets();
 
   const [sopData, setSopData] = useState<any>(null);
@@ -362,7 +366,7 @@ export default function UjianTataTertib() {
     if (!tempSignature) {
       Alert.alert(
         'Tanda Tangan Kosong',
-        'Silakan goreskan tanda tangan Anda pada kanvas terlebih dahulu sebelum mengesahkan dokumen.'
+        `Silakan goreskan tanda tangan ${getSapaanPegawai()} pada kanvas terlebih dahulu sebelum mengesahkan dokumen.`
       );
       return;
     }
@@ -612,7 +616,7 @@ export default function UjianTataTertib() {
           <Text style={styles.loadingText}>Memuat Dokumen SOP Ujian...</Text>
         </View>
       ) : (
-        <ScrollView 
+        <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} 
           style={styles.content} 
           contentContainerStyle={[
             styles.scrollContent,
@@ -972,7 +976,7 @@ export default function UjianTataTertib() {
                     })}
                   </View>
                   <Text style={styles.inputHint}>
-                    Seluruh teks pada dokumen SOP & Tata Tertib akan otomatis menggunakan nama jenis ujian yang Anda pilih.
+                    Seluruh teks pada dokumen SOP & Tata Tertib akan otomatis menggunakan nama jenis ujian yang {getSapaanPegawai()} pilih.
                   </Text>
                 </View>
 
@@ -1013,7 +1017,7 @@ export default function UjianTataTertib() {
                     onDrawingChange={(drawing) => setIsDrawingOnCanvas(drawing)}
                   />
                   <Text style={styles.inputHint}>
-                    Gunakan jari Anda untuk membubuhkan tanda tangan resmi pada kotak kanvas di atas.
+                    Gunakan jari {getSapaanPegawai()} untuk membubuhkan tanda tangan resmi pada kotak kanvas di atas.
                   </Text>
                 </View>
               </ScrollView>

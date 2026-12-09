@@ -212,7 +212,7 @@ export default function PrestasiEkskulSiswa() {
               <div className="p-6">
                  {ekskulList.length === 0 ? (
                    <div className="text-center py-8 text-gray-500 text-sm italic">
-                     Anda belum terdaftar di ekstrakurikuler manapun pada periode ini.
+                     Kamu belum terdaftar di ekstrakurikuler manapun pada periode ini.
                    </div>
                  ) : (
                    <div className="space-y-3">
