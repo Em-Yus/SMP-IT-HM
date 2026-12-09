@@ -250,7 +250,7 @@ export default function MasterJamPresensiScreen() {
               <Text style={styles.warningTitle}>Tabel Belum Tersedia di Supabase</Text>
             </View>
             <Text style={styles.warningDesc}>
-              Silakan jalankan script SQL pembatas jam presensi (<Text style={{ fontWeight: 'bold' }}>setup_master_jam_presensi.sql</Text>) melalui menu SQL Editor Supabase {getSapaanPegawai()}.
+              Silakan jalankan script SQL pembatas jam presensi (<Text style={{ fontWeight: 'bold' }}>Backend/setup_master_jam_presensi.sql</Text>) melalui menu SQL Editor Supabase {getSapaanPegawai()}.
             </Text>
           </View>
         )}

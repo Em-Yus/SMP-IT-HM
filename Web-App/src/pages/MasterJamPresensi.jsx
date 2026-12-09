@@ -208,7 +208,7 @@ export default function MasterJamPresensi() {
           <div>
             <h3 className="text-amber-800 font-bold text-base">Tabel Master Jam Presensi Belum Dibuat di Database</h3>
             <p className="text-amber-700 text-sm mt-1">
-              Agar fitur manajemen jam presensi terpusat ini berfungsi, silakan jalankan script SQL yang tersedia pada file <code className="bg-amber-100 px-1 py-0.5 rounded font-mono font-bold">setup_master_jam_presensi.sql</code> di menu SQL Editor Supabase {getSapaanPegawai()}.
+              Agar fitur manajemen jam presensi terpusat ini berfungsi, silakan jalankan script SQL yang tersedia pada file <code className="bg-amber-100 px-1 py-0.5 rounded font-mono font-bold">Backend/setup_master_jam_presensi.sql</code> di menu SQL Editor Supabase {getSapaanPegawai()}.
             </p>
           </div>
         </div>

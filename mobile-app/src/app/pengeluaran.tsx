@@ -523,7 +523,7 @@ export default function PengeluaranScreen() {
             setTableNotExists(true);
             Alert.alert(
               'Tabel Belum Dibuat',
-              'Tabel tb_pengeluaran belum dibuat di Supabase. Silakan jalankan file setup_tb_pengeluaran.sql di Supabase SQL Editor.'
+              'Tabel tb_pengeluaran belum dibuat di Supabase. Silakan jalankan file Backend/setup_tb_pengeluaran.sql di Supabase SQL Editor.'
             );
             return;
           }
@@ -780,7 +780,7 @@ export default function PengeluaranScreen() {
             <View style={{ flex: 1 }}>
               <Text style={styles.warningTitle}>Tabel tb_pengeluaran Belum Dibuat</Text>
               <Text style={styles.warningText}>
-                Jalankan file setup_tb_pengeluaran.sql di Supabase SQL Editor untuk mengaktifkan pencatatan pengeluaran.
+                Jalankan file Backend/setup_tb_pengeluaran.sql di Supabase SQL Editor untuk mengaktifkan pencatatan pengeluaran.
               </Text>
             </View>
           </View>

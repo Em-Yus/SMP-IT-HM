@@ -1865,8 +1865,8 @@ export default function CbtLegerNilai() {
           </span>
         </div>
         <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm text-center">
-          <span className="text-xs font-bold text-amber-700 uppercase block">Belum Tuntas (&lt;{KKM})</span>
-          <span className="text-2xl font-black text-amber-600 mt-1 block">
+          <span className="text-xs font-bold text-rose-700 uppercase block">Belum Tuntas (&lt;{KKM})</span>
+          <span className="text-2xl font-black text-rose-600 mt-1 block">
             {sesiByScope.filter((s) => s.status_kelulusan === 'belum_tuntas').length}
           </span>
         </div>
@@ -2014,20 +2014,48 @@ export default function CbtLegerNilai() {
               ) : (
                 filteredAndSortedSesi.map((s, idx) => {
                   const isLulus = s.status_kelulusan === 'lulus';
+                  const isBelumTuntas = s.status_kelulusan === 'belum_tuntas';
+                  const isMengerjakan = s.status_kelulusan === 'mengerjakan';
+
+                  const rowBgClass = isLulus
+                    ? 'bg-emerald-50/80 hover:bg-emerald-100/70'
+                    : isBelumTuntas
+                      ? 'bg-rose-50/80 hover:bg-rose-100/70'
+                      : isMengerjakan
+                        ? 'bg-amber-50/80 hover:bg-amber-100/70'
+                        : 'bg-white hover:bg-gray-50/80';
+
+                  const cellBorderClass = isLulus
+                    ? 'border-b border-emerald-100'
+                    : isBelumTuntas
+                      ? 'border-b border-rose-100'
+                      : isMengerjakan
+                        ? 'border-b border-amber-100'
+                        : 'border-b border-gray-100';
 
                   return (
-                    <tr key={s.id} className="hover:bg-gray-50/80 transition">
-                      <td className="py-3 px-3 text-center text-gray-400 font-bold border-b border-gray-100">{idx + 1}</td>
-                      <td className="py-3 px-3 text-gray-600 font-mono border-b border-gray-100 whitespace-nowrap">{s.data_siswa?.nipd || '-'}</td>
-                      <td className="py-3 px-3 text-gray-500 font-mono border-b border-gray-100 whitespace-nowrap">{s.data_siswa?.nisn || '-'}</td>
-                      <td className="py-3 px-4 font-bold text-gray-900 border-b border-gray-100 whitespace-nowrap">
+                    <tr
+                      key={s.id}
+                      className={`${rowBgClass} transition`}
+                      style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+                    >
+                      <td className={`py-3 px-3 text-center text-gray-500 font-bold ${cellBorderClass}`}>{idx + 1}</td>
+                      <td className={`py-3 px-3 text-gray-700 font-mono ${cellBorderClass} whitespace-nowrap`}>{s.data_siswa?.nipd || '-'}</td>
+                      <td className={`py-3 px-3 text-gray-600 font-mono ${cellBorderClass} whitespace-nowrap`}>{s.data_siswa?.nisn || '-'}</td>
+                      <td className={`py-3 px-4 font-bold text-gray-900 ${cellBorderClass} whitespace-nowrap`}>
                         {s.data_siswa?.nama_lengkap || '-'}
                       </td>
-                      <td className="py-3 px-3 text-gray-700 font-semibold border-b border-gray-100 whitespace-nowrap">{s.kelas_nama}</td>
-                      <td className="py-3 px-3 text-gray-600 border-b border-gray-100 whitespace-nowrap">{s.ruang_nama}</td>
-                      <td className="py-3 px-3 text-center border-b border-gray-100">
+                      <td className={`py-3 px-3 text-gray-700 font-semibold ${cellBorderClass} whitespace-nowrap`}>{s.kelas_nama}</td>
+                      <td className={`py-3 px-3 text-gray-600 ${cellBorderClass} whitespace-nowrap`}>{s.ruang_nama}</td>
+                      <td className={`py-3 px-3 text-center ${cellBorderClass}`}>
                         {s.status === 'selesai' ? (
-                          <span className="px-2.5 py-1 bg-blue-50 text-primary font-black text-sm rounded-lg">
+                          <span
+                            className={`px-2.5 py-1 font-black text-sm rounded-lg border ${
+                              isLulus
+                                ? 'bg-white/90 text-emerald-700 border-emerald-200'
+                                : 'bg-white/90 text-rose-700 border-rose-200'
+                            }`}
+                          >
                             {s.nilai_akhir || 0}
                           </span>
                         ) : (
@@ -2036,7 +2064,7 @@ export default function CbtLegerNilai() {
                       </td>
 
                       {toggleRanking && (
-                        <td className="py-3 px-3 text-center border-b border-gray-100 whitespace-nowrap">
+                        <td className={`py-3 px-3 text-center ${cellBorderClass} whitespace-nowrap`}>
                           {s.peringkat_rombel !== null ? (
                             <span
                               className="font-extrabold text-xs text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200"
@@ -2051,7 +2079,7 @@ export default function CbtLegerNilai() {
                       )}
 
                       {showAngkatanRankCol && (
-                        <td className="py-3 px-3 text-center border-b border-gray-100 whitespace-nowrap">
+                        <td className={`py-3 px-3 text-center ${cellBorderClass} whitespace-nowrap`}>
                           {s.peringkat_angkatan !== null ? (
                             <span
                               className="font-extrabold text-xs text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-200"
@@ -2066,30 +2094,34 @@ export default function CbtLegerNilai() {
                       )}
 
                       {/* Kolom Keterangan */}
-                      <td className="py-3 px-3 text-center border-b border-gray-100 whitespace-nowrap">
+                      <td className={`py-3 px-3 text-center ${cellBorderClass} whitespace-nowrap`}>
                         {isLulus ? (
-                          <span className="px-2.5 py-1 bg-emerald-50 text-emerald-700 font-black rounded-lg text-[10px] uppercase tracking-wider">
+                          <span className="px-2.5 py-1 bg-emerald-100 text-emerald-800 border border-emerald-200 font-black rounded-lg text-[10px] uppercase tracking-wider">
                             LULUS
                           </span>
-                        ) : s.status === 'selesai' ? (
-                          <span className="px-2.5 py-1 bg-amber-50 text-amber-700 font-black rounded-lg text-[10px] uppercase tracking-wider">
+                        ) : isBelumTuntas ? (
+                          <span className="px-2.5 py-1 bg-rose-100 text-rose-800 border border-rose-200 font-black rounded-lg text-[10px] uppercase tracking-wider">
                             BELUM TUNTAS
                           </span>
+                        ) : isMengerjakan ? (
+                          <span className="px-2.5 py-1 bg-amber-100 text-amber-800 border border-amber-200 font-black rounded-lg text-[10px] uppercase tracking-wider">
+                            SEDANG UJIAN
+                          </span>
                         ) : (
-                          <span className="px-2.5 py-1 bg-slate-50 text-slate-600 font-black rounded-lg text-[10px] uppercase tracking-wider">
+                          <span className="px-2.5 py-1 bg-slate-100 text-slate-600 border border-slate-200 font-black rounded-lg text-[10px] uppercase tracking-wider">
                             BELUM UJIAN
                           </span>
                         )}
                       </td>
 
                       {/* Kolom Aksi Guru Mapel */}
-                      <td className="py-3 px-4 text-center border-b border-gray-100 whitespace-nowrap print:hidden">
+                      <td className={`py-3 px-4 text-center ${cellBorderClass} whitespace-nowrap print:hidden`}>
                         <div className="flex items-center justify-center gap-1.5">
                           {/* Tombol Tinjau Koreksi AI */}
                           <button
                             type="button"
                             onClick={() => openReviewModal(s)}
-                            className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-gray-700 font-semibold rounded-lg text-[11px] transition cursor-pointer"
+                            className="px-2.5 py-1 bg-white/90 hover:bg-white text-gray-700 border border-slate-200 font-semibold rounded-lg text-[11px] transition cursor-pointer shadow-2xs"
                             title="Tinjau & Koreksi Jawaban"
                           >
                             Tinjau AI
@@ -2547,6 +2579,15 @@ export default function CbtLegerNilai() {
           </div>
         </div>
       )}
+
+      <style>{`
+        @media print {
+          body {
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+        }
+      `}</style>
     </div>
   );
 }

@@ -1730,14 +1730,49 @@ export default function UjianNilai() {
             </View>
           ) : (
             filteredNilai.map((item, idx) => {
+              const KKM = 75;
               const isSelesai = item.status === 'selesai';
-              const isMengerjakan = item.status === 'mengerjakan';
+              const isMengerjakan = item.status === 'mengerjakan' || item.status === 'dijeda';
+              const isLulus = isSelesai && item.nilai_akhir !== null && Number(item.nilai_akhir) >= KKM;
+              const isBelumTuntas = isSelesai && !isLulus;
+
+              const cardStatusStyle = isLulus
+                ? { backgroundColor: '#ecfdf5', borderColor: '#a7f3d0' }
+                : isBelumTuntas
+                ? { backgroundColor: '#fff1f2', borderColor: '#fecdd3' }
+                : isMengerjakan
+                ? { backgroundColor: '#fffbeb', borderColor: '#fde68a' }
+                : { backgroundColor: '#ffffff', borderColor: '#e2e8f0' };
 
               return (
-                <View key={item.siswa_id} style={styles.nilaiCard}>
+                <View key={item.siswa_id} style={[styles.nilaiCard, cardStatusStyle]}>
                   <View style={styles.nilaiCardHeader}>
-                    <View style={styles.idxBadge}>
-                      <Text style={styles.idxBadgeText}>{idx + 1}</Text>
+                    <View
+                      style={[
+                        styles.idxBadge,
+                        isLulus
+                          ? { backgroundColor: '#d1fae5' }
+                          : isBelumTuntas
+                          ? { backgroundColor: '#ffe4e6' }
+                          : isMengerjakan
+                          ? { backgroundColor: '#fef3c7' }
+                          : null,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.idxBadgeText,
+                          isLulus
+                            ? { color: '#065f46' }
+                            : isBelumTuntas
+                            ? { color: '#9f1239' }
+                            : isMengerjakan
+                            ? { color: '#92400e' }
+                            : null,
+                        ]}
+                      >
+                        {idx + 1}
+                      </Text>
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.studentName}>{item.nama}</Text>
@@ -1784,25 +1819,51 @@ export default function UjianNilai() {
 
                     {/* Final Score Badge */}
                     {isSelesai && item.nilai_akhir !== null ? (
-                      <View style={styles.scoreBadge}>
-                        <Text style={styles.scoreBadgeText}>
-                          {Number(item.nilai_akhir).toFixed(1)}
+                      <View style={{ alignItems: 'flex-end', gap: 3 }}>
+                        <View
+                          style={[
+                            styles.scoreBadge,
+                            isLulus
+                              ? { backgroundColor: '#d1fae5', borderColor: '#6ee7b7' }
+                              : { backgroundColor: '#ffe4e6', borderColor: '#fda4af' },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.scoreBadgeText,
+                              { color: isLulus ? '#065f46' : '#be123c' },
+                            ]}
+                          >
+                            {Number(item.nilai_akhir).toFixed(1)}
+                          </Text>
+                        </View>
+                        <Text
+                          style={{
+                            fontSize: 9.5,
+                            fontWeight: '800',
+                            color: isLulus ? '#047857' : '#be123c',
+                            textTransform: 'uppercase',
+                          }}
+                        >
+                          {isLulus ? 'Lulus' : 'Belum Tuntas'}
                         </Text>
                       </View>
                     ) : (
                       <View
                         style={[
                           styles.statusBadge,
-                          isMengerjakan ? { backgroundColor: '#fef3c7' } : { backgroundColor: '#f1f5f9' }
+                          isMengerjakan
+                            ? { backgroundColor: '#fef3c7', borderWidth: 1, borderColor: '#fcd34d' }
+                            : { backgroundColor: '#f1f5f9', borderWidth: 1, borderColor: '#e2e8f0' }
                         ]}
                       >
                         <Text
                           style={[
                             styles.statusBadgeText,
-                            isMengerjakan ? { color: '#d97706' } : { color: '#94a3b8' }
+                            isMengerjakan ? { color: '#92400e' } : { color: '#64748b' }
                           ]}
                         >
-                          {isMengerjakan ? 'Sedang Ujian' : 'Belum Mulai'}
+                          {isMengerjakan ? 'Sedang Ujian' : 'Belum Ujian'}
                         </Text>
                       </View>
                     )}
@@ -1810,7 +1871,7 @@ export default function UjianNilai() {
 
                   {/* Sub breakdown: PG, Isian, Esai */}
                   {isSelesai && (
-                    <View style={styles.breakdownRow}>
+                    <View style={[styles.breakdownRow, { backgroundColor: 'rgba(255,255,255,0.78)' }]}>
                       <View style={styles.breakdownItem}>
                         <Text style={styles.breakdownLabel}>Skor PG</Text>
                         <Text style={styles.breakdownVal}>
@@ -1837,7 +1898,7 @@ export default function UjianNilai() {
                   {/* Tombol Tinjau AI & Koreksi */}
                   {(isSelesai || item.status === 'mengerjakan' || item.status === 'dijeda') && item.id && (
                     <TouchableOpacity
-                      style={styles.tinjauBtn}
+                      style={[styles.tinjauBtn, { backgroundColor: 'rgba(255,255,255,0.9)' }]}
                       onPress={() => openReviewModal(item)}
                     >
                       <Sparkles size={14} color="#3740A1" />

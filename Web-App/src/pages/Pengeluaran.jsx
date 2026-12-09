@@ -482,7 +482,7 @@ export default function Pengeluaran() {
           if (isMissingTableError(error)) {
             setTableNotExists(true);
             throw new Error(
-              'Tabel tb_pengeluaran belum dibuat di Supabase. Jalankan file setup_tb_pengeluaran.sql di Supabase SQL Editor.'
+              'Tabel tb_pengeluaran belum dibuat di Supabase. Jalankan file Backend/setup_tb_pengeluaran.sql di Supabase SQL Editor.'
             );
           }
           throw error;
@@ -656,7 +656,7 @@ export default function Pengeluaran() {
               </span>
               Tabel <code className="bg-amber-100 px-1.5 py-0.5 rounded font-mono font-bold">tb_pengeluaran</code> belum
               ditemukan di database. Jalankan script{' '}
-              <code className="bg-amber-100 px-1.5 py-0.5 rounded font-mono font-bold">setup_tb_pengeluaran.sql</code> di
+              <code className="bg-amber-100 px-1.5 py-0.5 rounded font-mono font-bold">Backend/setup_tb_pengeluaran.sql</code> di
               Supabase SQL Editor, lalu klik <strong>Refresh</strong>.
             </div>
           </div>
