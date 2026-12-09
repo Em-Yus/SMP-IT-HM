@@ -32,6 +32,7 @@ import {
   Clock,
   FileSpreadsheet,
   Sparkles,
+  RefreshCw,
   X,
   Save,
   Check,
@@ -154,8 +155,10 @@ export default function UjianNilai() {
   const [bulkAiProgressText, setBulkAiProgressText] = useState('');
   const [bankSkemaById, setBankSkemaById] = useState<Record<number, any>>({});
   const [isRecalculatingScores, setIsRecalculatingScores] = useState(false);
+  const [recalculatingStudentId, setRecalculatingStudentId] = useState<any>(null);
   const [isSkemaModalOpen, setIsSkemaModalOpen] = useState(false);
-  const [skemaModalMode, setSkemaModalMode] = useState<'recalc' | 'ai'>('recalc');
+  const [skemaModalMode, setSkemaModalMode] = useState<'recalc' | 'ai' | 'single'>('recalc');
+  const [singleRecalcTarget, setSingleRecalcTarget] = useState<any>(null);
   const [selectedRecalcScheme, setSelectedRecalcScheme] = useState<'bank' | 'asli' | 'kompres' | 'kkm'>('bank');
 
   useEffect(() => {
@@ -1405,6 +1408,183 @@ export default function UjianNilai() {
     }
   };
 
+  // Hitung Ulang Nilai khusus 1 siswa tertentu (remedial / konversi individual tanpa mengubah skema Bank Soal)
+  const handleRecalculateSingleStudentScore = async (
+    sesi: any,
+    chosenMode: 'bank' | 'asli' | 'kompres' | 'kkm'
+  ) => {
+    if (recalculatingStudentId || isRecalculatingScores || isBulkAiRegrading) return;
+    if (!sesi || sesi.status !== 'selesai' || !sesi.id || String(sesi.id).startsWith('draft_')) {
+      Alert.alert('Belum Selesai Ujian', 'Siswa ini belum menyelesaikan ujian sehingga nilainya belum dapat dihitung ulang.');
+      return;
+    }
+
+    setIsSkemaModalOpen(false);
+    setRecalculatingStudentId(sesi.id);
+    try {
+      const { data: sAns, error: ansErr } = await supabase
+        .from('cbt_jawaban_siswa')
+        .select('*')
+        .eq('sesi_id', sesi.id);
+      if (ansErr) throw ansErr;
+
+      const answers: any[] = sAns || [];
+      const ansBySoal = new Map<number, any>();
+      answers.forEach((a) => ansBySoal.set(Number(a.soal_id), a));
+
+      let resolvedBankId: number | null = null;
+      const answeredSoalIds = Array.from(
+        new Set(answers.map((a) => Number(a.soal_id)).filter((id) => !Number.isNaN(id) && id > 0))
+      );
+
+      if (answeredSoalIds.length > 0) {
+        const { data: sRows } = await supabase
+          .from('cbt_soal')
+          .select('id, bank_soal_id')
+          .in('id', answeredSoalIds.slice(0, 50));
+        const firstBank = (sRows || []).find((r: any) => r.bank_soal_id)?.bank_soal_id;
+        if (firstBank) resolvedBankId = Number(firstBank);
+      }
+
+      if (!resolvedBankId) {
+        const kelasStr = String(sesi.kelas || '');
+        const tingkatMatch = kelasStr.match(/\b([789])\b/) || kelasStr.match(/^(VII|VIII|IX)/i);
+        const tingkatMap: Record<string, string> = { VII: '7', VIII: '8', IX: '9' };
+        const tingkatSiswa = tingkatMatch
+          ? tingkatMap[String(tingkatMatch[1]).toUpperCase()] || String(tingkatMatch[1])
+          : '';
+        const matchedBank =
+          Object.values(bankSkemaById).find((b: any) => String(b.tingkat_kelas || '') === tingkatSiswa) ||
+          Object.values(bankSkemaById).find((b: any) => String(b.tingkat_kelas || '') === 'Semua') ||
+          null;
+        if (matchedBank?.id) resolvedBankId = Number(matchedBank.id);
+      }
+      if (!resolvedBankId && selectedJadwal?.bank_soal_id) {
+        resolvedBankId = Number(selectedJadwal.bank_soal_id);
+      }
+
+      let sSoals: any[] = [];
+      let freshBankSkema: any = null;
+      if (resolvedBankId) {
+        const [{ data: bankSoals }, { data: freshBank }] = await Promise.all([
+          supabase
+            .from('cbt_soal')
+            .select('*')
+            .eq('bank_soal_id', resolvedBankId)
+            .order('nomor_urut', { ascending: true })
+            .order('id', { ascending: true }),
+          supabase
+            .from('cbt_bank_soal')
+            .select('id, skema_konversi')
+            .eq('id', resolvedBankId)
+            .maybeSingle(),
+        ]);
+        sSoals = bankSoals || [];
+        freshBankSkema = freshBank?.skema_konversi || null;
+      }
+
+      if (sSoals.length === 0) {
+        throw new Error('Daftar soal ujian untuk siswa ini tidak ditemukan.');
+      }
+
+      let totalSkorPg = 0;
+      let maxBobotPg = 0;
+      let countPg = 0;
+      let totalSkorIsian = 0;
+      let maxBobotIsian = 0;
+      let countIsian = 0;
+      let totalSkorEsai = 0;
+      let maxBobotEsai = 0;
+      let countEsai = 0;
+
+      sSoals.forEach((soal: any) => {
+        const jenis = normalizeJenisSoal(soal.jenis_soal);
+        const bobot = parseFloat(soal.bobot_nilai || 1);
+        const existing = ansBySoal.get(Number(soal.id));
+
+        if (jenis === 'pg') {
+          countPg++;
+          maxBobotPg += bobot;
+          const userAns = String(existing?.jawaban_siswa || '').trim();
+          const isBenar =
+            typeof existing?.is_benar === 'boolean'
+              ? existing.is_benar
+              : userAns !== '' &&
+                userAns.toUpperCase() === String(soal.kunci_jawaban || '').trim().toUpperCase();
+          const pgScore =
+            existing?.skor_final_guru !== null && existing?.skor_final_guru !== undefined
+              ? parseFloat(existing.skor_final_guru)
+              : isBenar
+              ? bobot
+              : 0;
+          totalSkorPg += pgScore || 0;
+        } else {
+          const itemScore = parseFloat(existing?.skor_final_guru ?? existing?.skor_ai ?? 0) || 0;
+          if (jenis === 'isian') {
+            countIsian++;
+            maxBobotIsian += bobot;
+            totalSkorIsian += itemScore;
+          } else {
+            countEsai++;
+            maxBobotEsai += bobot;
+            totalSkorEsai += itemScore;
+          }
+        }
+      });
+
+      const activeScheme =
+        chosenMode === 'bank'
+          ? resolveCbtSkemaKonversi({
+              bankSkema: freshBankSkema,
+              jadwalBankSkema: selectedJadwal?.cbt_bank_soal?.skema_konversi,
+              jadwalSkema: selectedJadwal?.skema_konversi,
+            })
+          : chosenMode;
+
+      const scoreRes = calculateCbtFinalScore({
+        skorPg: totalSkorPg,
+        maxBobotPg,
+        countPg,
+        skorIsian: totalSkorIsian,
+        maxBobotIsian,
+        countIsian,
+        skorEsai: totalSkorEsai,
+        maxBobotEsai,
+        countEsai,
+        skemaKonversi: activeScheme,
+        kkm: 75,
+      });
+
+      const nilaiLama = sesi.nilai_akhir !== null && sesi.nilai_akhir !== undefined ? Number(sesi.nilai_akhir).toFixed(1) : '0';
+      const { error: updErr } = await supabase
+        .from('cbt_sesi_siswa')
+        .update({
+          skor_pg: totalSkorPg,
+          skor_isian: totalSkorIsian,
+          skor_esai: totalSkorEsai,
+          nilai_akhir: scoreRes.finalScore,
+        })
+        .eq('id', sesi.id);
+      if (updErr) throw updErr;
+
+      await fetchNilaiData(selectedJadwalId);
+      const appliedLabel =
+        chosenMode === 'bank'
+          ? `Sesuai Bank Soal (${SKEMA_KONVERSI_LABELS[activeScheme] || activeScheme})`
+          : SKEMA_KONVERSI_LABELS[chosenMode] || chosenMode;
+      Alert.alert(
+        'Nilai Siswa Diperbarui!',
+        `${sesi.nama}: ${nilaiLama} → ${scoreRes.finalScore} (${appliedLabel}).`
+      );
+    } catch (err: any) {
+      console.error('Error handleRecalculateSingleStudentScore:', err);
+      Alert.alert('Gagal Menghitung Ulang', err?.message || 'Terjadi kesalahan sistem.');
+    } finally {
+      setRecalculatingStudentId(null);
+      setSingleRecalcTarget(null);
+    }
+  };
+
   // Daftar opsi Filter Kelas (Per Angkatan khusus >1 rombel + Per Rombel)
   const rombelFilterOptions = useMemo(() => {
     return kelasList
@@ -1895,15 +2075,52 @@ export default function UjianNilai() {
                     </View>
                   )}
 
-                  {/* Tombol Tinjau AI & Koreksi */}
+                  {/* Tombol Aksi Guru Mapel: Tinjau AI & Hitung Ulang Nilai Per Siswa */}
                   {(isSelesai || item.status === 'mengerjakan' || item.status === 'dijeda') && item.id && (
-                    <TouchableOpacity
-                      style={[styles.tinjauBtn, { backgroundColor: 'rgba(255,255,255,0.9)' }]}
-                      onPress={() => openReviewModal(item)}
-                    >
-                      <Sparkles size={14} color="#3740A1" />
-                      <Text style={styles.tinjauBtnText}>Tinjau AI & Koreksi</Text>
-                    </TouchableOpacity>
+                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                      <TouchableOpacity
+                        style={[styles.tinjauBtn, { flex: 1, marginTop: 0, backgroundColor: 'rgba(255,255,255,0.9)' }]}
+                        onPress={() => openReviewModal(item)}
+                      >
+                        <Sparkles size={14} color="#3740A1" />
+                        <Text style={styles.tinjauBtnText}>Tinjau AI</Text>
+                      </TouchableOpacity>
+
+                      {isSelesai && !String(item.id).startsWith('draft_') && (
+                        <TouchableOpacity
+                          style={[
+                            styles.tinjauBtn,
+                            {
+                              flex: 1,
+                              marginTop: 0,
+                              backgroundColor: '#eff6ff',
+                              borderColor: '#bfdbfe',
+                              opacity: recalculatingStudentId === item.id ? 0.6 : 1,
+                            },
+                          ]}
+                          disabled={
+                            recalculatingStudentId === item.id ||
+                            isRecalculatingScores ||
+                            isBulkAiRegrading
+                          }
+                          onPress={() => {
+                            setSingleRecalcTarget(item);
+                            setSkemaModalMode('single');
+                            setSelectedRecalcScheme('bank');
+                            setIsSkemaModalOpen(true);
+                          }}
+                        >
+                          {recalculatingStudentId === item.id ? (
+                            <ActivityIndicator size="small" color="#1d4ed8" />
+                          ) : (
+                            <RefreshCw size={13} color="#1d4ed8" />
+                          )}
+                          <Text style={[styles.tinjauBtnText, { color: '#1d4ed8' }]}>
+                            {recalculatingStudentId === item.id ? 'Menghitung...' : 'Hitung Ulang'}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
                   )}
                 </View>
               );
@@ -2485,6 +2702,8 @@ export default function UjianNilai() {
             <Text style={{ fontSize: 16, fontWeight: '800', color: '#0f172a' }}>
               {skemaModalMode === 'ai'
                 ? 'Koreksi AI Massal & Skema Nilai'
+                : skemaModalMode === 'single'
+                ? 'Hitung Ulang Nilai Siswa'
                 : 'Terapkan Skema & Hitung Ulang Nilai'}
             </Text>
             <View
@@ -2497,12 +2716,16 @@ export default function UjianNilai() {
               }}
             >
               <Text style={{ fontSize: 11.5, fontWeight: '700', color: skemaModalMode === 'ai' ? '#312e81' : '#1e3a8a' }}>
-                Cakupan: {getActiveKelasFilterLabel()} ({finishedInScopeCount} siswa selesai)
+                {skemaModalMode === 'single'
+                  ? `Siswa: ${singleRecalcTarget?.nama || '-'} (${singleRecalcTarget?.kelas || '-'}) • Nilai saat ini: ${singleRecalcTarget?.nilai_akhir !== null && singleRecalcTarget?.nilai_akhir !== undefined ? Number(singleRecalcTarget.nilai_akhir).toFixed(1) : '0'}`
+                  : `Cakupan: ${getActiveKelasFilterLabel()} (${finishedInScopeCount} siswa selesai)`}
               </Text>
             </View>
             <Text style={{ fontSize: 12, color: '#475569', lineHeight: 18 }}>
               {skemaModalMode === 'ai'
                 ? 'AI Semantik akan menilai ulang Jawaban Singkat & Esai sesuai filter kelas aktif (skor manual guru tetap aman), lalu menerapkan skema nilai berikut:'
+                : skemaModalMode === 'single'
+                ? 'Hitung ulang Nilai Akhir khusus untuk siswa ini saja (mis. pasca remedial) tanpa mengubah skema Bank Soal maupun nilai siswa lain.'
                 : 'Hitung ulang Nilai Akhir siswa selesai sesuai filter kelas aktif tanpa memanggil ulang AI dan tanpa mengubah koreksi manual guru.'}
             </Text>
 
@@ -2556,6 +2779,8 @@ export default function UjianNilai() {
                         matchesKelasFilter(s, selectedKelasFilter)
                     );
                     runBulkRegradeAllWithAI(targetFinished, selectedRecalcScheme);
+                  } else if (skemaModalMode === 'single') {
+                    handleRecalculateSingleStudentScore(singleRecalcTarget, selectedRecalcScheme);
                   } else {
                     handleRecalculateScoresByScheme(selectedRecalcScheme);
                   }

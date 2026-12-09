@@ -82,6 +82,7 @@ export default function CbtLegerNilai() {
   const [ruangList, setRuangList] = useState([]);
   const [bankSkemaById, setBankSkemaById] = useState({});
   const [isRecalculatingScores, setIsRecalculatingScores] = useState(false);
+  const [recalculatingStudentId, setRecalculatingStudentId] = useState(null);
 
   const [activeTab, setActiveTab] = useState('leger'); // 'leger' | 'analisis'
   const [loading, setLoading] = useState(true);
@@ -1587,6 +1588,231 @@ export default function CbtLegerNilai() {
     }
   };
 
+  // Hitung Ulang Nilai untuk 1 siswa tertentu (mis. pasca remedial) tanpa mengubah skema Bank Soal siswa lain
+  const handleRecalculateSingleStudentScore = async (sesi) => {
+    if (recalculatingStudentId || isRecalculatingScores || isBulkAiRegrading) return;
+    if (!sesi || sesi.status !== 'selesai' || !sesi.id || String(sesi.id).startsWith('draft_')) {
+      Swal.fire(
+        'Belum Selesai Ujian',
+        'Siswa ini belum menyelesaikan ujian sehingga nilainya belum dapat dihitung ulang.',
+        'info'
+      );
+      return;
+    }
+
+    const namaSiswa = sesi.data_siswa?.nama_lengkap || sesi.data_siswa?.nama || 'Siswa';
+    const kelasSiswa = sesi.kelas_nama || sesi.data_siswa?.kelas || '-';
+    const nilaiLama = sesi.nilai_akhir ?? 0;
+
+    const kelasStr = String(kelasSiswa || '');
+    const tingkatMatch = kelasStr.match(/\b([789])\b/) || kelasStr.match(/^(VII|VIII|IX)/i);
+    const tingkatMap = { VII: '7', VIII: '8', IX: '9' };
+    const tingkatSiswa = tingkatMatch
+      ? tingkatMap[String(tingkatMatch[1]).toUpperCase()] || String(tingkatMatch[1])
+      : '';
+    const matchedBankPreview =
+      Object.values(bankSkemaById).find((b) => String(b.tingkat_kelas || '') === tingkatSiswa) ||
+      Object.values(bankSkemaById).find((b) => String(b.tingkat_kelas || '') === 'Semua') ||
+      null;
+    const activeBankScheme = resolveCbtSkemaKonversi({
+      bankSkema: matchedBankPreview?.skema_konversi,
+      jadwalBankSkema: jadwal?.cbt_bank_soal?.skema_konversi,
+      jadwalSkema: jadwal?.skema_konversi,
+    });
+    const activeBankLabel = SKEMA_KONVERSI_LABELS[activeBankScheme] || activeBankScheme;
+
+    const { value: chosenScheme, isConfirmed } = await Swal.fire({
+      title: 'Hitung Ulang Nilai Siswa',
+      html: `
+        <div class="text-left text-xs text-gray-600 space-y-3">
+          <div class="bg-blue-50 border border-blue-200 rounded-xl p-2.5 text-blue-900">
+            Siswa: <b>${namaSiswa}</b> (${kelasSiswa})<br/>
+            Nilai saat ini: <b>${nilaiLama}</b> &bull; Skema Bank Soal: <b>${activeBankLabel}</b>
+          </div>
+          <p>
+            Menghitung ulang <b>Nilai Akhir khusus siswa ini saja</b> (misalnya penyesuaian pasca remedial) tanpa mengulang koreksi AI, tanpa mengubah nilai manual guru, dan tanpa mengubah skema nilai siswa lain.
+          </p>
+          <div>
+            <label for="swal-single-skema-konversi" class="block font-bold text-gray-800 mb-1">Pilih Skema Konversi:</label>
+            <select id="swal-single-skema-konversi" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs font-semibold bg-white">
+              <option value="bank">Sesuai Pengaturan Bank Soal (${activeBankLabel})</option>
+              <option value="asli">Nilai Asli (Skala Murni 0–100)</option>
+              <option value="kompres">Kompres (Rentang 65–100 / KKM - 10 s.d. 100)</option>
+              <option value="kkm">Di atas KKM (Rentang 75–100 / Semua Tuntas)</option>
+            </select>
+          </div>
+        </div>
+      `,
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonText: 'Hitung Ulang',
+      cancelButtonText: 'Batal',
+      confirmButtonColor: '#2563eb',
+      preConfirm: () => {
+        const el = document.getElementById('swal-single-skema-konversi');
+        return el ? el.value : 'bank';
+      },
+    });
+
+    if (!isConfirmed || !chosenScheme) return;
+
+    setRecalculatingStudentId(sesi.id);
+    try {
+      const { data: sAns, error: ansErr } = await supabase
+        .from('cbt_jawaban_siswa')
+        .select('*')
+        .eq('sesi_id', sesi.id);
+      if (ansErr) throw ansErr;
+
+      const answers = sAns || [];
+      const ansBySoal = new Map();
+      answers.forEach((a) => ansBySoal.set(Number(a.soal_id), a));
+
+      let resolvedBankId = null;
+      const answeredSoalIds = Array.from(
+        new Set(answers.map((a) => Number(a.soal_id)).filter((id) => !Number.isNaN(id) && id > 0))
+      );
+
+      if (answeredSoalIds.length > 0) {
+        const { data: sRows } = await supabase
+          .from('cbt_soal')
+          .select('id, bank_soal_id')
+          .in('id', answeredSoalIds.slice(0, 50));
+        const firstBank = (sRows || []).find((r) => r.bank_soal_id)?.bank_soal_id;
+        if (firstBank) resolvedBankId = Number(firstBank);
+      }
+
+      if (!resolvedBankId && matchedBankPreview?.id) {
+        resolvedBankId = Number(matchedBankPreview.id);
+      }
+      if (!resolvedBankId && jadwal?.bank_soal_id) {
+        resolvedBankId = Number(jadwal.bank_soal_id);
+      }
+
+      let sSoals = soalList || [];
+      let freshBankSkema = matchedBankPreview?.skema_konversi || null;
+
+      if (resolvedBankId) {
+        const [{ data: bankSoals }, { data: freshBank }] = await Promise.all([
+          supabase
+            .from('cbt_soal')
+            .select('*')
+            .eq('bank_soal_id', resolvedBankId)
+            .order('nomor_urut', { ascending: true })
+            .order('id', { ascending: true }),
+          supabase
+            .from('cbt_bank_soal')
+            .select('id, skema_konversi')
+            .eq('id', resolvedBankId)
+            .maybeSingle(),
+        ]);
+        if (bankSoals && bankSoals.length > 0) sSoals = bankSoals;
+        if (freshBank?.skema_konversi) freshBankSkema = freshBank.skema_konversi;
+      }
+
+      if (sSoals.length === 0) {
+        throw new Error('Daftar soal ujian untuk siswa ini tidak ditemukan.');
+      }
+
+      let totalSkorPG = 0;
+      let maxBobotPG = 0;
+      let countPG = 0;
+      let totalSkorIsian = 0;
+      let maxBobotIsian = 0;
+      let countIsian = 0;
+      let totalSkorEsai = 0;
+      let maxBobotEsai = 0;
+      let countEsai = 0;
+
+      sSoals.forEach((soal) => {
+        const jenis = normalizeJenisSoal(soal.jenis_soal);
+        const bobot = parseFloat(soal.bobot_nilai || 1);
+        const existing = ansBySoal.get(Number(soal.id));
+
+        if (jenis === 'pg') {
+          countPG++;
+          maxBobotPG += bobot;
+          const userAns = String(existing?.jawaban_siswa || '').trim();
+          const isBenar =
+            typeof existing?.is_benar === 'boolean'
+              ? existing.is_benar
+              : userAns !== '' &&
+                userAns.toUpperCase() === String(soal.kunci_jawaban || '').trim().toUpperCase();
+          const pgScore =
+            existing?.skor_final_guru !== null && existing?.skor_final_guru !== undefined
+              ? parseFloat(existing.skor_final_guru)
+              : isBenar
+                ? bobot
+                : 0;
+          totalSkorPG += pgScore || 0;
+        } else {
+          const itemScore = parseFloat(existing?.skor_final_guru ?? existing?.skor_ai ?? 0) || 0;
+          if (jenis === 'isian') {
+            countIsian++;
+            maxBobotIsian += bobot;
+            totalSkorIsian += itemScore;
+          } else {
+            countEsai++;
+            maxBobotEsai += bobot;
+            totalSkorEsai += itemScore;
+          }
+        }
+      });
+
+      const activeScheme =
+        chosenScheme === 'bank'
+          ? resolveCbtSkemaKonversi({
+              bankSkema: freshBankSkema,
+              jadwalBankSkema: jadwal?.cbt_bank_soal?.skema_konversi,
+              jadwalSkema: jadwal?.skema_konversi,
+            })
+          : chosenScheme;
+
+      const scoreRes = calculateCbtFinalScore({
+        skorPg: totalSkorPG,
+        maxBobotPg: maxBobotPG,
+        countPg: countPG,
+        skorIsian: totalSkorIsian,
+        maxBobotIsian: maxBobotIsian,
+        countIsian: countIsian,
+        skorEsai: totalSkorEsai,
+        maxBobotEsai: maxBobotEsai,
+        countEsai: countEsai,
+        skemaKonversi: activeScheme,
+        kkm: KKM,
+      });
+
+      const { error: updErr } = await supabase
+        .from('cbt_sesi_siswa')
+        .update({
+          skor_pg: totalSkorPG,
+          skor_isian: totalSkorIsian,
+          skor_esai: totalSkorEsai,
+          nilai_akhir: scoreRes.finalScore,
+        })
+        .eq('id', sesi.id);
+      if (updErr) throw updErr;
+
+      await fetchLegerData();
+      const appliedLabel =
+        chosenScheme === 'bank'
+          ? `Sesuai Bank Soal (${SKEMA_KONVERSI_LABELS[activeScheme] || activeScheme})`
+          : SKEMA_KONVERSI_LABELS[chosenScheme] || chosenScheme;
+      Swal.fire({
+        icon: 'success',
+        title: 'Nilai Siswa Diperbarui!',
+        text: `${namaSiswa}: ${nilaiLama} → ${scoreRes.finalScore} (${appliedLabel}).`,
+        timer: 2400,
+        showConfirmButton: false,
+      });
+    } catch (err) {
+      console.error('Error handleRecalculateSingleStudentScore:', err);
+      Swal.fire('Gagal Menghitung Ulang', err?.message || 'Terjadi kesalahan sistem.', 'error');
+    } finally {
+      setRecalculatingStudentId(null);
+    }
+  };
+
   const parseOptions = (raw) => {
     if (!raw) return [];
     let parsed = raw;
@@ -2125,6 +2351,34 @@ export default function CbtLegerNilai() {
                             title="Tinjau & Koreksi Jawaban"
                           >
                             Tinjau AI
+                          </button>
+
+                          {/* Tombol Hitung Ulang Nilai Per Siswa (Remedial / Konversi Individual) */}
+                          <button
+                            type="button"
+                            onClick={() => handleRecalculateSingleStudentScore(s)}
+                            disabled={
+                              s.status !== 'selesai' ||
+                              !s.id ||
+                              String(s.id).startsWith('draft_') ||
+                              recalculatingStudentId === s.id ||
+                              isRecalculatingScores ||
+                              isBulkAiRegrading
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-semibold rounded-lg text-[11px] transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-2xs"
+                            title={
+                              s.status === 'selesai'
+                                ? 'Hitung ulang & pilih skema konversi khusus untuk siswa ini'
+                                : 'Siswa belum menyelesaikan ujian'
+                            }
+                          >
+                            <RefreshCw
+                              size={11}
+                              className={recalculatingStudentId === s.id ? 'animate-spin' : ''}
+                            />
+                            <span>
+                              {recalculatingStudentId === s.id ? 'Menghitung...' : 'Hitung Ulang'}
+                            </span>
                           </button>
                         </div>
                       </td>
