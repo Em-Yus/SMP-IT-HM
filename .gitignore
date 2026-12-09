@@ -10,23 +10,14 @@ build/
 # Node modules
 node_modules/
 
+# Android binaries
 *.apk
 
-*.apk
-
+# Secrets & environment variables
 *firebase-adminsdk*.json
 .env
 
-*firebase-adminsdk*.json
-.env
-
-*firebase-adminsdk*.json
-.env
-
-*firebase-adminsdk*.json
-.env
-
-*firebase-adminsdk*.json
-.env
-
-*.apk
+# Local AI agent skills & working documents
+.agents/
+skills-lock.json
+Konsep SIAKAD SMP IT HM/
