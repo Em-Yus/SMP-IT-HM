@@ -172,7 +172,7 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-5 sm:px-6 flex justify-between items-center">
           <a href="#" className="flex items-center gap-3 group">
             <img
-              src="/icons/icon-192.png?v=2"
+              src="/icons/smpithm-logo-192.png"
               alt="Logo SMP IT Hidayatul Mubtadi-ien"
               className="w-11 h-11 object-contain landing-logo-drop transition-transform duration-300 group-hover:scale-105"
             />
@@ -656,7 +656,7 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-5 sm:px-6">
           <div className="flex items-center gap-3.5 pb-8 mb-8 border-b border-white/15">
             <img
-              src="/icons/icon-192.png?v=2"
+              src="/icons/smpithm-logo-192.png"
               alt="Logo SMP IT Hidayatul Mubtadi-ien"
               className="w-12 h-12 object-contain landing-logo-drop shrink-0"
             />

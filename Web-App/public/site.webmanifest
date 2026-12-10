@@ -1,0 +1,67 @@
+{
+  "id": "/login-guru?app=smpithm-v2",
+  "name": "SIAKAD SMP IT Hidayatul Mubtadi-ien",
+  "short_name": "SIAKAD SMP IT HM",
+  "description": "Sistem Informasi Akademik & Ujian CBT SMP IT Hidayatul Mubtadi-ien",
+  "lang": "id",
+  "start_url": "/login-guru?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#F8F9FA",
+  "theme_color": "#1E257F",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/smpithm-logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/smpithm-logo-256.png",
+      "sizes": "256x256",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/smpithm-logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/smpithm-logo-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Login Pegawai / Guru",
+      "short_name": "Login Guru",
+      "url": "/login-guru",
+      "icons": [
+        {
+          "src": "/icons/smpithm-logo-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Login Portal Siswa",
+      "short_name": "Login Siswa",
+      "url": "/login-siswa",
+      "icons": [
+        {
+          "src": "/icons/smpithm-logo-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}

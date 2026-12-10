@@ -225,7 +225,7 @@ export default function DownloadAplikasi() {
               <ArrowLeft size={20} />
             </Link>
             <img
-              src="/icons/icon-192.png?v=2"
+              src="/icons/smpithm-logo-192.png"
               alt="Logo SMP IT Hidayatul Mubtadi-ien"
               className="w-9 h-9 object-contain shrink-0"
             />
@@ -261,7 +261,7 @@ export default function DownloadAplikasi() {
         <section className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6 sm:p-8 flex flex-col sm:flex-row items-center gap-6">
           <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-[#F8F9FA] border border-gray-200 flex items-center justify-center p-3 shrink-0 shadow-2xs">
             <img
-              src="/icons/icon-512.png?v=2"
+              src="/icons/smpithm-logo-512.png"
               alt="Logo Original SMP IT Hidayatul Mubtadi-ien"
               className="w-full h-full object-contain"
             />

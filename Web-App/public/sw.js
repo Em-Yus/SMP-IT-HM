@@ -1,14 +1,15 @@
 /* Service Worker PWA SIAKAD & CBT SMP IT Hidayatul Mubtadi-ien
  * Strategi aman CBT:
  * - Tidak pernah meng-cache API Supabase, Realtime, LiveKit, /api/*, /.netlify/*, maupun berkas .apk.
- * - Navigasi halaman selalu Network-First agar pembaruan Netlify langsung aktif dan data ujian tidak basi.
+ * - Navigasi halaman & ikon PWA selalu Network-First agar pembaruan Netlify & ikon langsung aktif.
  */
 
-const CACHE_NAME = 'smpithm-pwa-shell-v2';
+const CACHE_NAME = 'smpithm-pwa-shell-v3';
 const SHELL_ASSETS = [
-  '/manifest.webmanifest',
-  '/icons/icon-192.png?v=2',
-  '/icons/icon-512.png?v=2',
+  '/site.webmanifest',
+  '/icons/smpithm-logo-192.png',
+  '/icons/smpithm-logo-256.png',
+  '/icons/smpithm-logo-512.png',
 ];
 
 const OFFLINE_HTML = `<!doctype html>
@@ -59,7 +60,7 @@ const OFFLINE_HTML = `<!doctype html>
 </head>
 <body>
   <div class="card">
-    <img src="/icons/icon-192.png?v=2" alt="Logo SMP IT HM" />
+    <img src="/icons/smpithm-logo-192.png" alt="Logo SMP IT HM" />
     <h1>Koneksi Internet Terputus</h1>
     <p>Pastikan perangkat terhubung ke internet atau jaringan sekolah untuk mengakses SIAKAD &amp; Ujian CBT SMP IT Hidayatul Mubtadi-ien.</p>
     <button type="button" onclick="window.location.reload()">Muat Ulang Halaman</button>
@@ -93,10 +94,8 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Abaikan origin eksternal (Supabase, LiveKit, Google Fonts, CDN) agar tidak mengganggu CBT/Realtime
   if (url.origin !== self.location.origin) return;
 
-  // Abaikan endpoint API, Netlify Functions, dan berkas installer APK berukuran besar
   if (
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/.netlify/') ||
@@ -105,7 +104,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigasi dokumen: selalu Network-First, fallback halaman offline ramah jika jaringan putus
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request).catch(
@@ -119,8 +117,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Ikon PWA & font lokal: cache-first aman dengan pembaruan latar belakang
-  if (url.pathname.startsWith('/icons/') || url.pathname.startsWith('/fonts/')) {
+  // Ikon PWA: Network-First agar pembaruan ikon tidak pernah tertahan cache lama
+  if (url.pathname.startsWith('/icons/')) {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Font lokal: cache-first dengan pembaruan latar belakang
+  if (url.pathname.startsWith('/fonts/')) {
     event.respondWith(
       caches.match(request).then((cached) => {
         const networkFetch = fetch(request)
