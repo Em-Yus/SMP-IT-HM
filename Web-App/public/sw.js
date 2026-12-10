@@ -4,11 +4,11 @@
  * - Navigasi halaman selalu Network-First agar pembaruan Netlify langsung aktif dan data ujian tidak basi.
  */
 
-const CACHE_NAME = 'smpithm-pwa-shell-v1';
+const CACHE_NAME = 'smpithm-pwa-shell-v2';
 const SHELL_ASSETS = [
   '/manifest.webmanifest',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
+  '/icons/icon-192.png?v=2',
+  '/icons/icon-512.png?v=2',
 ];
 
 const OFFLINE_HTML = `<!doctype html>
@@ -59,7 +59,7 @@ const OFFLINE_HTML = `<!doctype html>
 </head>
 <body>
   <div class="card">
-    <img src="/icons/icon-192.png" alt="Logo SMP IT HM" />
+    <img src="/icons/icon-192.png?v=2" alt="Logo SMP IT HM" />
     <h1>Koneksi Internet Terputus</h1>
     <p>Pastikan perangkat terhubung ke internet atau jaringan sekolah untuk mengakses SIAKAD &amp; Ujian CBT SMP IT Hidayatul Mubtadi-ien.</p>
     <button type="button" onclick="window.location.reload()">Muat Ulang Halaman</button>

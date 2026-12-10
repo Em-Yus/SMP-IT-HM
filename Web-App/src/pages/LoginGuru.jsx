@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { supabase } from '../services/supabaseClient';
-import PwaInstallButton from '../components/PwaInstallButton';
 
 export default function LoginGuru() {
   const [nik, setNik] = useState('');
@@ -175,10 +174,6 @@ export default function LoginGuru() {
             <Link to="/pendaftaran-guru" className="text-primary hover:underline font-semibold">
               Daftar di sini
             </Link>
-          </div>
-
-          <div className="pt-4 border-t border-gray-100">
-            <PwaInstallButton variant="login" label="Install Aplikasi (Windows / Chromebook)" />
           </div>
         </form>
       </div>

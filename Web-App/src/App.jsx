@@ -36,6 +36,7 @@ import Kokurikuler from './pages/Kokurikuler';
 import GaleriPage from './pages/GaleriPage';
 import PendaftaranSiswa from './pages/PendaftaranSiswa';
 import PendaftaranGuru from './pages/PendaftaranGuru';
+import DownloadAplikasi from './pages/DownloadAplikasi';
 import AdminPendaftaranSPMB from './pages/AdminPendaftaranSPMB';
 import KartuSiswa from './pages/KartuSiswa';
 import TujuanPembelajaran from './pages/TujuanPembelajaran';
@@ -87,6 +88,8 @@ function App() {
       <Routes>
         {/* Rute Utama & Login */}
         <Route path="/" element={<LandingPage />} />
+        <Route path="/download" element={<DownloadAplikasi />} />
+        <Route path="/install" element={<Navigate to="/download" replace />} />
         <Route path="/galeri" element={<GaleriPage />} />
         <Route path="/pendaftaran-siswa" element={<PendaftaranSiswa />} />
         <Route path="/pendaftaran-guru" element={<PendaftaranGuru />} />

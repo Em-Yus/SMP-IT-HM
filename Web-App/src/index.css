@@ -79,7 +79,21 @@ body {
   }
 }
 
-/* CSS Custom untuk efek Parallax dan transisi (Landing Page) */
+/* =========================================================
+   Landing Page: Palet Resmi (#1E257F & #84D43F), Interpolasi
+   Gradien OKLab (dengan fallback aman), Layered Shadow, &
+   Motion ramah prefers-reduced-motion
+   ========================================================= */
+:root {
+  --in-oklab: ;
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+  }
+}
+
 .parallax {
   background-attachment: fixed;
   background-position: center;
@@ -87,120 +101,223 @@ body {
   background-size: cover;
 }
 
+@media (pointer: coarse) {
+  .parallax {
+    background-attachment: scroll;
+  }
+}
+
 .glass-nav {
-  background: rgba(255, 255, 255, 0.80);
-  backdrop-filter: blur(25px);
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(20px);
+  border-bottom: 1px solid rgba(226, 232, 240, 0.85);
+  box-shadow:
+    0 1px 2px rgba(20, 25, 92, 0.04),
+    0 10px 28px -12px rgba(20, 25, 92, 0.14);
 }
 
 .transparent-nav {
-  background: transparent;
+  background: linear-gradient(
+    to bottom var(--in-oklab),
+    rgba(20, 25, 92, 0.58),
+    rgba(20, 25, 92, 0)
+  );
+  border-bottom: 1px solid transparent;
   box-shadow: none;
 }
 
 .transparent-nav .nav-item,
 .transparent-nav .brand-text {
   color: #ffffff;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.6);
+  text-shadow: 0 1px 6px rgba(10, 14, 54, 0.55);
 }
 
 .glass-nav .nav-item {
-  color: #374151;
+  color: #334155;
 }
 
 .glass-nav .brand-text-main {
-  color: #2a2c87;
+  color: #1E257F;
 }
 
 .glass-nav .brand-text-sub {
-  color: #4b5563;
+  color: #64748b;
+}
+
+.nav-item {
+  position: relative;
+  padding-block: 0.25rem;
+}
+
+.nav-item::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: -2px;
+  block-size: 2.5px;
+  border-radius: 9999px;
+  background: #84D43F;
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 0.22s ease;
 }
 
 .nav-item:hover {
-  color: #85c226 !important;
+  color: #84D43F !important;
 }
 
-.reveal {
-  opacity: 0;
-  transform: translateY(30px);
-  transition: all 0.8s cubic-bezier(0.17, 0.55, 0.55, 1);
+.glass-nav .nav-item:hover {
+  color: #1E257F !important;
 }
 
-.reveal-left {
-  opacity: 0;
-  transform: translateX(-50px);
-  transition: all 0.8s cubic-bezier(0.17, 0.55, 0.55, 1);
+.nav-item:hover::after {
+  transform: scaleX(1);
 }
 
-.reveal-right {
-  opacity: 0;
-  transform: translateX(50px);
-  transition: all 0.8s cubic-bezier(0.17, 0.55, 0.55, 1);
-}
-
+/* Reveal Animations: default statis terlihat (ramah aksesibilitas), opt-in motion pada no-preference */
+.reveal,
+.reveal-left,
+.reveal-right,
 .reveal-scale {
-  opacity: 0;
-  transform: scale(0.9);
-  transition: all 0.8s cubic-bezier(0.17, 0.55, 0.55, 1);
+  opacity: 1;
+  transform: none;
 }
 
-.reveal.active,
-.reveal-left.active,
-.reveal-right.active,
-.reveal-scale.active {
-  opacity: 1;
-  transform: translate(0, 0) scale(1);
+@media (prefers-reduced-motion: no-preference) {
+  .reveal {
+    opacity: 0;
+    transform: translateY(24px);
+    transition:
+      opacity 0.7s cubic-bezier(0.17, 0.55, 0.55, 1),
+      transform 0.7s cubic-bezier(0.17, 0.55, 0.55, 1);
+  }
+
+  .reveal-left {
+    opacity: 0;
+    transform: translateX(-36px);
+    transition:
+      opacity 0.7s cubic-bezier(0.17, 0.55, 0.55, 1),
+      transform 0.7s cubic-bezier(0.17, 0.55, 0.55, 1);
+  }
+
+  .reveal-right {
+    opacity: 0;
+    transform: translateX(36px);
+    transition:
+      opacity 0.7s cubic-bezier(0.17, 0.55, 0.55, 1),
+      transform 0.7s cubic-bezier(0.17, 0.55, 0.55, 1);
+  }
+
+  .reveal-scale {
+    opacity: 0;
+    transform: scale(0.94);
+    transition:
+      opacity 0.7s cubic-bezier(0.17, 0.55, 0.55, 1),
+      transform 0.7s cubic-bezier(0.17, 0.55, 0.55, 1);
+  }
+
+  .reveal.active,
+  .reveal-left.active,
+  .reveal-right.active,
+  .reveal-scale.active {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
 }
 
 @keyframes float {
-  0% {
+  0%,
+  100% {
     transform: translateY(0px);
   }
 
   50% {
-    transform: translateY(-15px);
-  }
-
-  100% {
-    transform: translateY(0px);
+    transform: translateY(-14px);
   }
 }
 
 .float-anim {
-  animation: float 4s ease-in-out infinite;
-}
-
-@keyframes gradientShift {
-  0% {
-    background-position: 0% 50%;
-  }
-
-  50% {
-    background-position: 100% 50%;
-  }
-
-  100% {
-    background-position: 0% 50%;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: float 5s ease-in-out infinite;
   }
 }
 
 .hero-overlay {
   position: absolute;
   inset: 0;
-  background: linear-gradient(-45deg, rgba(42, 44, 135, 0.6), rgba(30, 58, 138, 0.5), rgba(133, 194, 38, 0.5), rgba(101, 163, 13, 0.4));
-  background-size: 400% 400%;
-  animation: gradientShift 15s ease infinite;
+  background: linear-gradient(
+    135deg var(--in-oklab),
+    rgba(18, 23, 86, 0.92) 0%,
+    rgba(30, 37, 127, 0.84) 55%,
+    rgba(22, 86, 68, 0.76) 100%
+  );
   z-index: 1;
 }
 
+.landing-dot-pattern {
+  background-image: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.14) 1.2px,
+    transparent 1.8px
+  );
+  background-size: 26px 26px;
+}
+
+.landing-ekskul-banner {
+  background: linear-gradient(
+    135deg var(--in-oklab),
+    #14195C 0%,
+    #1E257F 58%,
+    #25309A 100%
+  );
+  box-shadow:
+    0 4px 12px rgba(20, 25, 92, 0.12),
+    0 24px 48px -18px rgba(20, 25, 92, 0.36);
+}
+
+.landing-stats-scrim {
+  background: linear-gradient(
+    135deg var(--in-oklab),
+    rgba(20, 25, 92, 0.92) 0%,
+    rgba(30, 37, 127, 0.88) 55%,
+    rgba(20, 25, 92, 0.93) 100%
+  );
+}
+
+.landing-footer {
+  background: linear-gradient(
+    180deg var(--in-oklab),
+    #19206D 0%,
+    #121754 100%
+  );
+}
+
+.landing-card-shadow {
+  box-shadow:
+    0 1px 2px rgba(20, 25, 92, 0.04),
+    0 10px 24px -10px rgba(20, 25, 92, 0.10);
+}
+
+.landing-card-elevated {
+  box-shadow:
+    0 2px 6px rgba(20, 25, 92, 0.05),
+    0 20px 44px -14px rgba(20, 25, 92, 0.16);
+}
+
+.landing-logo-drop {
+  filter: drop-shadow(0 4px 10px rgba(15, 23, 42, 0.28));
+}
+
 .hover-glow:hover {
-  box-shadow: 0 0 20px rgba(133, 194, 38, 0.4);
+  box-shadow: 0 10px 24px -6px rgba(132, 212, 63, 0.48);
 }
 
 .skeleton {
-  background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
+  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
   background-size: 200% 100%;
-  animation: loading 1.5s infinite;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: loading 1.5s infinite;
+  }
 }
 
 @keyframes loading {
