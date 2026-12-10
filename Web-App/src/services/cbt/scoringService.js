@@ -16,11 +16,105 @@
  *                 Formula: (KKM - 10) + ((100 - (KKM - 10)) / 100) * NilaiMentah
  */
 
+export const DEFAULT_CBT_KKM = 75;
+
 export const SKEMA_KONVERSI_LABELS = {
   asli: 'Nilai Asli (0–100)',
   kkm: 'Di atas KKM (75–100)',
   kompres: 'Kompres (65–100)',
 };
+
+export function normalizeCbtKkm(val, fallback = DEFAULT_CBT_KKM) {
+  const num = Number(val);
+  if (Number.isFinite(num) && num > 0 && num <= 100) {
+    return num;
+  }
+  return fallback;
+}
+
+export function extractKkmAkademik(kkmSource, fallback = DEFAULT_CBT_KKM) {
+  if (kkmSource === null || kkmSource === undefined) return fallback;
+  if (typeof kkmSource === 'number' || typeof kkmSource === 'string') {
+    return normalizeCbtKkm(kkmSource, fallback);
+  }
+  if (Array.isArray(kkmSource)) {
+    const valid = kkmSource.find(
+      (row) => row && row.kkm_akademik !== null && row.kkm_akademik !== undefined && Number(row.kkm_akademik) > 0
+    );
+    return valid ? normalizeCbtKkm(valid.kkm_akademik, fallback) : fallback;
+  }
+  if (typeof kkmSource === 'object') {
+    if ('kkm_akademik' in kkmSource) {
+      return normalizeCbtKkm(kkmSource.kkm_akademik, fallback);
+    }
+    if ('kkm_mapel' in kkmSource) {
+      return extractKkmAkademik(kkmSource.kkm_mapel, fallback);
+    }
+  }
+  return fallback;
+}
+
+export async function fetchMapelKkm(supabaseClient, mapelId, fallback = DEFAULT_CBT_KKM) {
+  const numericMapelId = Number(mapelId);
+  if (!supabaseClient || !Number.isFinite(numericMapelId) || numericMapelId <= 0) {
+    return fallback;
+  }
+  try {
+    const { data, error } = await supabaseClient
+      .from('kkm_mapel')
+      .select('kkm_akademik')
+      .eq('id_mapel', numericMapelId)
+      .order('id', { ascending: false })
+      .limit(1);
+    if (error || !data || data.length === 0) return fallback;
+    return normalizeCbtKkm(data[0]?.kkm_akademik, fallback);
+  } catch (_e) {
+    return fallback;
+  }
+}
+
+export async function fetchMapelKkmMap(supabaseClient, mapelIds = [], fallback = DEFAULT_CBT_KKM) {
+  const uniqueIds = Array.from(
+    new Set(
+      (mapelIds || [])
+        .map((id) => Number(id))
+        .filter((id) => Number.isFinite(id) && id > 0)
+    )
+  );
+  const result = {};
+  if (!supabaseClient || uniqueIds.length === 0) return result;
+  try {
+    const { data, error } = await supabaseClient
+      .from('kkm_mapel')
+      .select('id, id_mapel, kkm_akademik')
+      .in('id_mapel', uniqueIds)
+      .order('id', { ascending: false });
+    if (error || !data) return result;
+    data.forEach((row) => {
+      const key = String(row.id_mapel);
+      if (!(key in result) && row.kkm_akademik !== null && row.kkm_akademik !== undefined) {
+        result[key] = normalizeCbtKkm(row.kkm_akademik, fallback);
+      }
+    });
+    return result;
+  } catch (_e) {
+    return result;
+  }
+}
+
+export function getCbtKompresFloor(kkm = DEFAULT_CBT_KKM) {
+  const numericKkm = normalizeCbtKkm(kkm, DEFAULT_CBT_KKM);
+  return Math.max(0, numericKkm - 10);
+}
+
+export function getSkemaKonversiLabel(skema, kkm = DEFAULT_CBT_KKM) {
+  const numericKkm = normalizeCbtKkm(kkm, DEFAULT_CBT_KKM);
+  const kompresFloor = getCbtKompresFloor(numericKkm);
+  const normalized = normalizeCbtSkemaKonversi(skema) || 'asli';
+  if (normalized === 'kkm') return `Di atas KKM (${numericKkm}–100)`;
+  if (normalized === 'kompres') return `Kompres (${kompresFloor}–100)`;
+  return 'Nilai Asli (0–100)';
+}
 
 export function normalizeCbtSkemaKonversi(val) {
   const normalized = String(val || '').trim().toLowerCase();
@@ -62,7 +156,7 @@ export function calculateCbtFinalScore({
   countEsai = 0,
 
   skemaKonversi = 'asli',
-  kkm = 75,
+  kkm = DEFAULT_CBT_KKM,
 }) {
   const activeTypesPercentages = [];
 
@@ -93,7 +187,7 @@ export function calculateCbtFinalScore({
 
   // Terapkan Skema Konversi Nilai
   let finalScore = rawAverage;
-  const numericKkm = Number(kkm) || 75;
+  const numericKkm = normalizeCbtKkm(kkm, DEFAULT_CBT_KKM);
 
   if (skemaKonversi === 'kkm') {
     // Siswa nilai 0 -> KKM (75), nilai 100 -> 100

@@ -51,6 +51,12 @@ import {
   buildAiImageUrl,
 } from '../../services/cbt/aiQuestionGeneratorService';
 import { getSapaanPegawai } from '../../utils/sapaanHelper';
+import {
+  DEFAULT_CBT_KKM,
+  extractKkmAkademik,
+  getCbtKompresFloor,
+  getSkemaKonversiLabel,
+} from '../../services/cbt/scoringService';
 
 // Tahun Pelajaran & Semester otomatis mengikuti kalender akademik yang sedang berjalan
 // (Juli–Desember = Semester Ganjil YYYY/(YYYY+1), Januari–Juni = Semester Genap (YYYY-1)/YYYY)
@@ -401,7 +407,7 @@ export default function CbtBankSoal() {
           .from('cbt_bank_soal')
           .select('*, data_mapel(nama_mapel), data_guru:data_guru!cbt_bank_soal_guru_id_fkey(nama)')
           .order('created_at', { ascending: false }),
-        supabase.from('data_mapel').select('id, nama_mapel').order('nama_mapel'),
+        supabase.from('data_mapel').select('id, nama_mapel, kkm_mapel(kkm_akademik)').order('nama_mapel'),
         supabase.from('data_guru').select('id, nama').is('tanggal_keluar', null).order('nama'),
         supabase.from('data_kelas').select('id, nama_kelas').order('nama_kelas'),
       ]);
@@ -2041,9 +2047,15 @@ export default function CbtBankSoal() {
                 <span className={`px-2 py-0.5 rounded font-bold ${selectedBank.acak_opsi !== false ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>
                   {selectedBank.acak_opsi !== false ? '✓ Acak Opsi Aktif' : '✗ Opsi Urut'}
                 </span>
-                <span className="px-2 py-0.5 rounded font-bold bg-blue-100 text-blue-800">
-                  Konversi: {selectedBank.skema_konversi === 'kkm' ? 'Batas KKM' : selectedBank.skema_konversi === 'kompres' ? 'Kompresi Kurva' : 'Nilai Asli'}
-                </span>
+                {(() => {
+                  const matchedMapel = mapelList.find((m) => String(m.id) === String(selectedBank.mapel_id));
+                  const bankKkm = extractKkmAkademik(matchedMapel?.kkm_mapel, DEFAULT_CBT_KKM);
+                  return (
+                    <span className="px-2 py-0.5 rounded font-bold bg-blue-100 text-blue-800">
+                      Konversi: {getSkemaKonversiLabel(selectedBank.skema_konversi, bankKkm)}
+                    </span>
+                  );
+                })()}
                 {parseBankDeskripsiMeta(selectedBank.deskripsi).keyboardAman && (
                   <span className="px-2 py-0.5 rounded font-bold bg-indigo-100 text-indigo-800">
                     ✓ Keyboard Aman (Anti-Terjemahan)
@@ -2794,22 +2806,34 @@ export default function CbtBankSoal() {
                 </label>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Skema Konversi Nilai
-                </label>
-                <select
-                  value={pengaturanSoal.skema_konversi}
-                  onChange={(e) =>
-                    setPengaturanSoal({ ...pengaturanSoal, skema_konversi: e.target.value })
-                  }
-                  className="w-full text-xs border border-gray-300 rounded-xl p-2.5 bg-white outline-none focus:ring-2 focus:ring-primary"
-                >
-                  <option value="asli">Asli (Skala Murni 0 - 100)</option>
-                  <option value="kkm">Di atas KKM (Penyesuaian Batas Tuntas)</option>
-                  <option value="kompres">Kompres (Kompresi Kurva Normal Terdistribusi)</option>
-                </select>
-              </div>
+              {(() => {
+                const matchedMapel = mapelList.find((m) => String(m.id) === String(selectedBank?.mapel_id));
+                const bankKkm = extractKkmAkademik(matchedMapel?.kkm_mapel, DEFAULT_CBT_KKM);
+                const kompresFloor = getCbtKompresFloor(bankKkm);
+                return (
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs font-bold text-gray-700">
+                        Skema Konversi Nilai
+                      </label>
+                      <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                        KKM Mapel: {bankKkm}
+                      </span>
+                    </div>
+                    <select
+                      value={pengaturanSoal.skema_konversi}
+                      onChange={(e) =>
+                        setPengaturanSoal({ ...pengaturanSoal, skema_konversi: e.target.value })
+                      }
+                      className="w-full text-xs border border-gray-300 rounded-xl p-2.5 bg-white outline-none focus:ring-2 focus:ring-primary"
+                    >
+                      <option value="asli">Asli (Skala Murni 0–100)</option>
+                      <option value="kkm">Di atas KKM (Rentang {bankKkm}–100 / Semua Tuntas)</option>
+                      <option value="kompres">Kompres (Rentang {kompresFloor}–100 / KKM - 10 s.d. 100)</option>
+                    </select>
+                  </div>
+                );
+              })()}
 
               <div className="pt-4 border-t border-gray-100 flex justify-end gap-2">
                 <button

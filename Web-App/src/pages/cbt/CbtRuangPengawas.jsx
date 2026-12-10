@@ -9,7 +9,12 @@ import {
   Building, Printer, FileText, X, Search, PenTool
 } from 'lucide-react';
 import SignatureCanvas from '../../components/cbt/SignatureCanvas';
-import { calculateCbtFinalScore } from '../../services/cbt/scoringService';
+import {
+  calculateCbtFinalScore,
+  resolveCbtSkemaKonversi,
+  DEFAULT_CBT_KKM,
+  fetchMapelKkm,
+} from '../../services/cbt/scoringService';
 import {
   evaluateShortAnswer,
   evaluateAnswersBatchWithAI,
@@ -636,6 +641,7 @@ export default function CbtRuangPengawas() {
     let banks = [];
     let soalsByBank = new Map();
     let answersBySesi = new Map();
+    let mapelKkm = DEFAULT_CBT_KKM;
 
     try {
       const bankQueries = [];
@@ -663,10 +669,12 @@ export default function CbtRuangPengawas() {
           supabase.from('cbt_jawaban_siswa').select('*').in('sesi_id', sesiIds.slice(i, i + 20))
         );
       }
-      const [ansResults, bankResults] = await Promise.all([
+      const [ansResults, bankResults, fetchedKkm] = await Promise.all([
         Promise.all(ansChunks),
         Promise.all(bankQueries),
+        fetchMapelKkm(supabase, jadwal?.mapel_id, DEFAULT_CBT_KKM),
       ]);
+      mapelKkm = fetchedKkm;
 
       ansResults.forEach((ansRes) => {
         (ansRes.data || []).forEach((a) => {
@@ -865,7 +873,11 @@ export default function CbtRuangPengawas() {
             } catch (_e) {}
           }
 
-          const skema = jadwal?.skema_konversi || matchedBank?.skema_konversi || 'asli';
+          const skema = resolveCbtSkemaKonversi({
+            bankSkema: matchedBank?.skema_konversi,
+            jadwalBankSkema: jadwal?.cbt_bank_soal?.skema_konversi,
+            jadwalSkema: jadwal?.skema_konversi,
+          });
           const scoreRes = calculateCbtFinalScore({
             skorPg: totalSkorPg,
             maxBobotPg: maxBobotPg,
@@ -877,7 +889,7 @@ export default function CbtRuangPengawas() {
             maxBobotEsai: maxBobotEsai,
             countEsai: countEsai,
             skemaKonversi: skema,
-            kkm: 75,
+            kkm: mapelKkm,
           });
 
           updatePayload = {

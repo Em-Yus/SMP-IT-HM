@@ -16,7 +16,12 @@ import {
   evaluateAnswersBatchWithAI,
   evaluateEssayLocalFallback,
 } from '../../services/cbt/aiGradingService';
-import { calculateCbtFinalScore, resolveCbtSkemaKonversi } from '../../services/cbt/scoringService';
+import {
+  calculateCbtFinalScore,
+  resolveCbtSkemaKonversi,
+  DEFAULT_CBT_KKM,
+  fetchMapelKkm,
+} from '../../services/cbt/scoringService';
 import { useEdgeFaceLandmarker } from '../../hooks/cbt/useEdgeFaceLandmarker';
 import CbtMathRenderer from '../../components/cbt/CbtMathRenderer';
 import SignatureCanvas from '../../components/cbt/SignatureCanvas';
@@ -250,6 +255,7 @@ export default function CbtUjianSiswa() {
   const [activeBankModeBerkelanjutan, setActiveBankModeBerkelanjutan] = useState(true);
   const activeBankModeBerkelanjutanRef = useRef(true);
   const activeBankSkemaRef = useRef(null);
+  const activeMapelKkmRef = useRef(null);
   const [secureKeyboardExpanded, setSecureKeyboardExpanded] = useState(true);
   const [inputSecurityWarning, setInputSecurityWarning] = useState('');
   const inputSecurityTimerRef = useRef(null);
@@ -700,6 +706,10 @@ export default function CbtUjianSiswa() {
             jadwalBankSkema: activeJadwal?.cbt_bank_soal?.skema_konversi,
             jadwalSkema: activeJadwal?.skema_konversi,
           });
+          const mapelKkm =
+            activeMapelKkmRef.current ??
+            (await fetchMapelKkm(supabase, activeJadwal?.mapel_id, DEFAULT_CBT_KKM));
+          activeMapelKkmRef.current = mapelKkm;
           const scoreResult = calculateCbtFinalScore({
             skorPg: totalSkorPG,
             maxBobotPg: maxBobotPG,
@@ -711,7 +721,7 @@ export default function CbtUjianSiswa() {
             maxBobotEsai: maxBobotEsai,
             countEsai: countEsai,
             skemaKonversi: skema,
-            kkm: 75,
+            kkm: mapelKkm,
           });
 
           await supabase
@@ -1864,6 +1874,11 @@ export default function CbtUjianSiswa() {
       const jErr = jRes?.error;
       if (jErr || !jData) throw new Error('Jadwal ujian tidak ditemukan.');
       setJadwal(jData);
+      if (jData.mapel_id) {
+        fetchMapelKkm(supabase, jData.mapel_id, DEFAULT_CBT_KKM).then((k) => {
+          activeMapelKkmRef.current = k;
+        });
+      }
 
       // 1. Cek Sesi Siswa terlebih dahulu agar jika statusnya 'diblokir', UI langsung render Halaman Terblokir seketika
       let sesi = sesiRes?.data || null;
@@ -3150,6 +3165,10 @@ export default function CbtUjianSiswa() {
         jadwalBankSkema: jadwal?.cbt_bank_soal?.skema_konversi,
         jadwalSkema: jadwal?.skema_konversi,
       });
+      const mapelKkm =
+        activeMapelKkmRef.current ??
+        (await fetchMapelKkm(supabase, jadwal?.mapel_id, DEFAULT_CBT_KKM));
+      activeMapelKkmRef.current = mapelKkm;
       const scoreResult = calculateCbtFinalScore({
         skorPg: totalSkorPG,
         maxBobotPg: maxBobotPG,
@@ -3164,7 +3183,7 @@ export default function CbtUjianSiswa() {
         countEsai: countEsai,
 
         skemaKonversi: skema,
-        kkm: 75,
+        kkm: mapelKkm,
       });
 
       const finalNilai = scoreResult.finalScore;
@@ -3233,10 +3252,15 @@ export default function CbtUjianSiswa() {
 
       const summaryBlocks = [];
       if (curSet.tampilkan_hasil) {
+        const isLulus = Number(finalNilai) >= mapelKkm;
         summaryBlocks.push(`
-          <div style="background:#ecfdf5;border:1px solid #86efac;border-radius:14px;padding:12px 16px;margin-top:10px;">
-            <div style="font-size:11px;font-weight:800;color:#15803d;text-transform:uppercase;">Nilai Akhir Kamu</div>
-            <div style="font-size:28px;font-weight:900;color:#14532d;line-height:1.2;margin-top:2px;">${Number(finalNilai).toFixed(1)}</div>
+          <div style="background:${isLulus ? '#ecfdf5' : '#fff1f2'};border:1.5px solid ${isLulus ? '#6ee7b7' : '#fda4af'};border-radius:14px;padding:12px 16px;margin-top:10px;">
+            <div style="font-size:11px;font-weight:800;color:${isLulus ? '#065f46' : '#9f1239'};text-transform:uppercase;">Nilai Akhir Kamu</div>
+            <div style="font-size:28px;font-weight:900;color:${isLulus ? '#064e3b' : '#881337'};line-height:1.2;margin-top:2px;">${Number(finalNilai).toFixed(1)}</div>
+            <div style="display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;margin-top:8px;">
+              <span style="font-size:11px;font-weight:700;color:#334155;background:#ffffff;border:1px solid #cbd5e1;padding:2px 8px;border-radius:8px;">KKM: ${mapelKkm}</span>
+              <span style="font-size:11px;font-weight:800;color:#ffffff;background:${isLulus ? '#059669' : '#e11d48'};border:1px solid ${isLulus ? '#047857' : '#be123c'};padding:2px 9px;border-radius:8px;letter-spacing:0.04em;">${isLulus ? '✓ LULUS' : '✕ BELUM TUNTAS'}</span>
+            </div>
           </div>
         `);
       }

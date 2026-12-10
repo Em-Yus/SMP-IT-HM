@@ -60,6 +60,7 @@ import {
   getExamOperationalDateStr,
   evaluateExamScheduleWindow,
 } from '../utils/cbtExamTimeHelper';
+import { DEFAULT_CBT_KKM, fetchMapelKkmMap } from '../services/cbt/scoringService';
 import CbtZoomableImage from '../components/CbtZoomableImage';
 
 const formatDateIndo = (dateStr?: string | null) => {
@@ -162,6 +163,7 @@ export default function CbtJadwalSiswa() {
   const [sesiMap, setSesiMap] = useState<Record<string, any>>({});
   const [settingsUjian, setSettingsUjian] = useState<any>(DEFAULT_PENGATURAN_UJIAN);
   const [rankingMap, setRankingMap] = useState<Record<string, StudentRankSummary>>({});
+  const [kkmMap, setKkmMap] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [filterTab, setFilterTab] = useState<'semua' | 'aktif' | 'selesai' | 'kisi_kisi'>('semua');
@@ -330,7 +332,7 @@ export default function CbtJadwalSiswa() {
       const allJadwalIds = Array.from(new Set((jadwalData || []).map((j: any) => j.id).filter(Boolean)));
       const allMapelIds = Array.from(new Set((jadwalData || []).map((j: any) => j.mapel_id).filter(Boolean)));
 
-      // Ambil paralel: bank soal tingkat kelas, pengaturan ujian global, riwayat sesi, pengawas ruangan (cbt_berita_acara), & guru pengampu (jadwal_pelajaran + pembelajaran)
+      // Ambil paralel: bank soal tingkat kelas, pengaturan ujian global, riwayat sesi, pengawas ruangan (cbt_berita_acara), guru pengampu, & KKM mapel
       const [
         { data: availableBanks },
         { data: setRes },
@@ -340,6 +342,7 @@ export default function CbtJadwalSiswa() {
         pemRes,
         guruAktifRes,
         allKelasRes,
+        fetchedKkmMap,
       ] = await Promise.all([
         supabase
           .from('cbt_bank_soal')
@@ -379,7 +382,9 @@ export default function CbtJadwalSiswa() {
         allMapelIds.length > 0
           ? supabase.from('data_kelas').select('id, nama_kelas')
           : Promise.resolve({ data: [] as any[] }),
+        fetchMapelKkmMap(supabase, allMapelIds, DEFAULT_CBT_KKM),
       ]);
+      setKkmMap(fetchedKkmMap || {});
 
       const guruAktifById = new Map<number, string>();
       (guruAktifRes?.data || []).forEach((g: any) => guruAktifById.set(Number(g.id), g.nama));
@@ -1382,16 +1387,97 @@ export default function CbtJadwalSiswa() {
                   </View>
 
                   {/* Action or Result Box */}
-                  {isSelesai ? (
+                  {isSelesai ? (() => {
+                    const kkmMapel = kkmMap[String(jadwal.mapel_id)] ?? DEFAULT_CBT_KKM;
+                    const hasScore = showHasil && sesi?.nilai_akhir !== null && sesi?.nilai_akhir !== undefined;
+                    const numericScore = hasScore ? Number(sesi.nilai_akhir) : null;
+                    const isLulus = hasScore && numericScore !== null ? numericScore >= kkmMapel : null;
+                    const isBelumTuntas = hasScore && numericScore !== null ? numericScore < kkmMapel : false;
+
+                    return (
                     <View style={{ gap: 6, marginTop: 4 }}>
-                      <View style={[styles.resultBox, { marginTop: 0, flexWrap: 'wrap', gap: 6 }]}>
+                      <View
+                        style={[
+                          styles.resultBox,
+                          { marginTop: 0, flexWrap: 'wrap', gap: 6 },
+                          isBelumTuntas
+                            ? { backgroundColor: '#fff1f2', borderColor: '#fda4af' }
+                            : { backgroundColor: '#ecfdf5', borderColor: '#86efac' },
+                        ]}
+                      >
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <Award size={16} color="#16a34a" />
-                          <Text style={styles.resultLabel}>Ujian Selesai Dikumpulkan</Text>
+                          {isBelumTuntas ? (
+                            <AlertCircle size={16} color="#e11d48" />
+                          ) : (
+                            <Award size={16} color="#16a34a" />
+                          )}
+                          <Text
+                            style={[
+                              styles.resultLabel,
+                              isBelumTuntas ? { color: '#9f1239' } : { color: '#065f46' },
+                            ]}
+                          >
+                            Ujian Selesai Dikumpulkan
+                          </Text>
                         </View>
                         <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5, justifyContent: 'flex-end' }}>
-                          {showHasil && sesi?.nilai_akhir !== null && sesi?.nilai_akhir !== undefined && (
-                            <Text style={styles.resultScore}>Nilai: {Number(sesi.nilai_akhir).toFixed(1)}</Text>
+                          {hasScore && numericScore !== null && (
+                            <>
+                              <View
+                                style={{
+                                  backgroundColor: '#ffffff',
+                                  borderWidth: 1,
+                                  borderColor: isBelumTuntas ? '#fecdd3' : '#a7f3d0',
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 2,
+                                  borderRadius: 7,
+                                }}
+                              >
+                                <Text
+                                  style={[
+                                    styles.resultScore,
+                                    { fontSize: 12 },
+                                    isBelumTuntas ? { color: '#9f1239' } : { color: '#065f46' },
+                                  ]}
+                                >
+                                  Nilai: {numericScore.toFixed(1)}
+                                </Text>
+                              </View>
+                              <View
+                                style={{
+                                  backgroundColor: '#ffffff',
+                                  borderWidth: 1,
+                                  borderColor: '#cbd5e1',
+                                  paddingHorizontal: 7,
+                                  paddingVertical: 2,
+                                  borderRadius: 7,
+                                }}
+                              >
+                                <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#334155' }}>
+                                  KKM: {kkmMapel}
+                                </Text>
+                              </View>
+                              <View
+                                style={{
+                                  flexDirection: 'row',
+                                  alignItems: 'center',
+                                  gap: 3,
+                                  backgroundColor: isLulus ? '#059669' : '#e11d48',
+                                  paddingHorizontal: 7,
+                                  paddingVertical: 2.5,
+                                  borderRadius: 7,
+                                }}
+                              >
+                                {isLulus ? (
+                                  <CheckCircle2 size={10.5} color="#ffffff" />
+                                ) : (
+                                  <XCircle size={10.5} color="#ffffff" />
+                                )}
+                                <Text style={{ fontSize: 10, fontWeight: '900', color: '#ffffff', letterSpacing: 0.4 }}>
+                                  {isLulus ? 'LULUS' : 'BELUM TUNTAS'}
+                                </Text>
+                              </View>
+                            </>
                           )}
                           {showRanking && rankInfo && (
                             <>
@@ -1436,7 +1522,8 @@ export default function CbtJadwalSiswa() {
                         </View>
                       )}
                     </View>
-                  ) : isLewatWaktu ? (
+                    );
+                  })() : isLewatWaktu ? (
                     <View style={[styles.actionBtn, { backgroundColor: '#f1f5f9', borderWidth: 1, borderColor: '#e2e8f0', marginTop: 4 }]}>
                       <Lock size={13} color="#94a3b8" />
                       <Text style={[styles.actionBtnText, { color: '#94a3b8' }]}>
@@ -1688,6 +1775,16 @@ export default function CbtJadwalSiswa() {
           const showModalRanking = Boolean(settingsUjian?.tampilkan_ranking);
           const showModalKesalahan = Boolean(settingsUjian?.tampilkan_kesalahan);
           const modalRankInfo = selectedReviewJadwal ? rankingMap[selectedReviewJadwal.id] : null;
+          const modalKkm = selectedReviewJadwal
+            ? kkmMap[String(selectedReviewJadwal.mapel_id)] ?? DEFAULT_CBT_KKM
+            : DEFAULT_CBT_KKM;
+          const modalHasScore =
+            showModalHasil &&
+            selectedReviewSesi?.nilai_akhir !== null &&
+            selectedReviewSesi?.nilai_akhir !== undefined;
+          const modalNumericScore = modalHasScore ? Number(selectedReviewSesi.nilai_akhir) : null;
+          const modalIsLulus =
+            modalHasScore && modalNumericScore !== null ? modalNumericScore >= modalKkm : null;
           const isSoalSalah = (s: any) => {
             if (s.jenis_soal === 'pg' || s.jenis_soal === 'isian') return !s.is_benar;
             const bobot = Number(s.bobot_nilai || 1);
@@ -1723,43 +1820,109 @@ export default function CbtJadwalSiswa() {
 
             {/* Score Overview Cards (Hanya jika tampilkan_hasil aktif) */}
             {showModalHasil && (
-              <View style={styles.scoreCardsRow}>
-                <View style={[styles.scoreCard, { backgroundColor: '#dcfce7', borderColor: '#86efac' }]}>
-                  <Text style={[styles.scoreCardLabel, { color: '#166534' }]}>NILAI AKHIR</Text>
-                  <Text style={[styles.scoreCardValue, { color: '#14532d' }]}>
-                    {selectedReviewSesi?.nilai_akhir !== null && selectedReviewSesi?.nilai_akhir !== undefined
-                      ? Number(selectedReviewSesi.nilai_akhir).toFixed(1)
-                      : '-'}
-                  </Text>
+              <>
+                <View style={styles.scoreCardsRow}>
+                  <View
+                    style={[
+                      styles.scoreCard,
+                      modalIsLulus === false
+                        ? { backgroundColor: '#ffe4e6', borderColor: '#fda4af' }
+                        : { backgroundColor: '#dcfce7', borderColor: '#86efac' },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.scoreCardLabel,
+                        { color: modalIsLulus === false ? '#9f1239' : '#166534' },
+                      ]}
+                    >
+                      NILAI AKHIR
+                    </Text>
+                    <Text
+                      style={[
+                        styles.scoreCardValue,
+                        { color: modalIsLulus === false ? '#881337' : '#14532d' },
+                      ]}
+                    >
+                      {modalHasScore && modalNumericScore !== null ? modalNumericScore.toFixed(1) : '-'}
+                    </Text>
+                  </View>
+
+                  <View style={styles.scoreCard}>
+                    <Text style={styles.scoreCardLabel}>PG (/100)</Text>
+                    <Text style={styles.scoreCardValue}>
+                      {selectedReviewSesi?.skor_pg !== null && selectedReviewSesi?.skor_pg !== undefined
+                        ? Number(selectedReviewSesi.skor_pg).toFixed(0)
+                        : '0'}
+                    </Text>
+                  </View>
+
+                  <View style={styles.scoreCard}>
+                    <Text style={styles.scoreCardLabel}>ISIAN (/100)</Text>
+                    <Text style={styles.scoreCardValue}>
+                      {selectedReviewSesi?.skor_isian !== null && selectedReviewSesi?.skor_isian !== undefined
+                        ? Number(selectedReviewSesi.skor_isian).toFixed(0)
+                        : '0'}
+                    </Text>
+                  </View>
+
+                  <View style={styles.scoreCard}>
+                    <Text style={styles.scoreCardLabel}>ESAI (/100)</Text>
+                    <Text style={styles.scoreCardValue}>
+                      {selectedReviewSesi?.skor_esai !== null && selectedReviewSesi?.skor_esai !== undefined
+                        ? Number(selectedReviewSesi.skor_esai).toFixed(0)
+                        : '0'}
+                    </Text>
+                  </View>
                 </View>
 
-                <View style={styles.scoreCard}>
-                  <Text style={styles.scoreCardLabel}>PG (/100)</Text>
-                  <Text style={styles.scoreCardValue}>
-                    {selectedReviewSesi?.skor_pg !== null && selectedReviewSesi?.skor_pg !== undefined
-                      ? Number(selectedReviewSesi.skor_pg).toFixed(0)
-                      : '0'}
-                  </Text>
-                </View>
-
-                <View style={styles.scoreCard}>
-                  <Text style={styles.scoreCardLabel}>ISIAN (/100)</Text>
-                  <Text style={styles.scoreCardValue}>
-                    {selectedReviewSesi?.skor_isian !== null && selectedReviewSesi?.skor_isian !== undefined
-                      ? Number(selectedReviewSesi.skor_isian).toFixed(0)
-                      : '0'}
-                  </Text>
-                </View>
-
-                <View style={styles.scoreCard}>
-                  <Text style={styles.scoreCardLabel}>ESAI (/100)</Text>
-                  <Text style={styles.scoreCardValue}>
-                    {selectedReviewSesi?.skor_esai !== null && selectedReviewSesi?.skor_esai !== undefined
-                      ? Number(selectedReviewSesi.skor_esai).toFixed(0)
-                      : '0'}
-                  </Text>
-                </View>
-              </View>
+                {modalHasScore && (
+                  <View
+                    style={{
+                      marginTop: 8,
+                      borderRadius: 10,
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      backgroundColor: modalIsLulus ? '#dcfce7' : '#ffe4e6',
+                      borderWidth: 1,
+                      borderColor: modalIsLulus ? '#86efac' : '#fda4af',
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: '700',
+                        color: modalIsLulus ? '#166534' : '#9f1239',
+                      }}
+                    >
+                      KKM Mapel: {modalKkm}
+                    </Text>
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 4,
+                        backgroundColor: modalIsLulus ? '#059669' : '#e11d48',
+                        paddingHorizontal: 8,
+                        paddingVertical: 2.5,
+                        borderRadius: 7,
+                      }}
+                    >
+                      {modalIsLulus ? (
+                        <CheckCircle2 size={11} color="#ffffff" />
+                      ) : (
+                        <XCircle size={11} color="#ffffff" />
+                      )}
+                      <Text style={{ fontSize: 10.5, fontWeight: '900', color: '#ffffff', letterSpacing: 0.4 }}>
+                        {modalIsLulus ? 'LULUS' : 'BELUM TUNTAS'}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+              </>
             )}
 
             {/* Ranking Banner (Hanya jika tampilkan_ranking aktif: Rombel + Angkatan bila >1 rombel) */}

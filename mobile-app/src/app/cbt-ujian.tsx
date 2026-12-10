@@ -312,7 +312,12 @@ function CbtExamImage({
     </View>
   );
 }
-import { calculateCbtFinalScore, resolveCbtSkemaKonversi } from '../services/cbt/scoringService';
+import {
+  calculateCbtFinalScore,
+  resolveCbtSkemaKonversi,
+  DEFAULT_CBT_KKM,
+  fetchMapelKkm,
+} from '../services/cbt/scoringService';
 import {
   analyzeMobileFrame,
   createFaceBaseline,
@@ -630,6 +635,7 @@ export default function CbtUjian() {
   const leaveTimeRef = useRef<number | null>(null);
   const bankSoalIdRef = useRef<number | string | null>(null);
   const activeBankSkemaRef = useRef<string | null>(null);
+  const activeMapelKkmRef = useRef<number | null>(null);
   const isAcakSoalRef = useRef(false);
   const isAcakOpsiRef = useRef(false);
   const [isRefreshingSoal, setIsRefreshingSoal] = useState(false);
@@ -756,6 +762,11 @@ export default function CbtUjian() {
 
       if (latestJadwal) {
         setJadwal(latestJadwal);
+        if (latestJadwal.mapel_id) {
+          fetchMapelKkm(supabase, latestJadwal.mapel_id, DEFAULT_CBT_KKM).then((k) => {
+            activeMapelKkmRef.current = k;
+          });
+        }
       }
     } catch (err: any) {
       console.warn('Gagal refresh beranda ujian:', err);
@@ -1067,6 +1078,10 @@ export default function CbtUjian() {
             jadwalBankSkema: activeJadwal?.cbt_bank_soal?.skema_konversi,
             jadwalSkema: activeJadwal?.skema_konversi,
           });
+          const mapelKkm =
+            activeMapelKkmRef.current ??
+            (await fetchMapelKkm(supabase, activeJadwal?.mapel_id, DEFAULT_CBT_KKM));
+          activeMapelKkmRef.current = mapelKkm;
           const scoreResult = calculateCbtFinalScore({
             skorPg: totalSkorPg,
             maxBobotPg: totalBobotPg,
@@ -1078,7 +1093,7 @@ export default function CbtUjian() {
             maxBobotEsai: totalBobotEsai,
             countEsai: countEsai,
             skemaKonversi: skema,
-            kkm: 75,
+            kkm: mapelKkm,
           });
 
           await supabase
@@ -2031,6 +2046,11 @@ export default function CbtUjian() {
       }
 
       setJadwal(jadwalData);
+      if (jadwalData.mapel_id) {
+        fetchMapelKkm(supabase, jadwalData.mapel_id, DEFAULT_CBT_KKM).then((k) => {
+          activeMapelKkmRef.current = k;
+        });
+      }
 
       const setRes = setQueryRes?.data || null;
 
@@ -3260,6 +3280,10 @@ export default function CbtUjian() {
         jadwalBankSkema: activeJadwal?.cbt_bank_soal?.skema_konversi,
         jadwalSkema: activeJadwal?.skema_konversi,
       });
+      const mapelKkm =
+        activeMapelKkmRef.current ??
+        (await fetchMapelKkm(supabase, activeJadwal?.mapel_id, DEFAULT_CBT_KKM));
+      activeMapelKkmRef.current = mapelKkm;
       const scoreResult = calculateCbtFinalScore({
         skorPg: totalSkorPg,
         maxBobotPg: totalBobotPg,
@@ -3274,7 +3298,7 @@ export default function CbtUjian() {
         countEsai: countEsai,
 
         skemaKonversi: skema,
-        kkm: 75,
+        kkm: mapelKkm,
       });
 
       const finalNilai = scoreResult.finalScore;
@@ -3304,7 +3328,9 @@ export default function CbtUjian() {
       const curSet = settingsUjianRef.current || settingsUjian || DEFAULT_PENGATURAN_UJIAN;
       const resultLines: string[] = [];
       if (curSet.tampilkan_hasil) {
+        const isLulus = Number(finalNilai) >= mapelKkm;
         resultLines.push(`Nilai Akhir Kamu: ${Number(finalNilai).toFixed(1)}`);
+        resultLines.push(`Status: ${isLulus ? 'LULUS' : 'BELUM TUNTAS'} (KKM Mapel: ${mapelKkm})`);
       }
       if (curSet.tampilkan_ranking && jadwalId) {
         try {

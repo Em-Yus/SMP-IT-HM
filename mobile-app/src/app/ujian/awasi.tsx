@@ -47,7 +47,12 @@ import {
 import * as Print from 'expo-print';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../../../services/supabaseClient';
-import { calculateCbtFinalScore } from '../../services/cbt/scoringService';
+import {
+  calculateCbtFinalScore,
+  resolveCbtSkemaKonversi,
+  DEFAULT_CBT_KKM,
+  fetchMapelKkm,
+} from '../../services/cbt/scoringService';
 import {
   evaluateShortAnswer,
   evaluateAnswersBatchWithAI,
@@ -769,6 +774,7 @@ export default function UjianAwasi() {
     let banks: any[] = [];
     const soalsByBank = new Map<string, any[]>();
     const answersBySesi = new Map<string, any[]>();
+    let mapelKkm = DEFAULT_CBT_KKM;
 
     try {
       const bankQueries: any[] = [];
@@ -795,10 +801,12 @@ export default function UjianAwasi() {
           supabase.from('cbt_jawaban_siswa').select('*').in('sesi_id', sesiIds.slice(i, i + 20))
         );
       }
-      const [ansResults, bankResults] = await Promise.all([
+      const [ansResults, bankResults, fetchedKkm] = await Promise.all([
         Promise.all(ansChunks),
         Promise.all(bankQueries),
+        fetchMapelKkm(supabase, selectedJadwal?.mapel_id, DEFAULT_CBT_KKM),
       ]);
+      mapelKkm = fetchedKkm;
 
       ansResults.forEach((ansRes: any) => {
         (ansRes.data || []).forEach((a: any) => {
@@ -996,7 +1004,11 @@ export default function UjianAwasi() {
             } catch (_e) {}
           }
 
-          const skema = selectedJadwal?.skema_konversi || matchedBank?.skema_konversi || 'asli';
+          const skema = resolveCbtSkemaKonversi({
+            bankSkema: matchedBank?.skema_konversi,
+            jadwalBankSkema: selectedJadwal?.cbt_bank_soal?.skema_konversi,
+            jadwalSkema: selectedJadwal?.skema_konversi,
+          });
           const scoreRes = calculateCbtFinalScore({
             skorPg: totalSkorPg,
             maxBobotPg: maxBobotPg,
@@ -1008,7 +1020,7 @@ export default function UjianAwasi() {
             maxBobotEsai: maxBobotEsai,
             countEsai: countEsai,
             skemaKonversi: skema,
-            kkm: 75,
+            kkm: mapelKkm,
           });
 
           updatePayload = {

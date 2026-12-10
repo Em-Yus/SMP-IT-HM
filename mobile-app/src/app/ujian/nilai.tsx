@@ -43,7 +43,10 @@ import { supabase } from '../../../services/supabaseClient';
 import {
   calculateCbtFinalScore,
   resolveCbtSkemaKonversi,
-  SKEMA_KONVERSI_LABELS,
+  DEFAULT_CBT_KKM,
+  fetchMapelKkm,
+  getCbtKompresFloor,
+  getSkemaKonversiLabel,
 } from '../../services/cbt/scoringService';
 import {
   evaluateShortAnswer,
@@ -154,6 +157,7 @@ export default function UjianNilai() {
   const [isBulkAiRegrading, setIsBulkAiRegrading] = useState(false);
   const [bulkAiProgressText, setBulkAiProgressText] = useState('');
   const [bankSkemaById, setBankSkemaById] = useState<Record<number, any>>({});
+  const [mapelKkm, setMapelKkm] = useState<number>(DEFAULT_CBT_KKM);
   const [isRecalculatingScores, setIsRecalculatingScores] = useState(false);
   const [recalculatingStudentId, setRecalculatingStudentId] = useState<any>(null);
   const [isSkemaModalOpen, setIsSkemaModalOpen] = useState(false);
@@ -213,14 +217,20 @@ export default function UjianNilai() {
         nextBankMap[Number(currentJadwal.cbt_bank_soal.id)] = currentJadwal.cbt_bank_soal;
       }
       if (currentJadwal?.mapel_id) {
-        const { data: mapelBanks } = await supabase
-          .from('cbt_bank_soal')
-          .select('id, tingkat_kelas, skema_konversi')
-          .eq('mapel_id', currentJadwal.mapel_id)
-          .order('id', { ascending: false });
+        const [{ data: mapelBanks }, fetchedKkm] = await Promise.all([
+          supabase
+            .from('cbt_bank_soal')
+            .select('id, tingkat_kelas, skema_konversi')
+            .eq('mapel_id', currentJadwal.mapel_id)
+            .order('id', { ascending: false }),
+          fetchMapelKkm(supabase, currentJadwal.mapel_id, DEFAULT_CBT_KKM),
+        ]);
         (mapelBanks || []).forEach((b: any) => {
           if (b?.id) nextBankMap[Number(b.id)] = b;
         });
+        setMapelKkm(fetchedKkm);
+      } else {
+        setMapelKkm(DEFAULT_CBT_KKM);
       }
       setBankSkemaById(nextBankMap);
 
@@ -549,6 +559,8 @@ export default function UjianNilai() {
         jadwalBankSkema: selectedJadwal?.cbt_bank_soal?.skema_konversi,
         jadwalSkema: selectedJadwal?.skema_konversi,
       });
+      const activeKkm = await fetchMapelKkm(supabase, selectedJadwal?.mapel_id, mapelKkm);
+      setMapelKkm(activeKkm);
       const scoreResult = calculateCbtFinalScore({
         skorPg: totalSkorPg,
         maxBobotPg: maxBobotPg,
@@ -563,7 +575,7 @@ export default function UjianNilai() {
         countEsai: countEsai,
 
         skemaKonversi: skema,
-        kkm: 75,
+        kkm: activeKkm,
       });
 
       const final100 = scoreResult.finalScore;
@@ -729,6 +741,8 @@ export default function UjianNilai() {
         jadwalBankSkema: selectedJadwal?.cbt_bank_soal?.skema_konversi,
         jadwalSkema: selectedJadwal?.skema_konversi,
       });
+      const activeKkm = await fetchMapelKkm(supabase, selectedJadwal?.mapel_id, mapelKkm);
+      setMapelKkm(activeKkm);
       const scoreResult = calculateCbtFinalScore({
         skorPg: totalSkorPg,
         maxBobotPg: maxBobotPg,
@@ -740,7 +754,7 @@ export default function UjianNilai() {
         maxBobotEsai: maxBobotEsai,
         countEsai: countEsai,
         skemaKonversi: skema,
-        kkm: 75,
+        kkm: activeKkm,
       });
 
       const final100 = scoreResult.finalScore;
@@ -970,6 +984,8 @@ export default function UjianNilai() {
         });
       }
 
+      const activeKkm = await fetchMapelKkm(supabase, selectedJadwal?.mapel_id, mapelKkm);
+      setMapelKkm(activeKkm);
       const touchedBankIds = new Set<number>();
 
       sessionPlan.forEach(({ sesi, sSoals, ansBySoal }) => {
@@ -1060,7 +1076,7 @@ export default function UjianNilai() {
           maxBobotEsai: maxBobotEsai,
           countEsai: countEsai,
           skemaKonversi: skema,
-          kkm: 75,
+          kkm: activeKkm,
         });
 
         sesiUpdates.push({
@@ -1116,7 +1132,7 @@ export default function UjianNilai() {
       const appliedLabel =
         chosenMode === 'bank'
           ? 'Sesuai Bank Soal'
-          : SKEMA_KONVERSI_LABELS[chosenMode] || chosenMode;
+          : getSkemaKonversiLabel(chosenMode, activeKkm);
       Alert.alert(
         'Koreksi AI Massal Selesai!',
         `${sesiUpdates.length} siswa (${getActiveKelasFilterLabel()}) diperbarui dengan skema ${appliedLabel} (${batchRes.aiCount} butir dinilai AI semantik, ${batchRes.exactCount} cocok eksak/kosong).`
@@ -1241,6 +1257,8 @@ export default function UjianNilai() {
         });
       }
 
+      const activeKkm = await fetchMapelKkm(supabase, selectedJadwal?.mapel_id, mapelKkm);
+      setMapelKkm(activeKkm);
       const touchedBankIds = new Set<number>();
       const sesiUpdates: Array<{
         id: any;
@@ -1347,7 +1365,7 @@ export default function UjianNilai() {
           maxBobotEsai,
           countEsai,
           skemaKonversi: activeScheme,
-          kkm: 75,
+          kkm: activeKkm,
         });
 
         sesiUpdates.push({
@@ -1395,7 +1413,7 @@ export default function UjianNilai() {
       const appliedLabel =
         chosenMode === 'bank'
           ? 'Sesuai Bank Soal'
-          : SKEMA_KONVERSI_LABELS[chosenMode] || chosenMode;
+          : getSkemaKonversiLabel(chosenMode, activeKkm);
       Alert.alert(
         'Nilai Berhasil Dihitung Ulang!',
         `${sesiUpdates.length} siswa selesai diperbarui menggunakan skema: ${appliedLabel}.`
@@ -1541,6 +1559,8 @@ export default function UjianNilai() {
             })
           : chosenMode;
 
+      const activeKkm = await fetchMapelKkm(supabase, selectedJadwal?.mapel_id, mapelKkm);
+      setMapelKkm(activeKkm);
       const scoreRes = calculateCbtFinalScore({
         skorPg: totalSkorPg,
         maxBobotPg,
@@ -1552,7 +1572,7 @@ export default function UjianNilai() {
         maxBobotEsai,
         countEsai,
         skemaKonversi: activeScheme,
-        kkm: 75,
+        kkm: activeKkm,
       });
 
       const nilaiLama = sesi.nilai_akhir !== null && sesi.nilai_akhir !== undefined ? Number(sesi.nilai_akhir).toFixed(1) : '0';
@@ -1570,8 +1590,8 @@ export default function UjianNilai() {
       await fetchNilaiData(selectedJadwalId);
       const appliedLabel =
         chosenMode === 'bank'
-          ? `Sesuai Bank Soal (${SKEMA_KONVERSI_LABELS[activeScheme] || activeScheme})`
-          : SKEMA_KONVERSI_LABELS[chosenMode] || chosenMode;
+          ? `Sesuai Bank Soal (${getSkemaKonversiLabel(activeScheme, activeKkm)})`
+          : getSkemaKonversiLabel(chosenMode, activeKkm);
       Alert.alert(
         'Nilai Siswa Diperbarui!',
         `${sesi.nama}: ${nilaiLama} → ${scoreRes.finalScore} (${appliedLabel}).`
@@ -1789,6 +1809,59 @@ export default function UjianNilai() {
         </View>
       </View>
 
+      {/* Info KKM Mapel & Skema Konversi Aktif */}
+      {selectedJadwal && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 16, paddingTop: 8 }}>
+          <View
+            style={{
+              backgroundColor: '#ecfdf5',
+              borderWidth: 1,
+              borderColor: '#a7f3d0',
+              borderRadius: 999,
+              paddingHorizontal: 10,
+              paddingVertical: 3,
+            }}
+          >
+            <Text style={{ fontSize: 11, fontWeight: '700', color: '#047857' }}>
+              KKM Mapel: {mapelKkm}
+            </Text>
+          </View>
+          {(() => {
+            const uniqueSchemes = Array.from(
+              new Set(Object.values(bankSkemaById).map((b: any) => b?.skema_konversi).filter(Boolean))
+            );
+            const badgeText =
+              uniqueSchemes.length === 1
+                ? getSkemaKonversiLabel(uniqueSchemes[0], mapelKkm)
+                : uniqueSchemes.length > 1
+                ? 'Sesuai Bank Soal (Per Tingkat)'
+                : getSkemaKonversiLabel(
+                    resolveCbtSkemaKonversi({
+                      jadwalBankSkema: selectedJadwal?.cbt_bank_soal?.skema_konversi,
+                      jadwalSkema: selectedJadwal?.skema_konversi,
+                    }),
+                    mapelKkm
+                  );
+            return (
+              <View
+                style={{
+                  backgroundColor: '#eff6ff',
+                  borderWidth: 1,
+                  borderColor: '#bfdbfe',
+                  borderRadius: 999,
+                  paddingHorizontal: 10,
+                  paddingVertical: 3,
+                }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '700', color: '#1d4ed8' }}>
+                  Skema: {badgeText}
+                </Text>
+              </View>
+            );
+          })()}
+        </View>
+      )}
+
       {/* Dropdown Filter Kelas / Angkatan */}
       {rombelFilterOptions.length > 0 && (
         <View style={{ paddingHorizontal: 16, paddingTop: 10 }}>
@@ -1910,7 +1983,7 @@ export default function UjianNilai() {
             </View>
           ) : (
             filteredNilai.map((item, idx) => {
-              const KKM = 75;
+              const KKM = mapelKkm;
               const isSelesai = item.status === 'selesai';
               const isMengerjakan = item.status === 'mengerjakan' || item.status === 'dijeda';
               const isLulus = isSelesai && item.nilai_akhir !== null && Number(item.nilai_akhir) >= KKM;
@@ -2717,8 +2790,8 @@ export default function UjianNilai() {
             >
               <Text style={{ fontSize: 11.5, fontWeight: '700', color: skemaModalMode === 'ai' ? '#312e81' : '#1e3a8a' }}>
                 {skemaModalMode === 'single'
-                  ? `Siswa: ${singleRecalcTarget?.nama || '-'} (${singleRecalcTarget?.kelas || '-'}) • Nilai saat ini: ${singleRecalcTarget?.nilai_akhir !== null && singleRecalcTarget?.nilai_akhir !== undefined ? Number(singleRecalcTarget.nilai_akhir).toFixed(1) : '0'}`
-                  : `Cakupan: ${getActiveKelasFilterLabel()} (${finishedInScopeCount} siswa selesai)`}
+                  ? `Siswa: ${singleRecalcTarget?.nama || '-'} (${singleRecalcTarget?.kelas || '-'}) • Nilai: ${singleRecalcTarget?.nilai_akhir !== null && singleRecalcTarget?.nilai_akhir !== undefined ? Number(singleRecalcTarget.nilai_akhir).toFixed(1) : '0'} • KKM: ${mapelKkm}`
+                  : `Cakupan: ${getActiveKelasFilterLabel()} (${finishedInScopeCount} siswa selesai) • KKM Mapel: ${mapelKkm}`}
               </Text>
             </View>
             <Text style={{ fontSize: 12, color: '#475569', lineHeight: 18 }}>
@@ -2733,8 +2806,16 @@ export default function UjianNilai() {
               {[
                 { key: 'bank' as const, title: 'Sesuai Bank Soal (Otomatis)', desc: 'Mengikuti pengaturan skema pada Bank Soal masing-masing kelas.' },
                 { key: 'asli' as const, title: 'Nilai Asli (0–100)', desc: 'Skor murni tanpa penyesuaian lantai nilai.' },
-                { key: 'kompres' as const, title: 'Kompres (65–100)', desc: 'Nilai mentah 0 menjadi 65 (KKM - 10), benar semua tetap 100.' },
-                { key: 'kkm' as const, title: 'Di atas KKM (75–100)', desc: 'Nilai mentah 0 menjadi 75 (batas tuntas KKM), benar semua 100.' },
+                {
+                  key: 'kompres' as const,
+                  title: `Kompres (${getCbtKompresFloor(mapelKkm)}–100)`,
+                  desc: `Nilai mentah 0 menjadi ${getCbtKompresFloor(mapelKkm)} (KKM - 10), benar semua tetap 100.`,
+                },
+                {
+                  key: 'kkm' as const,
+                  title: `Di atas KKM (${mapelKkm}–100)`,
+                  desc: `Nilai mentah 0 menjadi ${mapelKkm} (batas tuntas KKM), benar semua tetap 100.`,
+                },
               ].map((opt) => {
                 const active = selectedRecalcScheme === opt.key;
                 const accentBorder = skemaModalMode === 'ai' ? '#6d28d9' : '#2563eb';

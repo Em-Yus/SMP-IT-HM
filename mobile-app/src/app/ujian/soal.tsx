@@ -57,6 +57,12 @@ import {
 import { supabase } from '../../../services/supabaseClient';
 import CbtKisiKisiModal from '../../components/CbtKisiKisiModal';
 import {
+  DEFAULT_CBT_KKM,
+  extractKkmAkademik,
+  getCbtKompresFloor,
+  getSkemaKonversiLabel,
+} from '../../services/cbt/scoringService';
+import {
   DEFAULT_CBT_SOAL_POLICY,
   resolveSoalPolicySettings,
   isJenisSoalAllowed,
@@ -481,7 +487,7 @@ export default function UjianSoal() {
   const fetchMetadata = async () => {
     try {
       const [mapelRes, guruRes] = await Promise.all([
-        supabase.from('data_mapel').select('id, nama_mapel').order('nama_mapel'),
+        supabase.from('data_mapel').select('id, nama_mapel, kkm_mapel(kkm_akademik)').order('nama_mapel'),
         supabase.from('data_guru').select('id, nama').is('tanggal_keluar', null).order('nama'),
       ]);
       if (mapelRes.data) setMapelList(mapelRes.data);
@@ -2202,11 +2208,17 @@ export default function UjianSoal() {
                     {activeBank.acak_opsi !== false ? '✓ Acak Opsi Aktif' : '✗ Opsi Urut'}
                   </Text>
                 </View>
-                <View style={[styles.configBadge, styles.configBadgeBlue]}>
-                  <Text style={[styles.configBadgeText, styles.configBadgeTextBlue]}>
-                    Konversi: {activeBank.skema_konversi === 'kkm' ? 'Batas KKM' : activeBank.skema_konversi === 'kompres' ? 'Kompresi Kurva' : 'Nilai Asli'}
-                  </Text>
-                </View>
+                {(() => {
+                  const matchedMapel = mapelList.find((m: any) => String(m.id) === String(activeBank.mapel_id));
+                  const bankKkm = extractKkmAkademik(matchedMapel?.kkm_mapel, DEFAULT_CBT_KKM);
+                  return (
+                    <View style={[styles.configBadge, styles.configBadgeBlue]}>
+                      <Text style={[styles.configBadgeText, styles.configBadgeTextBlue]}>
+                        Konversi: {getSkemaKonversiLabel(activeBank.skema_konversi, bankKkm)}
+                      </Text>
+                    </View>
+                  );
+                })()}
                 {parseBankDeskripsiMeta(activeBank.deskripsi).keyboardAman && (
                   <View style={[styles.configBadge, { backgroundColor: '#e0e7ff' }]}>
                     <Text style={[styles.configBadgeText, { color: '#1E257F' }]}>
@@ -3818,41 +3830,55 @@ export default function UjianSoal() {
               </View>
 
               {/* Skema Konversi Nilai */}
-              <Text style={[styles.inputLabel, { marginTop: 14 }]}>Skema Konversi Nilai Ujian:</Text>
-              {[
-                {
-                  key: 'asli' as const,
-                  title: 'Asli (Skala Murni 0 - 100)',
-                  desc: 'Nilai dihitung murni berdasarkan bobot soal yang dijawab benar.'
-                },
-                {
-                  key: 'kkm' as const,
-                  title: 'Di atas KKM (Penyesuaian Batas Tuntas)',
-                  desc: 'Nilai terendah disesuaikan dengan KKM mapel agar seluruh siswa tuntas.'
-                },
-                {
-                  key: 'kompres' as const,
-                  title: 'Kompres (Kurva Normal Terdistribusi)',
-                  desc: 'Penilaian disesuaikan dengan kurva persebaran distribusi hasil kelas.'
-                },
-              ].map(opt => {
-                const isSel = pengaturanSoal.skema_konversi === opt.key;
+              {(() => {
+                const matchedMapel = mapelList.find((m: any) => String(m.id) === String(activeBank?.mapel_id));
+                const bankKkm = extractKkmAkademik(matchedMapel?.kkm_mapel, DEFAULT_CBT_KKM);
+                const kompresFloor = getCbtKompresFloor(bankKkm);
                 return (
-                  <TouchableOpacity
-                    key={opt.key}
-                    style={[styles.skemaCard, isSel && styles.skemaCardActive]}
-                    onPress={() => setPengaturanSoal(p => ({ ...p, skema_konversi: opt.key }))}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                      <Text style={[styles.skemaTitle, isSel && styles.skemaTitleActive]}>{opt.title}</Text>
-                      <View style={[styles.radioCircle, isSel && styles.radioCircleActive]}>
-                        {isSel && <View style={styles.radioInner} />}
+                  <>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14, marginBottom: 6 }}>
+                      <Text style={[styles.inputLabel, { marginTop: 0, marginBottom: 0 }]}>Skema Konversi Nilai Ujian:</Text>
+                      <View style={{ backgroundColor: '#ecfdf5', borderWidth: 1, borderColor: '#a7f3d0', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 }}>
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#047857' }}>KKM Mapel: {bankKkm}</Text>
                       </View>
                     </View>
-                    <Text style={styles.skemaDesc}>{opt.desc}</Text>
-                  </TouchableOpacity>
+                    {[
+                      {
+                        key: 'asli' as const,
+                        title: 'Asli (Skala Murni 0–100)',
+                        desc: 'Nilai dihitung murni berdasarkan bobot soal yang dijawab benar.'
+                      },
+                      {
+                        key: 'kkm' as const,
+                        title: `Di atas KKM (${bankKkm}–100)`,
+                        desc: `Nilai terendah disesuaikan menjadi ${bankKkm} (batas tuntas KKM mapel), benar semua 100.`
+                      },
+                      {
+                        key: 'kompres' as const,
+                        title: `Kompres (${kompresFloor}–100)`,
+                        desc: `Nilai mentah 0 menjadi ${kompresFloor} (KKM - 10), benar semua tetap 100.`
+                      },
+                    ].map(opt => {
+                      const isSel = pengaturanSoal.skema_konversi === opt.key;
+                      return (
+                        <TouchableOpacity
+                          key={opt.key}
+                          style={[styles.skemaCard, isSel && styles.skemaCardActive]}
+                          onPress={() => setPengaturanSoal(p => ({ ...p, skema_konversi: opt.key }))}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                            <Text style={[styles.skemaTitle, isSel && styles.skemaTitleActive]}>{opt.title}</Text>
+                            <View style={[styles.radioCircle, isSel && styles.radioCircleActive]}>
+                              {isSel && <View style={styles.radioInner} />}
+                            </View>
+                          </View>
+                          <Text style={styles.skemaDesc}>{opt.desc}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </>
                 );
-              })}
+              })()}
             </ScrollView>
 
             <View style={styles.modalFooter}>

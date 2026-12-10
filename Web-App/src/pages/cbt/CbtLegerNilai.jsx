@@ -16,7 +16,10 @@ import {
 import {
   calculateCbtFinalScore,
   resolveCbtSkemaKonversi,
-  SKEMA_KONVERSI_LABELS,
+  DEFAULT_CBT_KKM,
+  fetchMapelKkm,
+  getCbtKompresFloor,
+  getSkemaKonversiLabel,
 } from '../../services/cbt/scoringService';
 import CbtMathRenderer from '../../components/cbt/CbtMathRenderer';
 import {
@@ -94,7 +97,8 @@ export default function CbtLegerNilai() {
   const [sortBy, setSortBy] = useState('nilai_desc'); // 'nilai_desc' | 'peringkat_rombel_asc' | 'peringkat_rombel_desc' | 'peringkat_angkatan_asc' | 'peringkat_angkatan_desc' | 'nipd_asc' | 'nipd_desc' | 'nama_asc' | 'nama_desc' | 'ruang_asc'
   const [toggleRanking, setToggleRanking] = useState(true);
 
-  const KKM = 75;
+  const [mapelKkm, setMapelKkm] = useState(DEFAULT_CBT_KKM);
+  const KKM = mapelKkm;
 
   // Modal Review & Koreksi AI oleh Guru
   const [selectedStudentAnswers, setSelectedStudentAnswers] = useState(null);
@@ -130,8 +134,8 @@ export default function CbtLegerNilai() {
       if (jErr) throw jErr;
       setJadwal(jData);
 
-      // Ambil daftar kelas, ruang, & daftar bank soal mapel untuk resolusi skema_konversi akurat
-      const [kRes, rRes, bRes] = await Promise.all([
+      // Ambil daftar kelas, ruang, bank soal mapel, & KKM akademik mapel secara paralel
+      const [kRes, rRes, bRes, fetchedKkm] = await Promise.all([
         supabase.from('data_kelas').select('id, nama_kelas, tingkat').order('nama_kelas'),
         supabase.from('data_ruang').select('id, nama_ruang').order('nama_ruang'),
         jData.mapel_id
@@ -141,7 +145,10 @@ export default function CbtLegerNilai() {
             .eq('mapel_id', jData.mapel_id)
             .order('id', { ascending: false })
           : Promise.resolve({ data: [] }),
+        fetchMapelKkm(supabase, jData.mapel_id, DEFAULT_CBT_KKM),
       ]);
+      const activeKkm = fetchedKkm;
+      setMapelKkm(activeKkm);
       const allKelas = kRes.data || [];
       const allRuang = rRes.data || [];
       if (kRes.data) setKelasList(kRes.data);
@@ -288,7 +295,7 @@ export default function CbtLegerNilai() {
 
         let statusKelulusan = 'belum_mulai';
         if (statusSesi === 'selesai') {
-          statusKelulusan = nilai >= KKM ? 'lulus' : 'belum_tuntas';
+          statusKelulusan = nilai >= activeKkm ? 'lulus' : 'belum_tuntas';
         } else if (statusSesi === 'mengerjakan' || statusSesi === 'dijeda') {
           statusKelulusan = 'mengerjakan';
         } else {
@@ -625,6 +632,8 @@ export default function CbtLegerNilai() {
         jadwalBankSkema: jadwal?.cbt_bank_soal?.skema_konversi,
         jadwalSkema: jadwal?.skema_konversi,
       });
+      const activeKkm = await fetchMapelKkm(supabase, jadwal?.mapel_id, KKM);
+      setMapelKkm(activeKkm);
       const scoreResult = calculateCbtFinalScore({
         skorPg: totalSkorPG,
         maxBobotPg: maxBobotPG,
@@ -639,7 +648,7 @@ export default function CbtLegerNilai() {
         countEsai: countEsai,
 
         skemaKonversi: skema,
-        kkm: KKM,
+        kkm: activeKkm,
       });
 
       const final100 = scoreResult.finalScore;
@@ -813,6 +822,8 @@ export default function CbtLegerNilai() {
         jadwalBankSkema: jadwal?.cbt_bank_soal?.skema_konversi,
         jadwalSkema: jadwal?.skema_konversi,
       });
+      const activeKkm = await fetchMapelKkm(supabase, jadwal?.mapel_id, KKM);
+      setMapelKkm(activeKkm);
       const scoreResult = calculateCbtFinalScore({
         skorPg: totalSkorPG,
         maxBobotPg: maxBobotPG,
@@ -824,7 +835,7 @@ export default function CbtLegerNilai() {
         maxBobotEsai: maxBobotEsai,
         countEsai: countEsai,
         skemaKonversi: skema,
-        kkm: KKM,
+        kkm: activeKkm,
       });
 
       const final100 = scoreResult.finalScore;
@@ -936,12 +947,15 @@ export default function CbtLegerNilai() {
     const uniqueBankSchemes = Array.from(
       new Set((relevantBankValues.length > 0 ? relevantBankValues : Object.values(bankSkemaById)).map((b) => b?.skema_konversi).filter(Boolean))
     );
-    const activeBankSummary =
-      uniqueBankSchemes.length === 1
-        ? SKEMA_KONVERSI_LABELS[uniqueBankSchemes[0]] || uniqueBankSchemes[0]
-        : uniqueBankSchemes.length > 1
-        ? 'Berbeda per tingkat kelas (sesuai Bank Soal)'
-        : SKEMA_KONVERSI_LABELS[jadwal?.cbt_bank_soal?.skema_konversi || 'asli'];
+      const activeKkm = await fetchMapelKkm(supabase, jadwal?.mapel_id, KKM);
+      setMapelKkm(activeKkm);
+      const activeKompresFloor = getCbtKompresFloor(activeKkm);
+      const activeBankSummary =
+        uniqueBankSchemes.length === 1
+          ? getSkemaKonversiLabel(uniqueBankSchemes[0], activeKkm)
+          : uniqueBankSchemes.length > 1
+          ? 'Berbeda per tingkat kelas (sesuai Bank Soal)'
+          : getSkemaKonversiLabel(jadwal?.cbt_bank_soal?.skema_konversi || 'asli', activeKkm);
 
     const { value: chosenScheme, isConfirmed } = await Swal.fire({
       title: 'Koreksi AI Massal & Skema Nilai',
@@ -949,7 +963,7 @@ export default function CbtLegerNilai() {
         <div class="text-left text-xs text-gray-600 space-y-3">
           <div class="bg-indigo-50 border border-indigo-200 rounded-xl p-2.5 text-indigo-900">
             Cakupan Koreksi: <b>${activeScopeLabel}</b> (<b>${finishedSessions.length} siswa selesai</b>)<br/>
-            Skema Bank Soal saat ini: <b>${activeBankSummary}</b>
+            KKM Mapel: <b>${activeKkm}</b> &bull; Skema Bank Soal: <b>${activeBankSummary}</b>
           </div>
           <p>
             AI Semantik akan menilai ulang seluruh <b>Jawaban Singkat</b> &amp; <b>Esai</b> untuk cakupan di atas (jawaban identik otomatis digabung, skor manual guru tetap aman), lalu menghitung Nilai Akhir sesuai skema yang dipilih:
@@ -959,8 +973,8 @@ export default function CbtLegerNilai() {
             <select id="swal-ai-skema-konversi" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs font-semibold bg-white">
               <option value="bank">Sesuai Pengaturan Bank Soal Masing-Masing (Otomatis)</option>
               <option value="asli">Nilai Asli (Skala Murni 0–100)</option>
-              <option value="kompres">Kompres (Rentang 65–100 / KKM - 10 s.d. 100)</option>
-              <option value="kkm">Di atas KKM (Rentang 75–100 / Semua Tuntas)</option>
+              <option value="kompres">Kompres (Rentang ${activeKompresFloor}–100 / KKM - 10 s.d. 100)</option>
+              <option value="kkm">Di atas KKM (Rentang ${activeKkm}–100 / Semua Tuntas)</option>
             </select>
           </div>
         </div>
@@ -1207,7 +1221,7 @@ export default function CbtLegerNilai() {
           maxBobotEsai: maxBobotEsai,
           countEsai: countEsai,
           skemaKonversi: skema,
-          kkm: KKM,
+          kkm: activeKkm,
         });
 
         sesiUpdates.push({
@@ -1265,7 +1279,7 @@ export default function CbtLegerNilai() {
       const appliedLabel =
         chosenScheme === 'bank'
           ? 'Sesuai Bank Soal'
-          : SKEMA_KONVERSI_LABELS[chosenScheme] || chosenScheme;
+          : getSkemaKonversiLabel(chosenScheme, activeKkm);
       Swal.fire({
         icon: 'success',
         title: 'Koreksi AI Massal Selesai!',
@@ -1314,12 +1328,15 @@ export default function CbtLegerNilai() {
           .filter(Boolean)
       )
     );
+    const activeKkm = await fetchMapelKkm(supabase, jadwal?.mapel_id, KKM);
+    setMapelKkm(activeKkm);
+    const activeKompresFloor = getCbtKompresFloor(activeKkm);
     const activeBankSummary =
       uniqueBankSchemes.length === 1
-        ? SKEMA_KONVERSI_LABELS[uniqueBankSchemes[0]] || uniqueBankSchemes[0]
+        ? getSkemaKonversiLabel(uniqueBankSchemes[0], activeKkm)
         : uniqueBankSchemes.length > 1
           ? 'Berbeda per tingkat kelas (sesuai Bank Soal)'
-          : SKEMA_KONVERSI_LABELS[jadwal?.cbt_bank_soal?.skema_konversi || 'asli'];
+          : getSkemaKonversiLabel(jadwal?.cbt_bank_soal?.skema_konversi || 'asli', activeKkm);
 
     const { value: chosenScheme, isConfirmed } = await Swal.fire({
       title: 'Terapkan Skema & Hitung Ulang Nilai',
@@ -1327,7 +1344,7 @@ export default function CbtLegerNilai() {
         <div class="text-left text-xs text-gray-600 space-y-3">
           <div class="bg-blue-50 border border-blue-200 rounded-xl p-2.5 text-blue-900">
             Cakupan: <b>${activeScopeLabel}</b> (<b>${targetSessions.length} siswa selesai</b>)<br/>
-            Skema Bank Soal saat ini: <b>${activeBankSummary}</b>
+            KKM Mapel: <b>${activeKkm}</b> &bull; Skema Bank Soal: <b>${activeBankSummary}</b>
           </div>
           <p>
             Menghitung ulang <b>Nilai Akhir</b> tanpa mengulang koreksi AI dan tanpa mengubah nilai manual guru.
@@ -1337,8 +1354,8 @@ export default function CbtLegerNilai() {
             <select id="swal-skema-konversi" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs font-semibold bg-white">
               <option value="bank">Sesuai Pengaturan Bank Soal Masing-Masing (Otomatis)</option>
               <option value="asli">Nilai Asli (Skala Murni 0–100)</option>
-              <option value="kompres">Kompres (Rentang 65–100 / KKM - 10 s.d. 100)</option>
-              <option value="kkm">Di atas KKM (Rentang 75–100 / Semua Tuntas)</option>
+              <option value="kompres">Kompres (Rentang ${activeKompresFloor}–100 / KKM - 10 s.d. 100)</option>
+              <option value="kkm">Di atas KKM (Rentang ${activeKkm}–100 / Semua Tuntas)</option>
             </select>
           </div>
         </div>
@@ -1526,7 +1543,7 @@ export default function CbtLegerNilai() {
           maxBobotEsai: maxBobotEsai,
           countEsai: countEsai,
           skemaKonversi: activeScheme,
-          kkm: KKM,
+          kkm: activeKkm,
         });
 
         sesiUpdates.push({
@@ -1574,7 +1591,7 @@ export default function CbtLegerNilai() {
       const appliedLabel =
         chosenScheme === 'bank'
           ? 'Sesuai Bank Soal'
-          : SKEMA_KONVERSI_LABELS[chosenScheme] || chosenScheme;
+          : getSkemaKonversiLabel(chosenScheme, activeKkm);
       Swal.fire({
         icon: 'success',
         title: 'Nilai Berhasil Dihitung Ulang!',
@@ -1619,7 +1636,10 @@ export default function CbtLegerNilai() {
       jadwalBankSkema: jadwal?.cbt_bank_soal?.skema_konversi,
       jadwalSkema: jadwal?.skema_konversi,
     });
-    const activeBankLabel = SKEMA_KONVERSI_LABELS[activeBankScheme] || activeBankScheme;
+    const activeKkm = await fetchMapelKkm(supabase, jadwal?.mapel_id, KKM);
+    setMapelKkm(activeKkm);
+    const activeKompresFloor = getCbtKompresFloor(activeKkm);
+    const activeBankLabel = getSkemaKonversiLabel(activeBankScheme, activeKkm);
 
     const { value: chosenScheme, isConfirmed } = await Swal.fire({
       title: 'Hitung Ulang Nilai Siswa',
@@ -1627,7 +1647,7 @@ export default function CbtLegerNilai() {
         <div class="text-left text-xs text-gray-600 space-y-3">
           <div class="bg-blue-50 border border-blue-200 rounded-xl p-2.5 text-blue-900">
             Siswa: <b>${namaSiswa}</b> (${kelasSiswa})<br/>
-            Nilai saat ini: <b>${nilaiLama}</b> &bull; Skema Bank Soal: <b>${activeBankLabel}</b>
+            Nilai saat ini: <b>${nilaiLama}</b> &bull; KKM Mapel: <b>${activeKkm}</b> &bull; Skema Bank Soal: <b>${activeBankLabel}</b>
           </div>
           <p>
             Menghitung ulang <b>Nilai Akhir khusus siswa ini saja</b> (misalnya penyesuaian pasca remedial) tanpa mengulang koreksi AI, tanpa mengubah nilai manual guru, dan tanpa mengubah skema nilai siswa lain.
@@ -1637,8 +1657,8 @@ export default function CbtLegerNilai() {
             <select id="swal-single-skema-konversi" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs font-semibold bg-white">
               <option value="bank">Sesuai Pengaturan Bank Soal (${activeBankLabel})</option>
               <option value="asli">Nilai Asli (Skala Murni 0–100)</option>
-              <option value="kompres">Kompres (Rentang 65–100 / KKM - 10 s.d. 100)</option>
-              <option value="kkm">Di atas KKM (Rentang 75–100 / Semua Tuntas)</option>
+              <option value="kompres">Kompres (Rentang ${activeKompresFloor}–100 / KKM - 10 s.d. 100)</option>
+              <option value="kkm">Di atas KKM (Rentang ${activeKkm}–100 / Semua Tuntas)</option>
             </select>
           </div>
         </div>
@@ -1779,7 +1799,7 @@ export default function CbtLegerNilai() {
         maxBobotEsai: maxBobotEsai,
         countEsai: countEsai,
         skemaKonversi: activeScheme,
-        kkm: KKM,
+        kkm: activeKkm,
       });
 
       const { error: updErr } = await supabase
@@ -1796,8 +1816,8 @@ export default function CbtLegerNilai() {
       await fetchLegerData();
       const appliedLabel =
         chosenScheme === 'bank'
-          ? `Sesuai Bank Soal (${SKEMA_KONVERSI_LABELS[activeScheme] || activeScheme})`
-          : SKEMA_KONVERSI_LABELS[chosenScheme] || chosenScheme;
+          ? `Sesuai Bank Soal (${getSkemaKonversiLabel(activeScheme, activeKkm)})`
+          : getSkemaKonversiLabel(chosenScheme, activeKkm);
       Swal.fire({
         icon: 'success',
         title: 'Nilai Siswa Diperbarui!',
@@ -1994,12 +2014,15 @@ export default function CbtLegerNilai() {
             <ArrowLeft size={20} />
           </button>
           <div>
-            <h1 className="text-xl font-black text-primary">
+            <h1 id="leger-nilai-heading" className="text-xl font-black text-primary">
               Laporan Hasil Ujian & Leger Nilai CBT
             </h1>
             <p className="text-xs text-gray-500 mt-0.5 flex flex-wrap items-center gap-1.5">
               <span>
                 Sesi: <strong>{jadwal?.nama_ujian}</strong> • Mapel: <strong>{jadwal?.data_mapel?.nama_mapel}</strong> • Guru Pengampu: <strong>{jadwal?.guru_pengampu?.nama || jadwal?.guru_pengampu?.nama_guru || '-'}</strong>
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                KKM Mapel: {KKM}
               </span>
               {(() => {
                 const uniqueSchemes = Array.from(
@@ -2007,15 +2030,16 @@ export default function CbtLegerNilai() {
                 );
                 const badgeText =
                   uniqueSchemes.length === 1
-                    ? SKEMA_KONVERSI_LABELS[uniqueSchemes[0]] || uniqueSchemes[0]
+                    ? getSkemaKonversiLabel(uniqueSchemes[0], KKM)
                     : uniqueSchemes.length > 1
                       ? 'Sesuai Bank Soal (Per Tingkat)'
-                      : SKEMA_KONVERSI_LABELS[
-                      resolveCbtSkemaKonversi({
-                        jadwalBankSkema: jadwal?.cbt_bank_soal?.skema_konversi,
-                        jadwalSkema: jadwal?.skema_konversi,
-                      })
-                      ];
+                      : getSkemaKonversiLabel(
+                          resolveCbtSkemaKonversi({
+                            jadwalBankSkema: jadwal?.cbt_bank_soal?.skema_konversi,
+                            jadwalSkema: jadwal?.skema_konversi,
+                          }),
+                          KKM
+                        );
                 return (
                   <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold">
                     Skema: {badgeText}
@@ -2192,36 +2216,39 @@ export default function CbtLegerNilai() {
         </div>
       </div>
 
-      {/* TABEL DATA SISWA LENGKAP (Sticky Table Header) */}
+      {/* TABEL DATA SISWA LENGKAP (Sticky Table Header & Lebar Kolom Rapi) */}
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm">
         <div
           tabIndex={0}
           role="region"
-          aria-label="Tabel Leger Nilai CBT"
+          aria-labelledby="leger-nilai-heading"
           className="overflow-auto max-h-[68vh] rounded-2xl print:max-h-none print:overflow-visible"
         >
           <table className="w-full text-left text-xs border-separate border-spacing-0">
+            <caption className="sr-only">
+              Laporan Hasil Ujian dan Leger Nilai CBT {jadwal?.nama_ujian || ''}
+            </caption>
             <thead className="sticky top-0 z-10 bg-gray-50 text-gray-600 uppercase font-black tracking-wider shadow-[0_1px_0_0_#e5e7eb] print:static print:shadow-none">
               <tr>
-                <th className="py-3 px-3 text-center bg-gray-50 border-b border-gray-200 whitespace-nowrap">No</th>
-                <th className="py-3 px-3 bg-gray-50 border-b border-gray-200 whitespace-nowrap">NIPD</th>
-                <th className="py-3 px-3 bg-gray-50 border-b border-gray-200 whitespace-nowrap">NISN</th>
-                <th className="py-3 px-4 bg-gray-50 border-b border-gray-200 whitespace-nowrap">Nama Siswa</th>
-                <th className="py-3 px-3 bg-gray-50 border-b border-gray-200 whitespace-nowrap">Kelas</th>
-                <th className="py-3 px-3 bg-gray-50 border-b border-gray-200 whitespace-nowrap">Ruang Ujian</th>
-                <th className="py-3 px-3 text-center bg-gray-50 border-b border-gray-200 whitespace-nowrap">Nilai</th>
+                <th scope="col" className="py-2.5 px-2 text-center bg-gray-50 border-b border-gray-200 whitespace-nowrap">No</th>
+                <th scope="col" className="py-2.5 px-2 bg-gray-50 border-b border-gray-200 whitespace-nowrap">NIPD</th>
+                <th scope="col" className="py-2.5 px-2 bg-gray-50 border-b border-gray-200 whitespace-nowrap">NISN</th>
+                <th scope="col" className="py-2.5 px-3 bg-gray-50 border-b border-gray-200 whitespace-nowrap">Nama Siswa</th>
+                <th scope="col" className="py-2.5 px-2 bg-gray-50 border-b border-gray-200 whitespace-nowrap">Kelas</th>
+                <th scope="col" className="py-2.5 px-2 bg-gray-50 border-b border-gray-200 leading-tight">Ruang<br />Ujian</th>
+                <th scope="col" className="py-2.5 px-2 text-center bg-gray-50 border-b border-gray-200 whitespace-nowrap">Nilai</th>
                 {toggleRanking && (
-                  <th className="py-3 px-3 text-center bg-gray-50 border-b border-gray-200 whitespace-nowrap">
-                    Peringkat Rombel
+                  <th scope="col" className="py-2.5 px-2 text-center bg-gray-50 border-b border-gray-200 leading-tight">
+                    Peringkat<br />Rombel
                   </th>
                 )}
                 {showAngkatanRankCol && (
-                  <th className="py-3 px-3 text-center bg-gray-50 border-b border-gray-200 whitespace-nowrap">
-                    Peringkat Angkatan
+                  <th scope="col" className="py-2.5 px-2 text-center bg-gray-50 border-b border-gray-200 leading-tight">
+                    Peringkat<br />Angkatan
                   </th>
                 )}
-                <th className="py-3 px-3 text-center bg-gray-50 border-b border-gray-200 whitespace-nowrap">Keterangan</th>
-                <th className="py-3 px-4 text-center bg-gray-50 border-b border-gray-200 whitespace-nowrap print:hidden">Aksi Guru Mapel</th>
+                <th scope="col" className="py-2.5 px-2 text-center bg-gray-50 border-b border-gray-200 whitespace-nowrap">Keterangan</th>
+                <th scope="col" className="py-2.5 px-2.5 text-center bg-gray-50 border-b border-gray-200 leading-tight print:hidden">Aksi Guru<br />Mapel</th>
               </tr>
             </thead>
             <tbody className="font-medium">
@@ -2265,18 +2292,18 @@ export default function CbtLegerNilai() {
                       className={`${rowBgClass} transition`}
                       style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
                     >
-                      <td className={`py-3 px-3 text-center text-gray-500 font-bold ${cellBorderClass}`}>{idx + 1}</td>
-                      <td className={`py-3 px-3 text-gray-700 font-mono ${cellBorderClass} whitespace-nowrap`}>{s.data_siswa?.nipd || '-'}</td>
-                      <td className={`py-3 px-3 text-gray-600 font-mono ${cellBorderClass} whitespace-nowrap`}>{s.data_siswa?.nisn || '-'}</td>
-                      <td className={`py-3 px-4 font-bold text-gray-900 ${cellBorderClass} whitespace-nowrap`}>
+                      <td className={`py-2.5 px-2 text-center text-gray-500 font-bold ${cellBorderClass}`}>{idx + 1}</td>
+                      <td className={`py-2.5 px-2 text-gray-700 font-mono text-[11px] ${cellBorderClass} whitespace-nowrap`}>{s.data_siswa?.nipd || '-'}</td>
+                      <td className={`py-2.5 px-2 text-gray-600 font-mono text-[11px] ${cellBorderClass} whitespace-nowrap`}>{s.data_siswa?.nisn || '-'}</td>
+                      <th scope="row" className={`py-2.5 px-3 text-left font-bold text-gray-900 ${cellBorderClass} whitespace-nowrap`}>
                         {s.data_siswa?.nama_lengkap || '-'}
-                      </td>
-                      <td className={`py-3 px-3 text-gray-700 font-semibold ${cellBorderClass} whitespace-nowrap`}>{s.kelas_nama}</td>
-                      <td className={`py-3 px-3 text-gray-600 ${cellBorderClass} whitespace-nowrap`}>{s.ruang_nama}</td>
-                      <td className={`py-3 px-3 text-center ${cellBorderClass}`}>
+                      </th>
+                      <td className={`py-2.5 px-2 text-gray-700 font-semibold ${cellBorderClass} whitespace-nowrap`}>{s.kelas_nama}</td>
+                      <td className={`py-2.5 px-2 text-gray-600 ${cellBorderClass} whitespace-nowrap`}>{s.ruang_nama}</td>
+                      <td className={`py-2.5 px-2 text-center ${cellBorderClass}`}>
                         {s.status === 'selesai' ? (
                           <span
-                            className={`px-2.5 py-1 font-black text-sm rounded-lg border ${
+                            className={`px-2 py-0.5 font-black text-xs sm:text-sm rounded-lg border ${
                               isLulus
                                 ? 'bg-white/90 text-emerald-700 border-emerald-200'
                                 : 'bg-white/90 text-rose-700 border-rose-200'
@@ -2290,10 +2317,10 @@ export default function CbtLegerNilai() {
                       </td>
 
                       {toggleRanking && (
-                        <td className={`py-3 px-3 text-center ${cellBorderClass} whitespace-nowrap`}>
+                        <td className={`py-2.5 px-2 text-center ${cellBorderClass} whitespace-nowrap`}>
                           {s.peringkat_rombel !== null ? (
                             <span
-                              className="font-extrabold text-xs text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200"
+                              className="font-extrabold text-xs text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200"
                               title={`Peringkat di ${s.kelas_nama}`}
                             >
                               #{s.peringkat_rombel}
@@ -2305,10 +2332,10 @@ export default function CbtLegerNilai() {
                       )}
 
                       {showAngkatanRankCol && (
-                        <td className={`py-3 px-3 text-center ${cellBorderClass} whitespace-nowrap`}>
+                        <td className={`py-2.5 px-2 text-center ${cellBorderClass} whitespace-nowrap`}>
                           {s.peringkat_angkatan !== null ? (
                             <span
-                              className="font-extrabold text-xs text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-200"
+                              className="font-extrabold text-xs text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200"
                               title={`Peringkat Angkatan Kelas ${TINGKAT_ROMAN_LABEL[s.tingkat] || s.tingkat}`}
                             >
                               #{s.peringkat_angkatan}
@@ -2320,34 +2347,34 @@ export default function CbtLegerNilai() {
                       )}
 
                       {/* Kolom Keterangan */}
-                      <td className={`py-3 px-3 text-center ${cellBorderClass} whitespace-nowrap`}>
+                      <td className={`py-2.5 px-2 text-center ${cellBorderClass} whitespace-nowrap`}>
                         {isLulus ? (
-                          <span className="px-2.5 py-1 bg-emerald-100 text-emerald-800 border border-emerald-200 font-black rounded-lg text-[10px] uppercase tracking-wider">
+                          <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-200 font-black rounded-lg text-[10px] uppercase tracking-wider">
                             LULUS
                           </span>
                         ) : isBelumTuntas ? (
-                          <span className="px-2.5 py-1 bg-rose-100 text-rose-800 border border-rose-200 font-black rounded-lg text-[10px] uppercase tracking-wider">
+                          <span className="px-2 py-0.5 bg-rose-100 text-rose-800 border border-rose-200 font-black rounded-lg text-[10px] uppercase tracking-wider">
                             BELUM TUNTAS
                           </span>
                         ) : isMengerjakan ? (
-                          <span className="px-2.5 py-1 bg-amber-100 text-amber-800 border border-amber-200 font-black rounded-lg text-[10px] uppercase tracking-wider">
+                          <span className="px-2 py-0.5 bg-amber-100 text-amber-800 border border-amber-200 font-black rounded-lg text-[10px] uppercase tracking-wider">
                             SEDANG UJIAN
                           </span>
                         ) : (
-                          <span className="px-2.5 py-1 bg-slate-100 text-slate-600 border border-slate-200 font-black rounded-lg text-[10px] uppercase tracking-wider">
+                          <span className="px-2 py-0.5 bg-slate-100 text-slate-600 border border-slate-200 font-black rounded-lg text-[10px] uppercase tracking-wider">
                             BELUM UJIAN
                           </span>
                         )}
                       </td>
 
                       {/* Kolom Aksi Guru Mapel */}
-                      <td className={`py-3 px-4 text-center ${cellBorderClass} whitespace-nowrap print:hidden`}>
-                        <div className="flex items-center justify-center gap-1.5">
+                      <td className={`py-2.5 px-2.5 text-center ${cellBorderClass} whitespace-nowrap print:hidden`}>
+                        <div className="flex items-center justify-center gap-1">
                           {/* Tombol Tinjau Koreksi AI */}
                           <button
                             type="button"
                             onClick={() => openReviewModal(s)}
-                            className="px-2.5 py-1 bg-white/90 hover:bg-white text-gray-700 border border-slate-200 font-semibold rounded-lg text-[11px] transition cursor-pointer shadow-2xs"
+                            className="px-2 py-1 bg-white/90 hover:bg-white text-gray-700 border border-slate-200 font-semibold rounded-lg text-[11px] transition cursor-pointer shadow-2xs"
                             title="Tinjau & Koreksi Jawaban"
                           >
                             Tinjau AI
@@ -2365,7 +2392,7 @@ export default function CbtLegerNilai() {
                               isRecalculatingScores ||
                               isBulkAiRegrading
                             }
-                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-semibold rounded-lg text-[11px] transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-2xs"
+                            className="inline-flex items-center gap-1 px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-semibold rounded-lg text-[11px] transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shadow-2xs"
                             title={
                               s.status === 'selesai'
                                 ? 'Hitung ulang & pilih skema konversi khusus untuk siswa ini'

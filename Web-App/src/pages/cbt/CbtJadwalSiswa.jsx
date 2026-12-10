@@ -40,6 +40,7 @@ import {
   getExamOperationalDateStr,
   evaluateExamScheduleWindow,
 } from '../../utils/cbtExamTimeHelper';
+import { DEFAULT_CBT_KKM, fetchMapelKkmMap } from '../../services/cbt/scoringService';
 import CbtZoomableImage from '../../components/cbt/CbtZoomableImage';
 
 const formatDateIndo = (dateStr) => {
@@ -130,6 +131,7 @@ export default function CbtJadwalSiswa() {
   const [sesiMap, setSesiMap] = useState({});
   const [settingsUjian, setSettingsUjian] = useState(DEFAULT_PENGATURAN_UJIAN);
   const [rankingMap, setRankingMap] = useState({});
+  const [kkmMap, setKkmMap] = useState({});
   const [loading, setLoading] = useState(true);
   const [filterTab, setFilterTab] = useState('semua');
   const [publishedKisiList, setPublishedKisiList] = useState([]);
@@ -355,7 +357,7 @@ export default function CbtJadwalSiswa() {
       const allJadwalIds = Array.from(new Set((jadwalData || []).map((j) => j.id).filter(Boolean)));
       const allMapelIds = Array.from(new Set((jadwalData || []).map((j) => j.mapel_id).filter(Boolean)));
 
-      // 4. Ambil paralel: bank soal tingkat kelas, pengaturan global, riwayat sesi, pengawas ruangan (cbt_berita_acara), & guru pengampu (jadwal_pelajaran + pembelajaran)
+      // 4. Ambil paralel: bank soal tingkat kelas, pengaturan global, riwayat sesi, pengawas ruangan (cbt_berita_acara), guru pengampu, & KKM mapel
       const [
         { data: availableBanks },
         { data: setRes },
@@ -365,6 +367,7 @@ export default function CbtJadwalSiswa() {
         pemRes,
         guruAktifRes,
         allKelasRes,
+        fetchedKkmMap,
       ] = await Promise.all([
         supabase
           .from('cbt_bank_soal')
@@ -404,7 +407,9 @@ export default function CbtJadwalSiswa() {
         allMapelIds.length > 0
           ? supabase.from('data_kelas').select('id, nama_kelas')
           : Promise.resolve({ data: [] }),
+        fetchMapelKkmMap(supabase, allMapelIds, DEFAULT_CBT_KKM),
       ]);
+      setKkmMap(fetchedKkmMap || {});
 
       const guruAktifById = new Map();
       (guruAktifRes?.data || []).forEach((g) => guruAktifById.set(Number(g.id), g.nama));
@@ -1323,18 +1328,60 @@ export default function CbtJadwalSiswa() {
 
                 {/* Tombol Aksi Siswa & Baris Bawah Keterangan Jumlah Soal (Selaras Card Jadwal CBT Guru) */}
                 <div className="pt-2 border-t border-gray-100 space-y-1.5">
-                  {isSelesai ? (
+                  {isSelesai ? (() => {
+                    const kkmMapel = kkmMap[String(jadwal.mapel_id)] ?? DEFAULT_CBT_KKM;
+                    const hasScore = showHasil && sesi?.nilai_akhir !== null && sesi?.nilai_akhir !== undefined;
+                    const numericScore = hasScore ? Number(sesi.nilai_akhir) : null;
+                    const isLulus = hasScore ? numericScore >= kkmMapel : null;
+                    const isBelumTuntas = hasScore ? numericScore < kkmMapel : false;
+
+                    return (
                     <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50 text-emerald-800 px-3 py-2 rounded-xl border border-emerald-200">
+                      <div
+                        className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
+                          isBelumTuntas
+                            ? 'bg-rose-50 text-rose-900 border-rose-300'
+                            : 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                        }`}
+                      >
                         <div className="flex items-center gap-1.5 font-bold text-[11px]">
-                          <Award size={15} className="text-emerald-600 shrink-0" aria-hidden="true" />
+                          {isBelumTuntas ? (
+                            <AlertCircle size={15} className="text-rose-600 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Award size={15} className="text-emerald-600 shrink-0" aria-hidden="true" />
+                          )}
                           <span>Ujian Selesai Dikumpulkan</span>
                         </div>
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          {showHasil && sesi?.nilai_akhir !== null && sesi?.nilai_akhir !== undefined && (
-                            <span className="font-extrabold text-xs text-emerald-900 bg-white px-2.5 py-0.5 rounded-lg shadow-xs">
-                              Nilai: {Number(sesi.nilai_akhir).toFixed(1)}
-                            </span>
+                          {hasScore && (
+                            <>
+                              <span
+                                className={`font-extrabold text-xs bg-white px-2.5 py-0.5 rounded-lg border shadow-2xs ${
+                                  isBelumTuntas
+                                    ? 'text-rose-900 border-rose-200'
+                                    : 'text-emerald-900 border-emerald-200'
+                                }`}
+                              >
+                                Nilai: {numericScore.toFixed(1)}
+                              </span>
+                              <span className="font-bold text-[10.5px] text-slate-700 bg-white border border-slate-300 px-2 py-0.5 rounded-lg">
+                                KKM: {kkmMapel}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 font-black text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-lg border ${
+                                  isLulus
+                                    ? 'bg-emerald-600 text-white border-emerald-700'
+                                    : 'bg-rose-600 text-white border-rose-700'
+                                }`}
+                              >
+                                {isLulus ? (
+                                  <CheckCircle2 size={11} aria-hidden="true" />
+                                ) : (
+                                  <XCircle size={11} aria-hidden="true" />
+                                )}
+                                <span>{isLulus ? 'LULUS' : 'BELUM TUNTAS'}</span>
+                              </span>
+                            </>
                           )}
                           {showRanking && rankInfo && (
                             <>
@@ -1381,7 +1428,8 @@ export default function CbtJadwalSiswa() {
                         </div>
                       )}
                     </div>
-                  ) : isDiblokir ? (
+                    );
+                  })() : isDiblokir ? (
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-1.5 bg-rose-50 text-rose-800 px-2.5 py-2 rounded-xl border border-rose-200 text-[11px] font-semibold">
                         <Lock size={14} className="text-rose-600 shrink-0" aria-hidden="true" />
@@ -1614,6 +1662,13 @@ export default function CbtJadwalSiswa() {
         const showModalRanking = Boolean(settingsUjian?.tampilkan_ranking);
         const showModalKesalahan = Boolean(settingsUjian?.tampilkan_kesalahan);
         const modalRankInfo = rankingMap[selectedReviewJadwal.id];
+        const modalKkm = kkmMap[String(selectedReviewJadwal.mapel_id)] ?? DEFAULT_CBT_KKM;
+        const modalHasScore =
+          showModalHasil &&
+          selectedReviewSesi?.nilai_akhir !== null &&
+          selectedReviewSesi?.nilai_akhir !== undefined;
+        const modalNumericScore = modalHasScore ? Number(selectedReviewSesi.nilai_akhir) : null;
+        const modalIsLulus = modalHasScore ? modalNumericScore >= modalKkm : null;
         const isSoalSalah = (s) => {
           if (s.jenis_soal === 'pg' || s.jenis_soal === 'isian') return !s.is_benar;
           const bobot = Number(s.bobot_nilai || 1);
@@ -1652,12 +1707,49 @@ export default function CbtJadwalSiswa() {
             <div className="px-6 py-4 bg-gray-50 border-b border-gray-100 space-y-3">
               {showModalHasil && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <div className="bg-white p-3 rounded-2xl border border-emerald-200 shadow-2xs">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 block">Nilai Akhir</span>
-                    <div className="text-xl sm:text-2xl font-black text-emerald-900 mt-0.5">
-                      {selectedReviewSesi?.nilai_akhir !== null && selectedReviewSesi?.nilai_akhir !== undefined
-                        ? Number(selectedReviewSesi.nilai_akhir).toFixed(1)
-                        : '-'}
+                  <div
+                    className={`p-3 rounded-2xl border shadow-2xs ${
+                      modalIsLulus === false
+                        ? 'bg-rose-50 border-rose-300'
+                        : 'bg-emerald-50 border-emerald-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`text-[10px] font-bold uppercase tracking-wider ${
+                          modalIsLulus === false ? 'text-rose-800' : 'text-emerald-800'
+                        }`}
+                      >
+                        Nilai Akhir
+                      </span>
+                      <span className="text-[10px] font-bold text-slate-700 bg-white border border-slate-300 px-1.5 py-0.5 rounded-md">
+                        KKM {modalKkm}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1.5 mt-1">
+                      <div
+                        className={`text-xl sm:text-2xl font-black leading-none ${
+                          modalIsLulus === false ? 'text-rose-900' : 'text-emerald-900'
+                        }`}
+                      >
+                        {modalHasScore ? modalNumericScore.toFixed(1) : '-'}
+                      </div>
+                      {modalHasScore && (
+                        <span
+                          className={`inline-flex items-center gap-0.5 text-[9.5px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md border ${
+                            modalIsLulus
+                              ? 'bg-emerald-600 text-white border-emerald-700'
+                              : 'bg-rose-600 text-white border-rose-700'
+                          }`}
+                        >
+                          {modalIsLulus ? (
+                            <CheckCircle2 size={10} aria-hidden="true" />
+                          ) : (
+                            <XCircle size={10} aria-hidden="true" />
+                          )}
+                          <span>{modalIsLulus ? 'LULUS' : 'BELUM TUNTAS'}</span>
+                        </span>
+                      )}
                     </div>
                   </div>
 
