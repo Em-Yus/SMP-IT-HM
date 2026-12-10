@@ -1,13 +1,25 @@
-import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { supabase } from '../services/supabaseClient';
+import PwaInstallButton from '../components/PwaInstallButton';
 
 export default function LoginGuru() {
   const [nik, setNik] = useState('');
   const [tanggalLahir, setTanggalLahir] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  // Jika dibuka dari shortcut aplikasi Windows/PWA dan sesi login masih aktif, langsung arahkan ke Dashboard
+  useEffect(() => {
+    if (searchParams.get('source') !== 'pwa') return;
+    if (localStorage.getItem('user_guru')) {
+      navigate('/dashboard-guru', { replace: true });
+    } else if (localStorage.getItem('user_siswa')) {
+      navigate('/dashboard-siswa', { replace: true });
+    }
+  }, [searchParams, navigate]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -163,6 +175,10 @@ export default function LoginGuru() {
             <Link to="/pendaftaran-guru" className="text-primary hover:underline font-semibold">
               Daftar di sini
             </Link>
+          </div>
+
+          <div className="pt-4 border-t border-gray-100">
+            <PwaInstallButton variant="login" label="Install Aplikasi (Windows / Chromebook)" />
           </div>
         </form>
       </div>

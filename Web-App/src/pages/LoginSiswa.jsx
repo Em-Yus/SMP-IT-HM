@@ -5,6 +5,7 @@ import { supabase } from '../services/supabaseClient';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 import CryptoJS from 'crypto-js';
 import { ScanLine, User } from 'lucide-react';
+import PwaInstallButton from '../components/PwaInstallButton';
 
 export default function LoginSiswa() {
   const [nisn, setNisn] = useState('');
@@ -221,6 +222,10 @@ export default function LoginSiswa() {
             </div>
           </form>
         )}
+
+        <div className="mt-5 pt-4 border-t border-gray-100">
+          <PwaInstallButton variant="login" label="Install Aplikasi (Windows / Chromebook)" />
+        </div>
       </div>
     </div>
   );

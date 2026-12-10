@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Menu, Megaphone } from 'lucide-react';
 import { supabase } from '../services/supabaseClient';
 import { isBosItem } from '../utils/biayaMutuHelper';
+import PwaInstallButton from '../components/PwaInstallButton';
 
 export default function LandingPage() {
   const [isScrolled, setIsScrolled] = useState(false);
@@ -187,15 +188,18 @@ export default function LandingPage() {
               <a href="#ppdb" className="nav-item transition duration-300">PPDB</a>
               <a href="#kontak" className="nav-item transition duration-300">Kontak</a>
             </div>
-            {loggedInRole ? (
-              <Link to={loggedInRole === 'guru' ? "/dashboard-guru" : "/dashboard-siswa"} className="bg-[#85c226] hover:bg-green-600 text-white px-5 py-2 rounded-full font-bold transition transform hover:scale-105 shadow-md text-sm flex items-center gap-2">
-                <i className="fas fa-columns"></i> <span>Dashboard</span>
-              </Link>
-            ) : (
-              <Link to="/login-siswa" className="bg-[#85c226] hover:bg-green-600 text-white px-5 py-2 rounded-full font-bold transition transform hover:scale-105 shadow-md text-sm flex items-center gap-2">
-                <i className="fas fa-sign-in-alt"></i> <span>Login / Daftar</span>
-              </Link>
-            )}
+            <div className="flex items-center gap-2.5">
+              <PwaInstallButton variant="navbar" isScrolled={isScrolled} />
+              {loggedInRole ? (
+                <Link to={loggedInRole === 'guru' ? "/dashboard-guru" : "/dashboard-siswa"} className="bg-[#85c226] hover:bg-green-600 text-white px-5 py-2 rounded-full font-bold transition transform hover:scale-105 shadow-md text-sm flex items-center gap-2">
+                  <i className="fas fa-columns"></i> <span>Dashboard</span>
+                </Link>
+              ) : (
+                <Link to="/login-siswa" className="bg-[#85c226] hover:bg-green-600 text-white px-5 py-2 rounded-full font-bold transition transform hover:scale-105 shadow-md text-sm flex items-center gap-2">
+                  <i className="fas fa-sign-in-alt"></i> <span>Login / Daftar</span>
+                </Link>
+              )}
+            </div>
           </div>
 
           {/* Mobile Menu Button */}
@@ -212,7 +216,11 @@ export default function LandingPage() {
             <a href="#akademik" onClick={() => setIsMobileMenuOpen(false)} className="block py-3 px-6 hover:bg-blue-50 hover:text-[#85c226]">Akademik</a>
             <a href="#ppdb" onClick={() => setIsMobileMenuOpen(false)} className="block py-3 px-6 hover:bg-blue-50 hover:text-[#85c226]">PPDB</a>
             <a href="#kontak" onClick={() => setIsMobileMenuOpen(false)} className="block py-3 px-6 hover:bg-blue-50 hover:text-[#85c226]">Kontak</a>
-            <div className="border-t border-gray-100 p-4">
+            <div className="border-t border-gray-100 p-4 space-y-2.5">
+              <PwaInstallButton
+                variant="mobile-menu"
+                onAfterClick={() => setIsMobileMenuOpen(false)}
+              />
               {loggedInRole ? (
                 <Link to={loggedInRole === 'guru' ? "/dashboard-guru" : "/dashboard-siswa"} className="block text-center bg-[#85c226] text-white py-3 rounded-lg font-bold hover:bg-green-600 transition">
                   Buka Dashboard

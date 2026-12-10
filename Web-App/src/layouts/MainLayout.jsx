@@ -6,6 +6,7 @@ import {
   FileSignature, FileCheck, FileText, CalendarDays, BookOpen
 } from 'lucide-react';
 import { menusConfig as menus } from '../utils/menuConfig';
+import PwaInstallButton from '../components/PwaInstallButton';
 
 export default function MainLayout() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -369,13 +370,16 @@ export default function MainLayout() {
           )}
         </nav>
 
-        <div className="p-4 border-t border-gray-100 shrink-0 bg-white flex gap-2">
-          <button onClick={handleLogout} className="flex-1 flex items-center justify-center gap-2 text-red-500 hover:bg-red-50 py-2 rounded-lg transition font-medium">
-            <LogOut size={18} /> Keluar
-          </button>
-          <button onClick={toggleMobileMenu} className="md:hidden flex items-center justify-center text-gray-500 hover:bg-gray-100 px-3 py-2 rounded-lg transition bg-gray-50 border border-gray-200" title="Tutup Menu">
-            <X size={20} />
-          </button>
+        <div className="p-4 border-t border-gray-100 shrink-0 bg-white space-y-2">
+          <PwaInstallButton variant="sidebar" label="Install Aplikasi" />
+          <div className="flex gap-2">
+            <button onClick={handleLogout} className="flex-1 flex items-center justify-center gap-2 text-red-500 hover:bg-red-50 py-2 rounded-lg transition font-medium">
+              <LogOut size={18} /> Keluar
+            </button>
+            <button onClick={toggleMobileMenu} className="md:hidden flex items-center justify-center text-gray-500 hover:bg-gray-100 px-3 py-2 rounded-lg transition bg-gray-50 border border-gray-200" title="Tutup Menu">
+              <X size={20} />
+            </button>
+          </div>
         </div>
       </aside>
 
