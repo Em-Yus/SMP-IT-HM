@@ -76,6 +76,7 @@ import CbtJadwalUjian from './pages/cbt/CbtJadwalUjian';
 import CbtBankSoal from './pages/cbt/CbtBankSoal';
 import CbtRuangPengawas from './pages/cbt/CbtRuangPengawas';
 import CbtLegerNilai from './pages/cbt/CbtLegerNilai';
+import CbtDaftarRemedial from './pages/cbt/CbtDaftarRemedial';
 import CbtUjianSiswa from './pages/cbt/CbtUjianSiswa';
 import CbtJadwalSiswa from './pages/cbt/CbtJadwalSiswa';
 import CbtDaftarHadirPrint from './components/cbt/CbtDaftarHadirPrint';
@@ -161,6 +162,7 @@ function App() {
           <Route path="/cbt/bank-soal" element={<CbtBankSoal />} />
           <Route path="/cbt/pengawas/:jadwalId" element={<CbtRuangPengawas />} />
           <Route path="/cbt/nilai/:jadwalId" element={<CbtLegerNilai />} />
+          <Route path="/cbt/remedial" element={<CbtDaftarRemedial />} />
 
           <Route path="*" element={<UnderConstruction />} />
         </Route>

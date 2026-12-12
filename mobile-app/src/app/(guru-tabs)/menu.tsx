@@ -74,6 +74,7 @@ const menuGroups = [
     items: [
       { name: 'SOP', icon: ClipboardList, route: '/ujian/tata-tertib' },
       { name: 'Jadwal Ujian', icon: CalendarDays, route: '/ujian/jadwal' },
+      { name: 'Daftar Remedial', icon: BookOpenCheck, route: '/ujian/remedial' },
     ]
   },
   {
@@ -116,6 +117,8 @@ export default function MenuScreen() {
     '/cbt-sop': '/ujian/tata-tertib',
     '/cbt/jadwal': '/ujian/jadwal',
     '/cbt-jadwal': '/ujian/jadwal',
+    '/cbt/remedial': '/ujian/remedial',
+    '/cbt-remedial': '/ujian/remedial',
     '/pengeluaran': '/pengeluaran',
     '/input-pengeluaran': '/pengeluaran',
     '/rekap-keuangan': '/rekap-keuangan',
@@ -156,7 +159,7 @@ export default function MenuScreen() {
     try {
       const { data: jabatanGuru } = await supabase.from('jabatan_guru').select('*').eq('guru_id', guruId).maybeSingle();
       if (!jabatanGuru) {
-        setAllowedRoutes([]);
+        setAllowedRoutes(['/rekap-honor-guru', '/pengaturan-aplikasi', '/ujian/remedial']);
         return;
       }
       const roleNames = [];
@@ -175,6 +178,7 @@ export default function MenuScreen() {
       const mergedAkses = new Set<string>();
       mergedAkses.add('/pengaturan-aplikasi');
       mergedAkses.add('/rekap-honor-guru'); // Semua guru dapat mengakses rekap honor masing-masing
+      mergedAkses.add('/ujian/remedial'); // Semua guru & dewan kependidikan dapat mengakses daftar remedial
 
       // Rule CBT:
       // Menu SOP muncul untuk Ketua Panitia ketika ditunjuk,
@@ -290,7 +294,7 @@ export default function MenuScreen() {
       setAllowedRoutes(Array.from(mergedAkses));
     } catch (e) {
       console.error('Error in fetchHakAkses:', e);
-      setAllowedRoutes(['/rekap-honor-guru', '/pengaturan-aplikasi']);
+      setAllowedRoutes(['/rekap-honor-guru', '/pengaturan-aplikasi', '/ujian/remedial']);
     }
   };
 
@@ -306,7 +310,7 @@ export default function MenuScreen() {
       '/kokurikuler', '/galeri-website', '/pengumuman', '/pengaturan-aplikasi',
       '/rekap-honor-guru', '/qr-presensi-guru', '/master-jam-guru',
       '/pengeluaran', '/rekap-keuangan', '/laporan-keuangan', '/input-pengeluaran',
-      '/ujian/jadwal', '/ujian/tata-tertib', '/ujian/soal', '/ujian/awasi', '/ujian/nilai'
+      '/ujian/jadwal', '/ujian/tata-tertib', '/ujian/soal', '/ujian/awasi', '/ujian/nilai', '/ujian/remedial'
     ];
 
     if (implementedRoutes.includes(route)) {

@@ -3,7 +3,7 @@ import { Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { 
   Menu, X, LogOut, LayoutDashboard, Image as ImageIcon, Megaphone, 
   Trophy, UserMinus, UserCog, Building2, DoorOpen, Search,
-  FileSignature, FileCheck, FileText, CalendarDays, BookOpen
+  FileSignature, FileCheck, FileText, CalendarDays, BookOpen, ClipboardList
 } from 'lucide-react';
 import { menusConfig as menus } from '../utils/menuConfig';
 
@@ -186,6 +186,10 @@ export default function MainLayout() {
     if (path === '/cbt/bank-soal') {
       return cbtStatus.hasKetuaPanitia && (cbtStatus.isPanitiaMember || cbtStatus.isKetuaSignedSop);
     }
+    // Daftar Siswa Remedial dapat diakses oleh semua guru dan dewan kependidikan
+    if (path === '/cbt/remedial') {
+      return true;
+    }
     if (path.startsWith('/cbt/')) {
       return cbtStatus.hasKetuaPanitia;
     }
@@ -253,6 +257,8 @@ export default function MainLayout() {
         if (cbtStatus.hasKetuaPanitia && (cbtStatus.isPanitiaMember || cbtStatus.isKetuaSignedSop)) {
           items.push({ to: "/cbt/jadwal", icon: CalendarDays, label: "Jadwal Ujian" });
         }
+        // Menu Daftar Remedial: Terbuka untuk semua guru dan dewan kependidikan
+        items.push({ to: "/cbt/remedial", icon: ClipboardList, label: "Daftar Remedial" });
         return {
           ...group,
           items
