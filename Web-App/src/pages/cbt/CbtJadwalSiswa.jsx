@@ -41,6 +41,7 @@ import {
   evaluateExamScheduleWindow,
 } from '../../utils/cbtExamTimeHelper';
 import { DEFAULT_CBT_KKM, fetchMapelKkmMap } from '../../services/cbt/scoringService';
+import { autoFinalizeExpiredCbtSessions } from '../../services/cbt/cbtAutoFinalizeService';
 import CbtZoomableImage from '../../components/cbt/CbtZoomableImage';
 
 const formatDateIndo = (dateStr) => {
@@ -356,6 +357,9 @@ export default function CbtJadwalSiswa() {
 
       const allJadwalIds = Array.from(new Set((jadwalData || []).map((j) => j.id).filter(Boolean)));
       const allMapelIds = Array.from(new Set((jadwalData || []).map((j) => j.mapel_id).filter(Boolean)));
+
+      // Selesaikan otomatis sesi milik siswa ini yang sudah melewati batas (18.00 WIB fleksibel / jam_selesai ketat)
+      await autoFinalizeExpiredCbtSessions(supabase, { siswaId: parsedSiswa.id });
 
       // 4. Ambil paralel: bank soal tingkat kelas, pengaturan global, riwayat sesi, pengawas ruangan (cbt_berita_acara), guru pengampu, & KKM mapel
       const [

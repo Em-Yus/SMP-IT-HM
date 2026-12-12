@@ -50,7 +50,9 @@ import {
   mergeExamTimeSettings,
   buildExamDateTimeMs,
   evaluateExamScheduleWindow,
+  resolveSessionFinishDeadline,
 } from '../../utils/cbtExamTimeHelper';
+import { autoFinalizeExpiredCbtSessions } from '../../services/cbt/cbtAutoFinalizeService';
 
 const SECRET_KEY = import.meta.env.VITE_KARTU_SISWA_SECRET || "KARTU_SISWA_SECRET";
 
@@ -263,9 +265,12 @@ export default function CbtUjianSiswa() {
   const answerInputRef = useRef(null);
   const questionCardRef = useRef(null);
 
-  // Antrean debounce auto-save ketikan teks (memangkas >90% request DB saat 113+ siswa mengetik)
+  // Antrean debounce auto-save ketikan teks + antrean retry jawaban tertunda saat jaringan putus
   const answerSyncTimersRef = useRef({});
   const pendingAnswerSyncRef = useRef({});
+  const failedAnswerQueueRef = useRef({});
+  const answerRetryInFlightRef = useRef(false);
+  const [unsyncedAnswerCount, setUnsyncedAnswerCount] = useState(0);
 
   // Refs untuk sinkronisasi state tanpa stale closure di dalam hook/callback
   const sesiSiswaRef = useRef(sesiSiswa);
@@ -1880,6 +1885,12 @@ export default function CbtUjianSiswa() {
         });
       }
 
+      // Gunakan Pengaturan Ujian Global terlebih dahulu agar sesi kedaluwarsa langsung terdeteksi sebelum resume
+      const setRes = setQueryRes?.data || null;
+      const loadedSettings = mergeExamTimeSettings(DEFAULT_PENGATURAN_UJIAN, setRes);
+      setSettingsUjian(loadedSettings);
+      settingsUjianRef.current = loadedSettings;
+
       // 1. Cek Sesi Siswa terlebih dahulu agar jika statusnya 'diblokir', UI langsung render Halaman Terblokir seketika
       let sesi = sesiRes?.data || null;
 
@@ -1892,6 +1903,27 @@ export default function CbtUjianSiswa() {
             text: 'Status ujian kamu sudah selesai. Mengarahkan ke halaman Jadwal Ujian...',
             timer: 1500,
             showConfirmButton: false,
+          }).finally(() => navigate('/cbt/jadwal-siswa', { replace: true }));
+          return;
+        }
+
+        // Cek apakah sesi yang sedang berjalan/diblokir/dijeda sudah melewati batas penyelesaian (18.00 WIB fleksibel / jam_selesai ketat)
+        const existingDeadline = resolveSessionFinishDeadline(sesi, jData, loadedSettings);
+        if (existingDeadline.isExpired) {
+          isLeavingSafelyRef.current = true;
+          await autoFinalizeExpiredCbtSessions(supabase, {
+            jadwalId: jData.id,
+            siswaId: parsedSiswa.id,
+            settingsUjian: loadedSettings,
+            force: true,
+          });
+          Swal.fire({
+            icon: 'info',
+            title: 'Waktu Ujian Telah Berakhir',
+            text: existingDeadline.waktuSelesaiFleksibel
+              ? 'Batas pergantian hari ujian (18.00 WIB) telah terlewati. Jawaban yang tersimpan otomatis dikumpulkan.'
+              : `Waktu ujian berakhir pada pukul ${String(jData.jam_selesai || '').slice(0, 5)} WIB. Jawaban yang tersimpan otomatis dikumpulkan.`,
+            confirmButtonColor: '#2a2c87',
           }).finally(() => navigate('/cbt/jadwal-siswa', { replace: true }));
           return;
         }
@@ -1971,13 +2003,6 @@ export default function CbtUjianSiswa() {
         isResumingRef.current = false;
         setCurrentStep('scan');
       }
-
-      // Gunakan Pengaturan Ujian Global yang sudah diambil secara paralel di atas
-      const setRes = setQueryRes?.data || null;
-
-      const loadedSettings = mergeExamTimeSettings(DEFAULT_PENGATURAN_UJIAN, setRes);
-      setSettingsUjian(loadedSettings);
-      settingsUjianRef.current = loadedSettings;
 
       // Validasi Tanggal Operasional (pergantian hari pukul 18.00 WIB) & Waktu Pelaksanaan Ujian (jika sesi baru dimulai)
       if (!sesi || (sesi.status !== 'mengerjakan' && sesi.status !== 'diblokir' && sesi.status !== 'dijeda')) {
@@ -2090,12 +2115,18 @@ export default function CbtUjianSiswa() {
       const finalSoals = processExamQuestions(policyFilteredSoals, isAcakSoal, isAcakOpsi, storedSiswa.id, jadwalId);
       setSoalList(finalSoals);
 
-      // Ambil Jawaban Tersimpan (DB + merge backup lokal jika Mode Berkelanjutan aktif)
+      // Ambil Jawaban Tersimpan (DB + merge antrean offline yang cocok dengan waktu_mulai sesi ini)
       if (sesi?.id) {
+        const answersKey = `cbt_answers_web_${sesi.id}`;
+        const unsyncedKey = `cbt_unsynced_answers_web_${sesi.id}`;
+
         if (!isModeBerkelanjutan) {
           try {
-            localStorage.removeItem(`cbt_answers_web_${sesi.id}`);
+            localStorage.removeItem(answersKey);
+            localStorage.removeItem(unsyncedKey);
           } catch (_e) {}
+          failedAnswerQueueRef.current = {};
+          setUnsyncedAnswerCount(0);
           setJawabanState({});
         } else {
           const { data: storedAnswers } = await supabase
@@ -2111,26 +2142,71 @@ export default function CbtUjianSiswa() {
             };
           });
 
+          let restoredUnsynced = {};
           try {
-            const localRaw = localStorage.getItem(`cbt_answers_web_${sesi.id}`);
-            if (localRaw) {
-              const localParsed = JSON.parse(localRaw);
-              if (localParsed && typeof localParsed === 'object') {
-                Object.entries(localParsed).forEach(([sId, entry]) => {
-                  const dbVal = loadedMap[sId]?.jawaban || '';
-                  const locVal = entry?.jawaban || '';
-                  if (!dbVal && locVal) {
-                    loadedMap[sId] = {
-                      jawaban: locVal,
-                      isRagu: Boolean(entry?.isRagu),
-                    };
-                  }
-                });
+            const rawQ = localStorage.getItem(unsyncedKey);
+            if (rawQ) {
+              const parsedQ = JSON.parse(rawQ);
+              if (
+                parsedQ &&
+                parsedQ.sessionStartIso &&
+                parsedQ.sessionStartIso === sesi.waktu_mulai &&
+                parsedQ.items &&
+                typeof parsedQ.items === 'object'
+              ) {
+                restoredUnsynced = parsedQ.items;
+              } else {
+                localStorage.removeItem(unsyncedKey);
               }
             }
           } catch (_e) {}
 
+          const hasRemote = Boolean(storedAnswers && storedAnswers.length > 0);
+          const hasMatchingUnsynced = Object.keys(restoredUnsynced).length > 0;
+
+          if (hasRemote || hasMatchingUnsynced) {
+            try {
+              const localRaw = localStorage.getItem(answersKey);
+              if (localRaw) {
+                const localParsed = JSON.parse(localRaw);
+                if (localParsed && typeof localParsed === 'object') {
+                  Object.entries(localParsed).forEach(([sId, entry]) => {
+                    const dbVal = loadedMap[sId]?.jawaban || '';
+                    const locVal = entry?.jawaban || '';
+                    if (!dbVal && locVal) {
+                      loadedMap[sId] = {
+                        jawaban: locVal,
+                        isRagu: Boolean(entry?.isRagu),
+                      };
+                    }
+                  });
+                }
+              }
+            } catch (_e) {}
+
+            Object.values(restoredUnsynced).forEach((item) => {
+              if (item?.soal_id) {
+                loadedMap[item.soal_id] = {
+                  jawaban: item.jawaban_siswa || '',
+                  isRagu: Boolean(item.is_ragu),
+                };
+              }
+            });
+          } else {
+            // DB jawaban kosong dan tidak ada antrean offline sesi aktif (mis. habis di-reset Mulai Lagi)
+            try {
+              localStorage.removeItem(answersKey);
+            } catch (_e) {}
+          }
+
+          failedAnswerQueueRef.current = restoredUnsynced;
+          setUnsyncedAnswerCount(Object.keys(restoredUnsynced).length);
           setJawabanState(loadedMap);
+          if (Object.keys(restoredUnsynced).length > 0) {
+            setTimeout(() => {
+              flushFailedAnswerQueue();
+            }, 600);
+          }
         }
       }
     } catch (err) {
@@ -2167,25 +2243,29 @@ export default function CbtUjianSiswa() {
     };
   }, []);
 
-  // Pengaturan "Waktu Selesai Fleksibel" (default nonaktif/ketat): jika nonaktif dan jam selesai jadwal tiba, otomatis selesaikan ujian serentak walaupun sisa durasi masih ada
+  // Penjaga batas waktu penyelesaian otomatis real-time:
+  // - Mode fleksibel (`waktu_selesai_fleksibel = true`)  -> selesai otomatis saat pergantian hari pukul 18.00 WIB.
+  // - Mode ketat (`waktu_selesai_fleksibel = false`)     -> selesai serentak tepat pada `jam_selesai` jadwal.
   useEffect(() => {
     if (currentStep !== 'soal' || !jadwal || isSubmitting) return;
 
-    const checkStrictEndTime = () => {
+    const checkFinishDeadline = () => {
       if (strictEndTriggeredRef.current || isLeavingSafelyRef.current) return;
-      const { waktuSelesaiFleksibel } = resolveExamTimeFlags(settingsUjianRef.current);
-      if (waktuSelesaiFleksibel) return;
-      const endMs = buildExamDateTimeMs(jadwal?.tanggal_ujian, jadwal?.jam_selesai);
-      if (endMs && Date.now() >= endMs) {
+      const deadlineEval = resolveSessionFinishDeadline(
+        sesiSiswaRef.current || sesiSiswa,
+        jadwal,
+        settingsUjianRef.current
+      );
+      if (deadlineEval.isExpired) {
         strictEndTriggeredRef.current = true;
         handleSubmitUjianRef.current?.(true);
       }
     };
 
-    checkStrictEndTime();
-    const strictTimer = setInterval(checkStrictEndTime, 1000);
-    return () => clearInterval(strictTimer);
-  }, [currentStep, jadwal, isSubmitting, settingsUjian]);
+    checkFinishDeadline();
+    const deadlineTimer = setInterval(checkFinishDeadline, 1000);
+    return () => clearInterval(deadlineTimer);
+  }, [currentStep, jadwal, sesiSiswa, isSubmitting, settingsUjian]);
 
   // Countdown Timer Stabil Berbasis Timestamp (tidak ter-reset setiap detik / refresh, auto-save ke DB setiap 10 detik)
   useEffect(() => {
@@ -2728,6 +2808,85 @@ export default function CbtUjianSiswa() {
     };
   }, [currentStep, isBlocked, currentIndex]);
 
+  const persistUnsyncedAnswerQueue = () => {
+    const activeSesi = sesiSiswaRef.current;
+    if (!activeSesi?.id) return;
+    const key = `cbt_unsynced_answers_web_${activeSesi.id}`;
+    const items = failedAnswerQueueRef.current || {};
+    const count = Object.keys(items).length;
+    setUnsyncedAnswerCount(count);
+    try {
+      if (count === 0) {
+        localStorage.removeItem(key);
+      } else {
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            sessionStartIso: activeSesi.waktu_mulai || '',
+            items,
+          })
+        );
+      }
+    } catch (_e) {}
+  };
+
+  const syncAnswerPayloadsToDb = async (payloads) => {
+    if (!Array.isArray(payloads) || payloads.length === 0 || isSubmittingRef.current) return;
+    payloads.forEach((p) => {
+      if (p?.soal_id !== undefined && p?.soal_id !== null) {
+        failedAnswerQueueRef.current[String(p.soal_id)] = p;
+      }
+    });
+    persistUnsyncedAnswerQueue();
+
+    try {
+      const { error } = await supabase
+        .from('cbt_jawaban_siswa')
+        .upsert(payloads, { onConflict: 'sesi_id,soal_id' });
+
+      if (error) throw error;
+
+      payloads.forEach((p) => {
+        const k = String(p.soal_id);
+        const queued = failedAnswerQueueRef.current[k];
+        if (queued && queued.updated_at === p.updated_at) {
+          delete failedAnswerQueueRef.current[k];
+        }
+      });
+      persistUnsyncedAnswerQueue();
+    } catch (_err) {
+      persistUnsyncedAnswerQueue();
+    }
+  };
+
+  const flushFailedAnswerQueue = async () => {
+    if (answerRetryInFlightRef.current || isSubmittingRef.current) return;
+    const queuedList = Object.values(failedAnswerQueueRef.current || {});
+    if (queuedList.length === 0) return;
+
+    answerRetryInFlightRef.current = true;
+    try {
+      const { error } = await supabase
+        .from('cbt_jawaban_siswa')
+        .upsert(queuedList, { onConflict: 'sesi_id,soal_id' });
+
+      if (!error) {
+        queuedList.forEach((p) => {
+          const k = String(p.soal_id);
+          const current = failedAnswerQueueRef.current[k];
+          if (current && current.updated_at === p.updated_at) {
+            delete failedAnswerQueueRef.current[k];
+          }
+        });
+        persistUnsyncedAnswerQueue();
+      }
+    } catch (_e) {
+      // Dicoba ulang otomatis pada siklus berikut atau saat event online
+    } finally {
+      answerRetryInFlightRef.current = false;
+    }
+  };
+
   const clearPendingAnswerSyncs = () => {
     Object.values(answerSyncTimersRef.current || {}).forEach((t) => clearTimeout(t));
     answerSyncTimersRef.current = {};
@@ -2737,13 +2896,30 @@ export default function CbtUjianSiswa() {
   const flushPendingAnswerSyncs = () => {
     const entries = Object.values(pendingAnswerSyncRef.current || {});
     clearPendingAnswerSyncs();
-    if (entries.length === 0 || isSubmittingRef.current) return;
-    supabase
-      .from('cbt_jawaban_siswa')
-      .upsert(entries, { onConflict: 'sesi_id,soal_id' })
-      .then(() => {})
-      .catch(() => {});
+    if (entries.length > 0 && !isSubmittingRef.current) {
+      syncAnswerPayloadsToDb(entries);
+    } else if (Object.keys(failedAnswerQueueRef.current || {}).length > 0 && !isSubmittingRef.current) {
+      flushFailedAnswerQueue();
+    }
   };
+
+  // Auto-retry berkala tiap 8 detik + langsung kirim ulang begitu koneksi browser kembali online
+  useEffect(() => {
+    if (currentStep !== 'soal' || !sesiSiswa?.id) return;
+    const handleOnline = () => {
+      flushFailedAnswerQueue();
+    };
+    window.addEventListener('online', handleOnline);
+    const retryInterval = setInterval(() => {
+      if (Object.keys(failedAnswerQueueRef.current || {}).length > 0) {
+        flushFailedAnswerQueue();
+      }
+    }, 8000);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      clearInterval(retryInterval);
+    };
+  }, [currentStep, sesiSiswa?.id]);
 
   // Flush sisa ketikan teks tertunda saat berpindah nomor soal & bersihkan timer saat unmount
   useEffect(() => {
@@ -2787,7 +2963,7 @@ export default function CbtUjianSiswa() {
           updated_at: new Date().toISOString(),
         };
 
-        // 2. Sync ke DB (Debounce 800ms untuk ketikan teks, langsung untuk PG)
+        // 2. Sync ke DB dengan antrean retry otomatis (Debounce 800ms untuk ketikan teks, langsung untuk PG)
         if (useDebounce) {
           pendingAnswerSyncRef.current[soalId] = rowPayload;
           if (answerSyncTimersRef.current[soalId]) {
@@ -2798,11 +2974,7 @@ export default function CbtUjianSiswa() {
             delete pendingAnswerSyncRef.current[soalId];
             delete answerSyncTimersRef.current[soalId];
             if (payloadToSend && !isSubmittingRef.current) {
-              supabase
-                .from('cbt_jawaban_siswa')
-                .upsert(payloadToSend, { onConflict: 'sesi_id,soal_id' })
-                .then(() => {})
-                .catch(() => {});
+              syncAnswerPayloadsToDb([payloadToSend]);
             }
           }, 800);
         } else {
@@ -2811,11 +2983,7 @@ export default function CbtUjianSiswa() {
             delete answerSyncTimersRef.current[soalId];
             delete pendingAnswerSyncRef.current[soalId];
           }
-          supabase
-            .from('cbt_jawaban_siswa')
-            .upsert(rowPayload, { onConflict: 'sesi_id,soal_id' })
-            .then(() => {})
-            .catch(() => {});
+          syncAnswerPayloadsToDb([rowPayload]);
         }
       }
       return updated;
@@ -2895,7 +3063,7 @@ export default function CbtUjianSiswa() {
       };
 
       if (sesiSiswa?.id && activeBankModeBerkelanjutanRef.current) {
-        supabase.from('cbt_jawaban_siswa').upsert(
+        syncAnswerPayloadsToDb([
           {
             sesi_id: sesiSiswa.id,
             soal_id: soalId,
@@ -2903,8 +3071,7 @@ export default function CbtUjianSiswa() {
             is_ragu: !current.isRagu,
             updated_at: new Date().toISOString(),
           },
-          { onConflict: 'sesi_id, soal_id' }
-        );
+        ]);
       }
       return updated;
     });
@@ -3209,7 +3376,10 @@ export default function CbtUjianSiswa() {
       // Bersihkan backup lokal HANYA setelah server memastikan status selesai tersimpan
       try {
         localStorage.removeItem(`cbt_answers_web_${activeSesi.id}`);
+        localStorage.removeItem(`cbt_unsynced_answers_web_${activeSesi.id}`);
       } catch (_e) {}
+      failedAnswerQueueRef.current = {};
+      setUnsyncedAnswerCount(0);
 
       const curSet = settingsUjianRef.current || settingsUjian || DEFAULT_PENGATURAN_UJIAN;
       let rankSummary = null;
@@ -4052,6 +4222,20 @@ export default function CbtUjianSiswa() {
 
         {/* Kontrol Kanan: Timer, Jeda, Selesai (Dinamis), Daftar Soal */}
         <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 sm:gap-2 min-w-0">
+          {/* Indikator jika ada jawaban lokal belum tersinkron ke server */}
+          {unsyncedAnswerCount > 0 && (
+            <button
+              type="button"
+              role="status"
+              aria-live="polite"
+              onClick={flushFailedAnswerQueue}
+              title="Klik untuk mencoba mengirim ulang jawaban sekarang"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[11px] font-bold transition cursor-pointer"
+            >
+              <span>{unsyncedAnswerCount} blm sinkron</span>
+            </button>
+          )}
+
           {/* Countdown Timer */}
           <div
             className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl font-mono text-xs sm:text-sm font-black shadow-inner ${

@@ -8,6 +8,7 @@ import {
   groupStudentNilaiByMapel,
 } from '../utils/nilaiHelper';
 import { resolveFreshSiswaSession } from '../utils/resolveFreshSiswaSession';
+import { autoFinalizeExpiredCbtSessions } from '../services/cbt/cbtAutoFinalizeService';
 
 export default function NilaiSiswa() {
   const [rawNilaiRows, setRawNilaiRows] = useState([]);
@@ -58,6 +59,10 @@ export default function NilaiSiswa() {
       const resolved = await resolveFreshSiswaSession(parsed, { persist: true });
       const activeUser = resolved?.siswa || parsed;
       setUserData(activeUser);
+
+      if (activeUser?.id) {
+        await autoFinalizeExpiredCbtSessions(supabase, { siswaId: activeUser.id });
+      }
 
       const { rows, availableTahun: yearsFromData, cbtAddedCount: addedFromCbt } =
         await fetchStudentMergedNilai(supabase, {

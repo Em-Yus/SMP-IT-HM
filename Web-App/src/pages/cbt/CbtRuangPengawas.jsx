@@ -21,6 +21,7 @@ import {
   evaluateEssayLocalFallback,
 } from '../../services/cbt/aiGradingService';
 import { getSapaanPegawai } from '../../utils/sapaanHelper';
+import { autoFinalizeExpiredCbtSessions } from '../../services/cbt/cbtAutoFinalizeService';
 
 export default function CbtRuangPengawas() {
   const { jadwalId } = useParams();
@@ -256,9 +257,18 @@ export default function CbtRuangPengawas() {
         }
       });
 
+    // 4. Pemantau batas waktu penyelesaian otomatis (tiap 60 detik saat ruang pengawas terbuka)
+    const autoFinalizeInterval = setInterval(async () => {
+      const res = await autoFinalizeExpiredCbtSessions(supabase, { jadwalId, force: true });
+      if (res?.finalizedCount > 0) {
+        fetchJadwalAndSessions(false);
+      }
+    }, 60000);
+
     return () => {
       if (debounceRefreshTimer) clearTimeout(debounceRefreshTimer);
       if (proctorWatchInterval) clearInterval(proctorWatchInterval);
+      clearInterval(autoFinalizeInterval);
       supabase.removeChannel(dbChannel);
       supabase.removeChannel(examChannel);
       supabase.removeChannel(cmdChannel);
@@ -268,6 +278,9 @@ export default function CbtRuangPengawas() {
   const fetchJadwalAndSessions = async (showLoading = true) => {
     if (showLoading) setLoading(true);
     try {
+      // Selesaikan otomatis sesi lama yang sudah melewati batas (18.00 WIB fleksibel / jam_selesai ketat)
+      await autoFinalizeExpiredCbtSessions(supabase, { jadwalId });
+
       // Ambil data jadwal, master ruang, master kelas, peserta ruang, dan sesi siswa secara PARALEL
       const [jRes, rRes, kRes, prRes, sesiRes] = await Promise.all([
         supabase
@@ -1330,11 +1343,12 @@ export default function CbtRuangPengawas() {
           await supabase.from('cbt_jawaban_siswa').delete().in('sesi_id', sesiIds);
           await supabase.from('cbt_log_pelanggaran').delete().in('sesi_id', sesiIds);
 
-          // 2. Reset skor, nilai akhir, pelanggaran ke 0 dan kembalikan waktu penuh
+          // 2. Reset skor, nilai akhir, pelanggaran ke 0, perbarui waktu_mulai, dan kembalikan waktu penuh
           const { error: resetErr } = await supabase
             .from('cbt_sesi_siswa')
             .update({
               status: 'mengerjakan',
+              waktu_mulai: new Date().toISOString(),
               waktu_selesai: null,
               sisa_detik: durationSecs,
               skor_pg: 0,
@@ -1474,11 +1488,12 @@ export default function CbtRuangPengawas() {
         await supabase.from('cbt_jawaban_siswa').delete().eq('sesi_id', sesi.id);
         await supabase.from('cbt_log_pelanggaran').delete().eq('sesi_id', sesi.id);
 
-        // 2. Reset sesi ke awal (nilai 0, waktu penuh, pelanggaran 0)
+        // 2. Reset sesi ke awal (nilai 0, waktu penuh, pelanggaran 0, waktu_mulai baru)
         const { error } = await supabase
           .from('cbt_sesi_siswa')
           .update({
             status: 'mengerjakan',
+            waktu_mulai: new Date().toISOString(),
             waktu_selesai: null,
             sisa_detik: durationSecs,
             skor_pg: 0,

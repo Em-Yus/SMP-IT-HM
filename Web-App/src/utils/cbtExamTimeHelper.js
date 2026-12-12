@@ -1,4 +1,4 @@
-import { getLocalDate } from './dateUtils';
+import { getLocalDate, getOperationalDate } from './dateUtils';
 
 /**
  * Helper terpusat logika jadwal & waktu ujian CBT (Web-App & Mobile-App 100% sinkron).
@@ -142,5 +142,73 @@ export function evaluateExamScheduleWindow(jadwal, rawSettings, nowDate = new Da
     jamSelesaiLabel,
     isBeforeStart,
     isAfterEnd,
+  };
+}
+
+/**
+ * Menentukan tanggal hari operasional ('YYYY-MM-DD') tempat sesi ujian siswa dimulai.
+ * Berpatokan pada `sesi.waktu_mulai` (aturan pergantian hari 18.00 WIB) agar walau
+ * `jadwal.tanggal_ujian` digeser ke hari lain untuk susulan/remedial, sesi lama tetap
+ * mengikuti hari pelaksanaannya sendiri.
+ */
+export function getSessionOperationalDateStr(sesi, jadwal) {
+  const rawStart = sesi?.waktu_mulai || sesi?.created_at;
+  if (rawStart) {
+    const dt = new Date(rawStart);
+    if (!Number.isNaN(dt.getTime())) {
+      const op = getOperationalDate(dt);
+      return getLocalDate(op);
+    }
+  }
+  if (jadwal?.tanggal_ujian) {
+    return String(jadwal.tanggal_ujian).slice(0, 10);
+  }
+  return getExamOperationalDateStr();
+}
+
+/**
+ * Menghitung batas waktu penyelesaian otomatis untuk satu sesi siswa yang sudah login:
+ * - Jika `waktu_selesai_fleksibel = true`  -> selesai maksimal pukul 18.00 WIB pada hari operasional sesi dimulai.
+ * - Jika `waktu_selesai_fleksibel = false` -> selesai serentak tepat pada `jam_selesai` jadwal di hari operasional sesi dimulai.
+ */
+export function resolveSessionFinishDeadline(sesi, jadwal, rawSettings, nowDate = new Date()) {
+  const { waktuMulaiFleksibel, waktuSelesaiFleksibel } = resolveExamTimeFlags(rawSettings);
+  const sessionOpDateStr = getSessionOperationalDateStr(sesi, jadwal);
+  const opDayCutoffMs = buildExamDateTimeMs(sessionOpDateStr, '18:00:00');
+
+  let deadlineMs = opDayCutoffMs;
+  let mode = 'flexible_day_rollover';
+
+  if (!waktuSelesaiFleksibel) {
+    mode = 'strict_schedule_end';
+    const strictEndMs = buildExamDateTimeMs(sessionOpDateStr, jadwal?.jam_selesai);
+    if (strictEndMs !== null) {
+      deadlineMs = strictEndMs;
+    } else {
+      const startMs = sesi?.waktu_mulai ? new Date(sesi.waktu_mulai).getTime() : NaN;
+      const durasiMenit = Number(jadwal?.durasi_menit || 0);
+      if (!Number.isNaN(startMs) && durasiMenit > 0) {
+        const durEndMs = startMs + durasiMenit * 60 * 1000;
+        deadlineMs = opDayCutoffMs !== null ? Math.min(durEndMs, opDayCutoffMs) : durEndMs;
+      } else {
+        deadlineMs = opDayCutoffMs;
+      }
+    }
+  }
+
+  const nowMs = nowDate.getTime();
+  const isExpired = Boolean(deadlineMs !== null && nowMs >= deadlineMs);
+  const deadlineIso =
+    deadlineMs !== null ? new Date(deadlineMs).toISOString() : nowDate.toISOString();
+
+  return {
+    sessionOpDateStr,
+    waktuMulaiFleksibel,
+    waktuSelesaiFleksibel,
+    mode,
+    opDayCutoffMs,
+    deadlineMs,
+    deadlineIso,
+    isExpired,
   };
 }

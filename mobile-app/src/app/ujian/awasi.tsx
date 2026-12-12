@@ -60,6 +60,7 @@ import {
   BatchGradingInputItem,
 } from '../../services/cbt/aiGradingService';
 import { getSapaanPegawai } from '../../utils/sapaanHelper';
+import { autoFinalizeExpiredCbtSessions } from '../../services/cbt/cbtAutoFinalizeService';
 
 function PengawasSignatureCanvas({
   onChange,
@@ -312,6 +313,9 @@ export default function UjianAwasi() {
   const fetchSesiData = async (jId: string, targetRuangId?: string) => {
     try {
       const activeRId = targetRuangId !== undefined ? targetRuangId : currentRuangId;
+
+      // Selesaikan otomatis sesi lama pada jadwal ini yang sudah melewati batas (18.00 WIB fleksibel / jam_selesai ketat)
+      await autoFinalizeExpiredCbtSessions(supabase, { jadwalId: jId });
 
       const [jadwalRes, ruangRes, kelasRes, pRuangRes, siswaRes, sesiRes] = await Promise.all([
         supabase
@@ -718,9 +722,18 @@ export default function UjianAwasi() {
         }
       });
 
+    // Pemantau batas waktu penyelesaian otomatis tiap 60 detik saat ruang pengawas terbuka
+    const autoFinalizeInterval = setInterval(async () => {
+      const res = await autoFinalizeExpiredCbtSessions(supabase, { jadwalId: jId, force: true });
+      if (res?.finalizedCount > 0) {
+        fetchSesiData(jId);
+      }
+    }, 60000);
+
     return () => {
       if (debounceRefreshTimer) clearTimeout(debounceRefreshTimer);
       if (proctorWatchInterval) clearInterval(proctorWatchInterval);
+      clearInterval(autoFinalizeInterval);
       supabase.removeChannel(channel);
       supabase.removeChannel(examChannel);
       supabase.removeChannel(cmdChannel);
@@ -1242,6 +1255,7 @@ export default function UjianAwasi() {
                 .from('cbt_sesi_siswa')
                 .update({
                   status: 'mengerjakan',
+                  waktu_mulai: new Date().toISOString(),
                   waktu_selesai: null,
                   sisa_detik: durationSecs,
                   skor_pg: 0,
@@ -1632,6 +1646,7 @@ export default function UjianAwasi() {
                 .from('cbt_sesi_siswa')
                 .update({
                   status: 'mengerjakan',
+                  waktu_mulai: new Date().toISOString(),
                   waktu_selesai: null,
                   sisa_detik: durationSecs,
                   skor_pg: 0,

@@ -46,6 +46,7 @@ import {
 } from 'lucide-react-native';
 import { supabase } from '../../services/supabaseClient';
 import { resolveFreshSiswaSession } from '../utils/resolveFreshSiswaSession';
+import { autoFinalizeExpiredCbtSessions } from '../services/cbt/cbtAutoFinalizeService';
 import { checkSiswaCbtExamEligibility, CbtEligibilityResult } from '../utils/cbtKeuanganHelper';
 import { fetchPublishedKisiKisiForSiswa, normalizeDifficultyLevel, PublishedKisiKisiEntry } from '../utils/cbtKisiKisiHelper';
 import {
@@ -331,6 +332,9 @@ export default function CbtJadwalSiswa() {
 
       const allJadwalIds = Array.from(new Set((jadwalData || []).map((j: any) => j.id).filter(Boolean)));
       const allMapelIds = Array.from(new Set((jadwalData || []).map((j: any) => j.mapel_id).filter(Boolean)));
+
+      // Selesaikan otomatis sesi milik siswa ini yang sudah melewati batas (18.00 WIB fleksibel / jam_selesai ketat)
+      await autoFinalizeExpiredCbtSessions(supabase, { siswaId: parsedSiswa.id });
 
       // Ambil paralel: bank soal tingkat kelas, pengaturan ujian global, riwayat sesi, pengawas ruangan (cbt_berita_acara), guru pengampu, & KKM mapel
       const [

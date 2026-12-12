@@ -24,6 +24,7 @@ import {
   StudentMergedNilaiRow,
 } from '../../utils/nilaiHelper';
 import { resolveFreshSiswaSession } from '../../utils/resolveFreshSiswaSession';
+import { autoFinalizeExpiredCbtSessions } from '../../services/cbt/cbtAutoFinalizeService';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 
 const JENIS_ORDER_MAP: Record<string, number> = {
@@ -81,6 +82,10 @@ export default function NilaiScreen() {
       const resolved = await resolveFreshSiswaSession(user, { persist: true });
       const activeUser = resolved?.siswa || user;
       setStudentInfo({ kelas: activeUser.kelas, tingkat: activeUser.tingkat });
+
+      if (activeUser?.id) {
+        await autoFinalizeExpiredCbtSessions(supabase, { siswaId: activeUser.id });
+      }
 
       const [mergedRes, mapelRes] = await Promise.all([
         fetchStudentMergedNilai(supabase, {

@@ -53,6 +53,7 @@ import {
   evaluateAnswersBatchWithAI,
   BatchGradingInputItem,
 } from '../../services/cbt/aiGradingService';
+import { autoFinalizeExpiredCbtSessions } from '../../services/cbt/cbtAutoFinalizeService';
 import CbtMobileMathText from '../../components/CbtMobileMathText';
 import {
   groupAndNormalizeSoalList,
@@ -246,6 +247,9 @@ export default function UjianNilai() {
         siswaQuery = siswaQuery.eq('kelas', targetKelas);
       }
       const { data: allSiswa } = await siswaQuery;
+
+      // Selesaikan otomatis sesi pada jadwal ini yang sudah melewati batas waktu
+      await autoFinalizeExpiredCbtSessions(supabase, { jadwalId: jId });
 
       // Ambil sesi nilai siswa beserta data siswa
       const { data: sesiData, error: sesiErr } = await supabase

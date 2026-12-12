@@ -1,4 +1,5 @@
 import { DEFAULT_CBT_KKM, normalizeCbtKkm } from '../services/cbt/scoringService';
+import { autoFinalizeExpiredCbtSessions } from '../services/cbt/cbtAutoFinalizeService';
 
 const ROMAN_TINGKAT_MAP: Record<string, number> = { VII: 7, VIII: 8, IX: 9 };
 
@@ -69,6 +70,8 @@ export function sortKelasList(list: any[]) {
  * Mengambil seluruh dataset remedial CBT tanpa terpotong batas 1.000 baris Supabase.
  */
 export async function fetchCbtRemedialDataset(supabase: any): Promise<RemedialDataset> {
+  await autoFinalizeExpiredCbtSessions(supabase);
+
   const [jadwalRes, kelasRes, siswaRes, kkmRes] = await Promise.all([
     supabase
       .from('cbt_jadwal_ujian')

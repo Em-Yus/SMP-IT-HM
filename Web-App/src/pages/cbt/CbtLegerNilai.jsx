@@ -27,6 +27,7 @@ import {
   countPlainWords,
   normalizeJenisSoal,
 } from '../../utils/cbtSoalGroupingHelper';
+import { autoFinalizeExpiredCbtSessions } from '../../services/cbt/cbtAutoFinalizeService';
 
 const ROMAN_TINGKAT_MAP = { VII: '7', VIII: '8', IX: '9' };
 const TINGKAT_ROMAN_LABEL = { '7': 'VII', '8': 'VIII', '9': 'IX' };
@@ -117,6 +118,9 @@ export default function CbtLegerNilai() {
   const fetchLegerData = async () => {
     setLoading(true);
     try {
+      // Selesaikan otomatis sesi pada jadwal ini yang sudah melewati batas waktu
+      await autoFinalizeExpiredCbtSessions(supabase, { jadwalId });
+
       // 1. Ambil jadwal
       const { data: jData, error: jErr } = await supabase
         .from('cbt_jadwal_ujian')
