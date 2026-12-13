@@ -24,6 +24,10 @@ import {
   generateKartuMejaHtml,
 } from '../../utils/cbtRuangHelper';
 import { getSapaanPegawai } from '../../utils/sapaanHelper';
+import {
+  resolveJadwalRemedialSusulanFlags,
+  encodeJadwalRemedialSusulanStatus,
+} from '../../utils/cbtRemedialSusulanHelper';
 
 // Komponen Teks Berjalan Kanan -> Kiri (hanya bergerak jika teks melebihi lebar kontainer)
 function MarqueeText({ text, className = '', align = 'left' }) {
@@ -242,6 +246,58 @@ export default function CbtJadwalUjian() {
 
   const [loading, setLoading] = useState(true);
   const [isPengaturanModalOpen, setIsPengaturanModalOpen] = useState(false);
+  const [togglingModeKey, setTogglingModeKey] = useState('');
+
+  const handleToggleRemedialSusulan = async (jadwal, kind) => {
+    const key = `${jadwal.id}:${kind}`;
+    if (togglingModeKey === key) return;
+
+    const currentFlags = resolveJadwalRemedialSusulanFlags(jadwal);
+    const nextFlags = {
+      bukaRemedial: kind === 'remedial' ? !currentFlags.bukaRemedial : currentFlags.bukaRemedial,
+      bukaSusulan: kind === 'susulan' ? !currentFlags.bukaSusulan : currentFlags.bukaSusulan,
+    };
+    const nextStatus = encodeJadwalRemedialSusulanStatus(nextFlags);
+
+    setTogglingModeKey(key);
+    try {
+      const { error } = await supabase
+        .from('cbt_jadwal_ujian')
+        .update({ status: nextStatus })
+        .eq('id', jadwal.id);
+
+      if (error) throw error;
+
+      setJadwalList((prev) =>
+        prev.map((item) =>
+          Number(item.id) === Number(jadwal.id) ? { ...item, status: nextStatus } : item
+        )
+      );
+
+      const labelJenis = kind === 'remedial' ? 'Remedial' : 'Susulan';
+      const isNowOn = kind === 'remedial' ? nextFlags.bukaRemedial : nextFlags.bukaSusulan;
+      const mapelLabel = jadwal.data_mapel?.nama_mapel || jadwal.nama_ujian || 'Ujian';
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: isNowOn ? 'success' : 'info',
+        title: isNowOn
+          ? `${labelJenis} ${mapelLabel} AKTIF`
+          : `${labelJenis} ${mapelLabel} DINONAKTIFKAN`,
+        text: isNowOn
+          ? kind === 'remedial'
+            ? 'Siswa dengan nilai < KKM kini dapat melihat tombol Ikuti Remedial.'
+            : 'Siswa yang belum ujian kini dapat melihat tombol Ikuti Susulan.'
+          : 'Akses tombol pada halaman siswa ditutup.',
+        showConfirmButton: false,
+        timer: 2600,
+      });
+    } catch (err) {
+      Swal.fire('Gagal', err?.message || 'Gagal memperbarui status Remedial/Susulan.', 'error');
+    } finally {
+      setTogglingModeKey('');
+    }
+  };
 
   // View & Search States (Rollover 18.00)
   const [filterHari, setFilterHari] = useState(() => getOperationalDayName());
@@ -2139,6 +2195,8 @@ export default function CbtJadwalUjian() {
                   Number(j.pengawas_guru_id) === Number(currentUser?.id) ||
                   (jadwalPengawasRuangMap[j.id] || []).some((rp) => Number(rp.guru_id) === Number(currentUser?.id));
                 const dynamicStatus = getDynamicJadwalStatus(j);
+                const { bukaRemedial, bukaSusulan } = resolveJadwalRemedialSusulanFlags(j);
+                const canToggleRemedialSusulan = isOPSOrPanitia || isDiampu;
                 const mapelTitle = j.data_mapel?.nama_mapel || j.nama_ujian || '-';
                 const jDateObj = j.tanggal_ujian ? new Date(j.tanggal_ujian) : new Date();
                 const safeCardDate = Number.isNaN(jDateObj.getTime()) ? new Date() : jDateObj;
@@ -2209,6 +2267,24 @@ export default function CbtJadwalUjian() {
                           </span>
                         </div>
                       </div>
+
+                      {/* Penanda Aktif Remedial / Susulan (terlihat semua guru) */}
+                      {(bukaRemedial || bukaSusulan) && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {bukaRemedial && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FEF9C3] text-[#713F12] border border-[#EBD66C] text-[10px] font-extrabold">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-pulse" />
+                              REMEDIAL AKTIF
+                            </span>
+                          )}
+                          {bukaSusulan && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FDECEC] text-[#7F1D1D] border border-[#F5B7B1] text-[10px] font-extrabold">
+                              <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-pulse" />
+                              SUSULAN AKTIF
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       {/* Daftar Guru Pengampu per Kelas (Expand/Collapse — diambil dari database Jadwal Mengajar) */}
                       {(() => {
@@ -2415,6 +2491,49 @@ export default function CbtJadwalUjian() {
                         /* Guru Umum / Pengunjung Jadwal */
                         <div className="text-center py-0.5 text-[11px] text-gray-400 font-medium">
                           Readonly Jadwal Ujian
+                        </div>
+                      )}
+
+                      {/* Baris Toggle Remedial & Susulan (Panitia/OPS/Kurikulum & Guru Mapel Pengampu) */}
+                      {canToggleRemedialSusulan && (
+                        <div className="grid grid-cols-2 gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            disabled={togglingModeKey === `${j.id}:remedial`}
+                            onClick={() => handleToggleRemedialSusulan(j, 'remedial')}
+                            className={`py-1.5 px-2 font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 border transition cursor-pointer disabled:opacity-60 ${
+                              bukaRemedial
+                                ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600 shadow-sm'
+                                : 'bg-[#FEF9C3]/70 hover:bg-[#FEF9C3] text-[#713F12] border-[#EBD66C]'
+                            }`}
+                            title={
+                              bukaRemedial
+                                ? 'Klik untuk menutup akses Remedial siswa pada mapel ini'
+                                : 'Klik untuk membuka akses Remedial bagi siswa dengan nilai < KKM'
+                            }
+                          >
+                            <RotateCcw size={12} />
+                            <span>{bukaRemedial ? 'Remedial • ON' : 'Remedial'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={togglingModeKey === `${j.id}:susulan`}
+                            onClick={() => handleToggleRemedialSusulan(j, 'susulan')}
+                            className={`py-1.5 px-2 font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 border transition cursor-pointer disabled:opacity-60 ${
+                              bukaSusulan
+                                ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700 shadow-sm'
+                                : 'bg-[#FDECEC]/80 hover:bg-[#FDECEC] text-[#7F1D1D] border-[#F5B7B1]'
+                            }`}
+                            title={
+                              bukaSusulan
+                                ? 'Klik untuk menutup akses Susulan siswa pada mapel ini'
+                                : 'Klik untuk membuka akses Susulan bagi siswa yang belum ujian'
+                            }
+                          >
+                            <Clock size={12} />
+                            <span>{bukaSusulan ? 'Susulan • ON' : 'Susulan'}</span>
+                          </button>
                         </div>
                       )}
 

@@ -22,6 +22,14 @@ import {
 } from '../../services/cbt/aiGradingService';
 import { getSapaanPegawai } from '../../utils/sapaanHelper';
 import { autoFinalizeExpiredCbtSessions } from '../../services/cbt/cbtAutoFinalizeService';
+import {
+  resolveJadwalRemedialSusulanFlags,
+  extractRemedialBaseScore,
+  countAnsweredQuestions,
+  fetchRegularPassingContextForJadwals,
+  computeMinRegularPassingScoreFromRows,
+  applyRemedialSusulanScoreRule,
+} from '../../utils/cbtRemedialSusulanHelper';
 
 export default function CbtRuangPengawas() {
   const { jadwalId } = useParams();
@@ -32,11 +40,13 @@ export default function CbtRuangPengawas() {
   const urlKelas = searchParams.get('kelas') || 'semua';
   const [selectedRuangId, setSelectedRuangId] = useState(urlRuangId);
   const [selectedKelas, setSelectedKelas] = useState(urlKelas);
+  const [modeFilter, setModeFilter] = useState('semua'); // 'semua' | 'remedial_susulan' | 'remedial' | 'susulan'
   const [searchQuery, setSearchQuery] = useState('');
   const [ruangList, setRuangList] = useState([]);
   const [activeRuangTabs, setActiveRuangTabs] = useState([]);
 
   const [jadwal, setJadwal] = useState(null);
+  const [mapelKkm, setMapelKkm] = useState(DEFAULT_CBT_KKM);
   const [sesiList, setSesiList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -169,6 +179,15 @@ export default function CbtRuangPengawas() {
             if (!matched) scheduleSessionsOnlyRefresh();
           } else {
             scheduleSessionsOnlyRefresh();
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'cbt_jadwal_ujian', filter: `id=eq.${jadwalId}` },
+        (payload) => {
+          if (payload?.new) {
+            setJadwal((prev) => (prev ? { ...prev, ...payload.new } : payload.new));
           }
         }
       )
@@ -314,6 +333,12 @@ export default function CbtRuangPengawas() {
       const { data: jData, error: jErr } = jRes;
       if (jErr) throw jErr;
       setJadwal(jData);
+      if (jData?.mapel_id) {
+        const fetchedKkm = await fetchMapelKkm(supabase, jData.mapel_id, DEFAULT_CBT_KKM);
+        setMapelKkm(fetchedKkm);
+      } else {
+        setMapelKkm(DEFAULT_CBT_KKM);
+      }
 
       const rList = rRes.data || [];
       setRuangList(rList);
@@ -572,8 +597,41 @@ export default function CbtRuangPengawas() {
     }
   }, [distinctKelasList, selectedKelas, selectedRuangId]);
 
-  // Filter sesi berdasarkan ruangan, kelas, dan pencarian nama/NISN
-  const displayedSesiList = React.useMemo(() => {
+  const { bukaRemedial, bukaSusulan } = resolveJadwalRemedialSusulanFlags(jadwal);
+
+  const getStudentMakeupMeta = React.useCallback(
+    (sesi) => {
+      const status = sesi?.status || 'belum_mulai';
+      const hasRealSesi = Boolean(sesi?.id);
+      const nilaiAkhir =
+        sesi?.nilai_akhir !== null && sesi?.nilai_akhir !== undefined && sesi?.nilai_akhir !== ''
+          ? Number(sesi.nilai_akhir)
+          : null;
+      const isSelesai = status === 'selesai';
+      const isBelumTuntas =
+        isSelesai && nilaiAkhir !== null && !Number.isNaN(nilaiAkhir) && nilaiAkhir < mapelKkm;
+      const isWaitingRemedial = Boolean(bukaRemedial && isBelumTuntas);
+      const isWaitingSusulan = Boolean(bukaSusulan && (!hasRealSesi || status === 'belum_mulai'));
+      const isSessionRemedial = Boolean(sesi?.is_remedial);
+      const isSessionSusulan = Boolean(sesi?.is_susulan);
+      const isRemedialParticipant = isWaitingRemedial || isSessionRemedial;
+      const isSusulanParticipant = isWaitingSusulan || isSessionSusulan;
+      return {
+        isBelumTuntas,
+        isWaitingRemedial,
+        isWaitingSusulan,
+        isSessionRemedial,
+        isSessionSusulan,
+        isRemedialParticipant,
+        isSusulanParticipant,
+        isMakeupParticipant: isRemedialParticipant || isSusulanParticipant,
+      };
+    },
+    [bukaRemedial, bukaSusulan, mapelKkm]
+  );
+
+  // Filter sesi dasar (ruangan, kelas, dan pencarian nama/NISN) sebelum filter mode Remedial/Susulan
+  const baseDisplayedSesiList = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return sesiList.filter((s) => {
       if (selectedRuangId && selectedRuangId !== 'semua' && String(s.ruang_id) !== String(selectedRuangId)) {
@@ -594,6 +652,39 @@ export default function CbtRuangPengawas() {
       return true;
     });
   }, [sesiList, selectedRuangId, selectedKelas, searchQuery]);
+
+  const makeupCounts = React.useMemo(() => {
+    let remedial = 0;
+    let susulan = 0;
+    let combined = 0;
+    baseDisplayedSesiList.forEach((s) => {
+      const m = getStudentMakeupMeta(s.sesi);
+      if (m.isRemedialParticipant) remedial += 1;
+      if (m.isSusulanParticipant) susulan += 1;
+      if (m.isMakeupParticipant) combined += 1;
+    });
+    return { remedial, susulan, combined };
+  }, [baseDisplayedSesiList, getStudentMakeupMeta]);
+
+  const showMakeupFilterBar = bukaRemedial || bukaSusulan || makeupCounts.combined > 0;
+
+  useEffect(() => {
+    if (!showMakeupFilterBar && modeFilter !== 'semua') {
+      setModeFilter('semua');
+    }
+  }, [showMakeupFilterBar, modeFilter]);
+
+  // Filter sesi akhir termasuk filter Remedial / Susulan
+  const displayedSesiList = React.useMemo(() => {
+    if (modeFilter === 'semua') return baseDisplayedSesiList;
+    return baseDisplayedSesiList.filter((s) => {
+      const m = getStudentMakeupMeta(s.sesi);
+      if (modeFilter === 'remedial') return m.isRemedialParticipant;
+      if (modeFilter === 'susulan') return m.isSusulanParticipant;
+      if (modeFilter === 'remedial_susulan') return m.isMakeupParticipant;
+      return true;
+    });
+  }, [baseDisplayedSesiList, modeFilter, getStudentMakeupMeta]);
 
   // ==========================================
   // KONTROL GLOBAL RUANG PENGAWASAN
@@ -762,6 +853,13 @@ export default function CbtRuangPengawas() {
           })
         : null;
 
+    const hasSpecialMakeupTarget = validTargets.some((s) =>
+      Boolean(s?.sesi?.is_remedial || s?.sesi?.is_susulan)
+    );
+    const regularPassingCtx = hasSpecialMakeupTarget
+      ? await fetchRegularPassingContextForJadwals(supabase, [jadwal?.id || jadwalId])
+      : null;
+
     // 2. Proses pembaruan status + nilai setiap sesi secara paralel
     await Promise.all(
       validTargets.map(async (student) => {
@@ -905,12 +1003,36 @@ export default function CbtRuangPengawas() {
             kkm: mapelKkm,
           });
 
+          const isRemedialProctor = Boolean(student?.sesi?.is_remedial);
+          const isSusulanProctor = Boolean(student?.sesi?.is_susulan);
+          let finalNilaiProctor = scoreRes.finalScore;
+          if (isRemedialProctor || isSusulanProctor) {
+            const minPassInfo = computeMinRegularPassingScoreFromRows({
+              sesiRows: regularPassingCtx?.sesiRowsByJadwal?.get(String(jadwal?.id || jadwalId)) || [],
+              studentMetaById: regularPassingCtx?.studentMetaById || null,
+              kelasTingkatByName: regularPassingCtx?.kelasTingkatByName || null,
+              targetKelas: student.kelas || '',
+              kkm: mapelKkm,
+            });
+            finalNilaiProctor = applyRemedialSusulanScoreRule({
+              rawAverage: scoreRes.rawAverage,
+              fallbackScore: scoreRes.finalScore,
+              answeredCount: countAnsweredQuestions(studentAnswers),
+              kkm: mapelKkm,
+              minPassingScore: minPassInfo.minPassingScore,
+              minPassingScope: minPassInfo.scope,
+              isRemedial: isRemedialProctor,
+              isSusulan: isSusulanProctor,
+              baseScore: extractRemedialBaseScore(student?.sesi?.catatan_pengawas),
+            }).finalScore;
+          }
+
           updatePayload = {
             ...updatePayload,
             skor_pg: totalSkorPg,
             skor_isian: totalSkorIsian,
             skor_esai: totalSkorEsai,
-            nilai_akhir: scoreRes.finalScore,
+            nilai_akhir: finalNilaiProctor,
           };
         }
 
@@ -1623,7 +1745,10 @@ export default function CbtRuangPengawas() {
   const sedangMengerjakanAktif = displayedSesiList.filter(
     (s) => s.sesi?.status === 'mengerjakan' && isStudentPageOpen(s.id)
   ).length;
-  const sudahSelesai = displayedSesiList.filter((s) => s.sesi?.status === 'selesai').length;
+  const sudahSelesai = displayedSesiList.filter((s) => {
+    if (s.sesi?.status !== 'selesai') return false;
+    return !getStudentMakeupMeta(s.sesi).isWaitingRemedial;
+  }).length;
   const diblokir = displayedSesiList.filter((s) => s.sesi?.status === 'diblokir').length;
   const totalPelanggaran = displayedSesiList.reduce((acc, s) => acc + (s.sesi?.total_pelanggaran || 0), 0);
 
@@ -1663,6 +1788,16 @@ export default function CbtRuangPengawas() {
                 <Radio size={12} />
                 <span>LIVE MONITOR PENGAWAS</span>
               </div>
+              {bukaRemedial && (
+                <span className="px-2.5 py-0.5 bg-amber-100 border border-amber-300 text-amber-800 rounded-full text-[10px] font-extrabold uppercase tracking-wide">
+                  ● Remedial Aktif
+                </span>
+              )}
+              {bukaSusulan && (
+                <span className="px-2.5 py-0.5 bg-rose-100 border border-rose-300 text-rose-800 rounded-full text-[10px] font-extrabold uppercase tracking-wide">
+                  ● Susulan Aktif
+                </span>
+              )}
               <h1 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight truncate">
                 {jadwal?.nama_ujian || 'Ujian CBT'}
               </h1>
@@ -1824,6 +1959,32 @@ export default function CbtRuangPengawas() {
             </button>
           </div>
         </div>
+
+        {/* Baris Filter Cepat Remedial & Susulan (muncul saat mode Remedial/Susulan aktif atau ada peserta remedial/susulan) */}
+        {showMakeupFilterBar && (
+          <div className="mt-2.5 pt-2.5 border-t border-emerald-100 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-slate-500 mr-1">Filter Peserta:</span>
+            {[
+              { key: 'semua', label: `Semua (${baseDisplayedSesiList.length})`, activeCls: 'bg-[#1E257F] text-white border-[#1E257F]' },
+              { key: 'remedial_susulan', label: `Remedial & Susulan (${makeupCounts.combined})`, activeCls: 'bg-indigo-600 text-white border-indigo-600' },
+              { key: 'remedial', label: `Remedial (${makeupCounts.remedial})`, activeCls: 'bg-amber-500 text-white border-amber-500' },
+              { key: 'susulan', label: `Susulan (${makeupCounts.susulan})`, activeCls: 'bg-rose-600 text-white border-rose-600' },
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setModeFilter(tab.key)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition cursor-pointer ${
+                  modeFilter === tab.key
+                    ? tab.activeCls
+                    : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Banner Pemberitahuan jika Hentikan Timer Global Aktif */}
@@ -1858,7 +2019,15 @@ export default function CbtRuangPengawas() {
           const isAnyBlocked = displayedSesiList.some(s => s.sesi?.status === 'diblokir');
           const startedSessions = displayedSesiList.filter(s => s.sesi?.id && s.sesi?.status !== 'belum_mulai');
           const hasUnfinishedActive = displayedSesiList.some(s => s.sesi?.id && ['mengerjakan', 'dijeda', 'diblokir'].includes(s.sesi?.status));
-          const isAllFinished = startedSessions.length > 0 && !hasUnfinishedActive && startedSessions.every(s => s.sesi?.status === 'selesai');
+          const hasWaitingMakeup = displayedSesiList.some((s) => {
+            const m = getStudentMakeupMeta(s.sesi);
+            return m.isWaitingRemedial || m.isWaitingSusulan;
+          });
+          const isAllFinished =
+            startedSessions.length > 0 &&
+            !hasUnfinishedActive &&
+            !hasWaitingMakeup &&
+            startedSessions.every(s => s.sesi?.status === 'selesai');
 
           return (
             <div className="flex flex-wrap items-center gap-2">
@@ -1951,18 +2120,48 @@ export default function CbtRuangPengawas() {
 
             const isPageOpen = isStudentPageOpen(siswa.id);
             const isAktif = isMengerjakan && isPageOpen;
+            const makeup = getStudentMakeupMeta(sesi);
 
             const statusText = isAktif
               ? 'Aktif'
-              : isSelesai
-                ? 'Selesai'
-                : isDijeda
-                  ? 'Dijeda'
-                  : isDiblokir
-                    ? 'Diblokir'
-                    : isMengerjakan
-                      ? 'Tidak Aktif'
-                      : 'Belum Mulai';
+              : makeup.isWaitingRemedial
+                ? 'Remedial'
+                : isSelesai
+                  ? 'Selesai'
+                  : isDijeda
+                    ? 'Dijeda'
+                    : isDiblokir
+                      ? 'Diblokir'
+                      : isMengerjakan
+                        ? 'Tidak Aktif'
+                        : makeup.isWaitingSusulan
+                          ? 'Susulan'
+                          : 'Belum Mulai';
+
+            const statusPillCls = isAktif
+              ? 'bg-emerald-600/90'
+              : makeup.isWaitingRemedial
+                ? 'bg-amber-500/95'
+                : isSelesai
+                  ? 'bg-purple-700/90'
+                  : isDijeda
+                    ? 'bg-amber-600/90'
+                    : isDiblokir
+                      ? 'bg-rose-600/90'
+                      : isMengerjakan
+                        ? 'bg-slate-600/90'
+                        : makeup.isWaitingSusulan
+                          ? 'bg-rose-600/95'
+                          : 'bg-slate-500/80';
+
+            const makeupModeBadge =
+              !makeup.isWaitingRemedial && !makeup.isWaitingSusulan
+                ? makeup.isSessionRemedial
+                  ? { label: 'REMEDIAL', cls: 'bg-amber-500/95 text-white' }
+                  : makeup.isSessionSusulan
+                    ? { label: 'SUSULAN', cls: 'bg-rose-600/95 text-white' }
+                    : null
+                : null;
 
             const liveSisa = getLiveSisaDetik(siswa);
             const waktuText = sesi?.id ? formatTimeWithSeconds(liveSisa) : 'Waktu';
@@ -1975,7 +2174,11 @@ export default function CbtRuangPengawas() {
                     ? 'ring-2 ring-rose-500 ring-offset-1'
                     : hasLiveVideo
                       ? 'ring-1 ring-emerald-400/60'
-                      : 'ring-1 ring-gray-200'
+                      : makeup.isWaitingRemedial
+                        ? 'ring-2 ring-amber-400/90'
+                        : makeup.isWaitingSusulan
+                          ? 'ring-2 ring-rose-400/90'
+                          : 'ring-1 ring-gray-200'
                   }`}
                 onClick={() => setPreviewStudent({ ...siswa, liveFeed })}
               >
@@ -1995,7 +2198,7 @@ export default function CbtRuangPengawas() {
                     />
                   ) : (
                     <div className={`absolute inset-0 flex items-center justify-center text-xl font-black text-white/60
-                      ${isMengerjakan ? 'bg-emerald-800' : isSelesai ? 'bg-purple-900' : isDijeda ? 'bg-amber-900' : isDiblokir ? 'bg-rose-900' : 'bg-slate-700'}`}
+                      ${isMengerjakan ? 'bg-emerald-800' : makeup.isWaitingRemedial ? 'bg-amber-800' : makeup.isWaitingSusulan ? 'bg-rose-900' : isSelesai ? 'bg-purple-900' : isDijeda ? 'bg-amber-900' : isDiblokir ? 'bg-rose-900' : 'bg-slate-700'}`}
                     >
                       {studentDisplayName.slice(0, 2).toUpperCase()}
                     </div>
@@ -2016,12 +2219,15 @@ export default function CbtRuangPengawas() {
                 </div>
 
                 {/* ── LAYER 1: Pills Kanan Atas (Status & Sisa Waktu Berdetik - Tidak Tertutup) ── */}
-                <div className="absolute top-1.5 right-1.5 flex flex-col items-end gap-1 z-10 pointer-events-none max-w-[70px]">
-                  <span className={`max-w-full truncate text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs
-                    ${isAktif ? 'bg-emerald-600/90' : isSelesai ? 'bg-purple-700/90' : isDijeda ? 'bg-amber-600/90' : isDiblokir ? 'bg-rose-600/90' : isMengerjakan ? 'bg-slate-600/90' : 'bg-slate-500/80'}`}
-                  >
+                <div className="absolute top-1.5 right-1.5 flex flex-col items-end gap-1 z-10 pointer-events-none max-w-[74px]">
+                  <span className={`max-w-full truncate text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs ${statusPillCls}`}>
                     {statusText}
                   </span>
+                  {makeupModeBadge && (
+                    <span className={`max-w-full truncate text-[8px] font-black px-1.5 py-0.5 rounded-full leading-none shadow-xs uppercase ${makeupModeBadge.cls}`}>
+                      {makeupModeBadge.label}
+                    </span>
+                  )}
                   <span className="max-w-full truncate bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs font-mono">
                     {waktuText}
                   </span>

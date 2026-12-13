@@ -42,7 +42,9 @@ import {
   ClipboardList,
   Lightbulb,
   RefreshCw,
-  LogOut
+  LogOut,
+  RotateCcw,
+  CalendarClock
 } from 'lucide-react-native';
 import { supabase } from '../../services/supabaseClient';
 import { resolveFreshSiswaSession } from '../utils/resolveFreshSiswaSession';
@@ -62,6 +64,7 @@ import {
   evaluateExamScheduleWindow,
 } from '../utils/cbtExamTimeHelper';
 import { DEFAULT_CBT_KKM, fetchMapelKkmMap } from '../services/cbt/scoringService';
+import { resolveJadwalRemedialSusulanFlags } from '../utils/cbtRemedialSusulanHelper';
 import CbtZoomableImage from '../components/CbtZoomableImage';
 
 const formatDateIndo = (dateStr?: string | null) => {
@@ -534,6 +537,7 @@ export default function CbtJadwalSiswa() {
 
       const filteredJadwalByGrade = (jadwalData || []).filter((j: any) => {
         const sesi = mapping[j.id];
+        const { bukaSusulan } = resolveJadwalRemedialSusulanFlags(j);
 
         // A. Validasi Kesesuaian Kelas:
         // Jika jadwal memiliki kelas_id tertentu (bukan Semua Kelas / null), pastikan kelas siswa cocok
@@ -543,6 +547,11 @@ export default function CbtJadwalSiswa() {
 
         // B. Riwayat Ujian Selesai / Sedang Dikerjakan (selalu tampil)
         if (sesi?.status === 'selesai' || sesi?.status === 'mengerjakan' || sesi?.status === 'diblokir') {
+          return true;
+        }
+
+        // B2. Ujian Susulan Aktif untuk siswa yang belum mengerjakan (tampil meskipun bukan tanggal ujian asli)
+        if (bukaSusulan && (!sesi || sesi.status === 'belum_mulai')) {
           return true;
         }
 
@@ -657,14 +666,26 @@ export default function CbtJadwalSiswa() {
     loadSiswaAndJadwal();
   };
 
-  const handleStartExam = async (jadwal: any) => {
+  const handleStartExam = async (jadwal: any, requestedMode: '' | 'remedial' | 'susulan' = '') => {
     const sesi = sesiMap[jadwal.id];
-    if (sesi?.status === 'selesai') {
+    const { bukaRemedial, bukaSusulan } = resolveJadwalRemedialSusulanFlags(jadwal);
+    const kkmMapel = kkmMap[String(jadwal.mapel_id)] ?? DEFAULT_CBT_KKM;
+    const mode: '' | 'remedial' | 'susulan' =
+      requestedMode ||
+      (sesi?.status === 'mengerjakan'
+        ? sesi?.is_remedial
+          ? 'remedial'
+          : sesi?.is_susulan
+          ? 'susulan'
+          : ''
+        : '');
+
+    if (sesi?.status === 'selesai' && mode !== 'remedial') {
       Alert.alert('Info', 'Kamu sudah menyelesaikan ujian ini.');
       return;
     }
 
-    // Validasi Pelunasan Keuangan & Izin Kepala Sekolah WAJIB di awal (termasuk jika sesi sebelumnya diblokir/dijeda)
+    // Validasi Pelunasan Keuangan & Izin Kepala Sekolah WAJIB di awal (termasuk remedial, susulan, diblokir/dijeda)
     if (siswa?.id) {
       const elig = await checkSiswaCbtExamEligibility(siswa.id, {
         jadwalId: jadwal.id,
@@ -687,6 +708,46 @@ export default function CbtJadwalSiswa() {
         }
         return;
       }
+    }
+
+    if (mode === 'remedial' && sesi?.status === 'selesai') {
+      const nilaiSekarang =
+        sesi?.nilai_akhir !== null && sesi?.nilai_akhir !== undefined ? Number(sesi.nilai_akhir) : null;
+      if (!bukaRemedial || nilaiSekarang === null || Number.isNaN(nilaiSekarang) || nilaiSekarang >= kkmMapel) {
+        Alert.alert('Remedial Tidak Tersedia', 'Sesi remedial belum dibuka oleh guru atau nilai kamu sudah mencapai KKM.');
+        return;
+      }
+      const mapelLabel = jadwal.data_mapel?.nama_mapel || jadwal.nama_ujian || 'mata pelajaran ini';
+      const showHasil = Boolean(settingsUjian?.tampilkan_hasil);
+      Alert.alert(
+        'Ikuti Ujian Remedial?',
+        `Kamu akan mengerjakan ulang ${mapelLabel} dalam mode Remedial.${showHasil ? `\n\nNilai awal saat ini: ${nilaiSekarang.toFixed(1)}` : ''}\n\nKetentuan Nilai Remedial:\n• Nilai akhir remedial berada di atas KKM (${kkmMapel}) dan tidak melebihi nilai terkecil siswa yang lulus ujian reguler di kelasmu.\n• Nilai akhir tidak akan lebih rendah dari nilai awal kamu.\n• Jawaban sebelumnya akan digantikan oleh pengerjaan remedial ini.`,
+        [
+          { text: 'Batal', style: 'cancel' },
+          {
+            text: 'Ya, Mulai Remedial',
+            onPress: () => {
+              router.push({
+                pathname: '/cbt-ujian' as any,
+                params: { jadwalId: jadwal.id, mode: 'remedial' },
+              });
+            },
+          },
+        ]
+      );
+      return;
+    }
+
+    if (mode === 'susulan' && (!sesi || sesi.status === 'belum_mulai')) {
+      if (!bukaSusulan) {
+        Alert.alert('Susulan Belum Dibuka', 'Akses ujian susulan untuk jadwal ini belum diaktifkan oleh guru atau panitia.');
+        return;
+      }
+      router.push({
+        pathname: '/cbt-ujian' as any,
+        params: { jadwalId: jadwal.id, mode: 'susulan' },
+      });
+      return;
     }
 
     if (sesi?.status === 'diblokir') {
@@ -724,17 +785,23 @@ export default function CbtJadwalSiswa() {
 
     router.push({
       pathname: '/cbt-ujian' as any,
-      params: { jadwalId: jadwal.id }
+      params: mode ? { jadwalId: jadwal.id, mode } : { jadwalId: jadwal.id }
     });
   };
 
   const filteredJadwal = jadwalList.filter(item => {
     const sesi = sesiMap[item.id];
+    const { bukaRemedial } = resolveJadwalRemedialSusulanFlags(item);
+    const kkmMapel = kkmMap[String(item.mapel_id)] ?? DEFAULT_CBT_KKM;
+    const rawNilai = sesi?.nilai_akhir !== null && sesi?.nilai_akhir !== undefined ? Number(sesi.nilai_akhir) : null;
+    const eligibleRemedial =
+      sesi?.status === 'selesai' && bukaRemedial && rawNilai !== null && !Number.isNaN(rawNilai) && rawNilai < kkmMapel;
+
     if (filterTab === 'selesai') {
       return sesi?.status === 'selesai';
     }
     if (filterTab === 'aktif') {
-      return sesi?.status !== 'selesai';
+      return sesi?.status !== 'selesai' || eligibleRemedial;
     }
     return true;
   });
@@ -1150,12 +1217,21 @@ export default function CbtJadwalSiswa() {
               const isSelesai = sesi?.status === 'selesai';
               const isMengerjakan = sesi?.status === 'mengerjakan';
               const isDiblokir = sesi?.status === 'diblokir';
+              const { bukaRemedial, bukaSusulan } = resolveJadwalRemedialSusulanFlags(jadwal);
+              const kkmMapelCard = kkmMap[String(jadwal.mapel_id)] ?? DEFAULT_CBT_KKM;
+              const rawScoreCard =
+                sesi?.nilai_akhir !== null && sesi?.nilai_akhir !== undefined ? Number(sesi.nilai_akhir) : null;
+              const isSelesaiBelumTuntas =
+                isSelesai && rawScoreCard !== null && !Number.isNaN(rawScoreCard) && rawScoreCard < kkmMapelCard;
+              const canJoinRemedial = isSelesaiBelumTuntas && bukaRemedial;
+              const canJoinSusulan =
+                (!sesi || sesi.status === 'belum_mulai') && !isSelesai && !isMengerjakan && !isDiblokir && bukaSusulan;
 
               const timeEval = evaluateExamScheduleWindow(jadwal, settingsUjian);
               const jamMulaiStr = timeEval.jamMulaiLabel;
               const jamSelesaiStr = timeEval.jamSelesaiLabel;
-              const isBelumMulai = !isMengerjakan && !isSelesai && !isDiblokir && timeEval.isBeforeStart;
-              const isLewatWaktu = !isMengerjakan && !isSelesai && !isDiblokir && timeEval.isAfterEnd;
+              const isBelumMulai = !isMengerjakan && !isSelesai && !isDiblokir && !canJoinSusulan && timeEval.isBeforeStart;
+              const isLewatWaktu = !isMengerjakan && !isSelesai && !isDiblokir && !canJoinSusulan && timeEval.isAfterEnd;
               const showHasil = Boolean(settingsUjian?.tampilkan_hasil);
               const showRanking = Boolean(settingsUjian?.tampilkan_ranking);
               const showKesalahan = Boolean(settingsUjian?.tampilkan_kesalahan);
@@ -1167,12 +1243,20 @@ export default function CbtJadwalSiswa() {
               const isPengampuOpen = Boolean(expandedPengampuMap[String(jadwal.id)]);
               const isPengawasOpen = Boolean(expandedPengawasMap[String(jadwal.id)]);
 
-              const statusBadgeInfo = isSelesai
+              const statusBadgeInfo = canJoinRemedial
+                ? { label: 'REMEDIAL DIBUKA', bg: '#fef3c7', color: '#b45309' }
+                : isSelesai
                 ? { label: 'SELESAI', bg: '#dcfce7', color: '#16a34a' }
                 : isMengerjakan
-                ? { label: 'MENGERJAKAN', bg: '#fef3c7', color: '#d97706' }
+                ? {
+                    label: sesi?.is_remedial ? 'REMEDIAL' : sesi?.is_susulan ? 'SUSULAN' : 'MENGERJAKAN',
+                    bg: '#fef3c7',
+                    color: '#d97706',
+                  }
                 : isDiblokir
                 ? { label: 'DIBLOKIR', bg: '#fee2e2', color: '#dc2626' }
+                : canJoinSusulan
+                ? { label: 'SUSULAN DIBUKA', bg: '#ffe4e6', color: '#be123c' }
                 : isLewatWaktu
                 ? { label: 'BERAKHIR', bg: '#fee2e2', color: '#dc2626' }
                 : isBelumMulai
@@ -1188,7 +1272,7 @@ export default function CbtJadwalSiswa() {
                       String(k.jenisUjian).toLowerCase() === String(jadwal.jenis_ujian).toLowerCase()))
               );
               const showKisiShortcut = Boolean(matchedKisi && !isSelesai);
-              const canStartOrContinue = !isSelesai && !isDiblokir && !isLewatWaktu && !isBelumMulai;
+              const canStartOrContinue = !isSelesai && !isDiblokir && (canJoinSusulan || (!isLewatWaktu && !isBelumMulai));
 
               const hasBankSoal = Boolean(jadwal.cbt_bank_soal?.judul || jadwal.cbt_bank_soal?.total_soal);
               const soalSummaryText = jadwal.cbt_bank_soal?.judul
@@ -1409,7 +1493,7 @@ export default function CbtJadwalSiswa() {
                             : { backgroundColor: '#ecfdf5', borderColor: '#86efac' },
                         ]}
                       >
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           {isBelumTuntas ? (
                             <AlertCircle size={16} color="#e11d48" />
                           ) : (
@@ -1423,6 +1507,16 @@ export default function CbtJadwalSiswa() {
                           >
                             Ujian Selesai Dikumpulkan
                           </Text>
+                          {sesi?.is_remedial && (
+                            <View style={{ backgroundColor: '#fef3c7', borderWidth: 1, borderColor: '#fcd34d', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 5 }}>
+                              <Text style={{ fontSize: 9.5, fontWeight: '800', color: '#92400e' }}>REMEDIAL</Text>
+                            </View>
+                          )}
+                          {sesi?.is_susulan && !sesi?.is_remedial && (
+                            <View style={{ backgroundColor: '#ffe4e6', borderWidth: 1, borderColor: '#fda4af', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 5 }}>
+                              <Text style={{ fontSize: 9.5, fontWeight: '800', color: '#9f1239' }}>SUSULAN</Text>
+                            </View>
+                          )}
                         </View>
                         <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5, justifyContent: 'flex-end' }}>
                           {hasScore && numericScore !== null && (
@@ -1504,6 +1598,21 @@ export default function CbtJadwalSiswa() {
                         </View>
                       </View>
 
+                      {canJoinRemedial && (
+                        <TouchableOpacity
+                          style={[
+                            styles.actionBtn,
+                            { backgroundColor: '#d97706', marginTop: 0 },
+                          ]}
+                          onPress={() => handleStartExam(jadwal, 'remedial')}
+                        >
+                          <RotateCcw size={14} color="#ffffff" />
+                          <Text style={styles.actionBtnText}>
+                            Ikuti Ujian Remedial
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+
                       {(showHasil || showKesalahan) ? (
                         <TouchableOpacity
                           style={styles.reviewBtn}
@@ -1556,13 +1665,29 @@ export default function CbtJadwalSiswa() {
                       <TouchableOpacity
                         style={[
                           styles.actionBtnHalf,
-                          isMengerjakan ? styles.actionBtnResume : styles.actionBtnStart,
+                          canJoinSusulan
+                            ? { backgroundColor: '#e11d48' }
+                            : isMengerjakan
+                            ? styles.actionBtnResume
+                            : styles.actionBtnStart,
                         ]}
-                        onPress={() => handleStartExam(jadwal)}
+                        onPress={() => handleStartExam(jadwal, canJoinSusulan ? 'susulan' : '')}
                       >
-                        <PlayCircle size={13} color="#fff" />
+                        {canJoinSusulan ? (
+                          <CalendarClock size={13} color="#fff" />
+                        ) : (
+                          <PlayCircle size={13} color="#fff" />
+                        )}
                         <Text style={styles.actionBtnText}>
-                          {isMengerjakan ? 'Lanjutkan Ujian' : 'Mulai Ujian'}
+                          {canJoinSusulan
+                            ? 'Ikuti Susulan'
+                            : isMengerjakan
+                            ? sesi?.is_remedial
+                              ? 'Lanjutkan Remedial'
+                              : sesi?.is_susulan
+                              ? 'Lanjutkan Susulan'
+                              : 'Lanjutkan Ujian'
+                            : 'Mulai Ujian'}
                         </Text>
                       </TouchableOpacity>
                     </View>
@@ -1573,22 +1698,35 @@ export default function CbtJadwalSiswa() {
                         { marginTop: 4 },
                         isDiblokir
                           ? { backgroundColor: '#dc2626' }
+                          : canJoinSusulan
+                          ? { backgroundColor: '#e11d48' }
                           : isMengerjakan
                           ? styles.actionBtnResume
                           : styles.actionBtnStart
                       ]}
-                      onPress={() => handleStartExam(jadwal)}
+                      onPress={() => handleStartExam(jadwal, canJoinSusulan ? 'susulan' : '')}
                     >
                       {isDiblokir ? (
                         <>
                           <ShieldAlert size={14} color="#fff" />
                           <Text style={styles.actionBtnText}>Akses Terblokir • Lihat Status</Text>
                         </>
+                      ) : canJoinSusulan ? (
+                        <>
+                          <CalendarClock size={14} color="#fff" />
+                          <Text style={styles.actionBtnText}>Ikuti Ujian Susulan</Text>
+                        </>
                       ) : (
                         <>
                           <PlayCircle size={14} color="#fff" />
                           <Text style={styles.actionBtnText}>
-                            {isMengerjakan ? 'Lanjutkan Pengerjaan' : 'Mulai Kerjakan Ujian'}
+                            {isMengerjakan
+                              ? sesi?.is_remedial
+                                ? 'Lanjutkan Ujian Remedial'
+                                : sesi?.is_susulan
+                                ? 'Lanjutkan Ujian Susulan'
+                                : 'Lanjutkan Pengerjaan'
+                              : 'Mulai Kerjakan Ujian'}
                           </Text>
                         </>
                       )}

@@ -10,6 +10,7 @@ import {
   TextInput,
   Alert,
   Platform,
+  ToastAndroid,
   Modal,
   Switch,
   Animated,
@@ -80,6 +81,10 @@ import {
 import { getSapaanPegawai } from '../../utils/sapaanHelper';
 import { resolveExamTimeFlags } from '../../utils/cbtExamTimeHelper';
 import { resolveSoalPolicySettings } from '../../utils/cbtSoalGroupingHelper';
+import {
+  resolveJadwalRemedialSusulanFlags,
+  encodeJadwalRemedialSusulanStatus,
+} from '../../utils/cbtRemedialSusulanHelper';
 
 // Komponen Teks Berjalan Kanan -> Kiri (hanya bergerak jika teks melebihi lebar kontainer)
 function MobileMarqueeText({
@@ -219,6 +224,52 @@ export default function UjianJadwal() {
   // Modal Tambah / Edit Jadwal
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [togglingModeKey, setTogglingModeKey] = useState('');
+
+  const handleToggleRemedialSusulan = async (jadwal: any, kind: 'remedial' | 'susulan') => {
+    const key = `${jadwal.id}:${kind}`;
+    if (togglingModeKey === key) return;
+
+    const currentFlags = resolveJadwalRemedialSusulanFlags(jadwal);
+    const nextFlags = {
+      bukaRemedial: kind === 'remedial' ? !currentFlags.bukaRemedial : currentFlags.bukaRemedial,
+      bukaSusulan: kind === 'susulan' ? !currentFlags.bukaSusulan : currentFlags.bukaSusulan,
+    };
+    const nextStatus = encodeJadwalRemedialSusulanStatus(nextFlags);
+
+    setTogglingModeKey(key);
+    try {
+      const { error } = await supabase
+        .from('cbt_jadwal_ujian')
+        .update({ status: nextStatus })
+        .eq('id', jadwal.id);
+
+      if (error) throw error;
+
+      setJadwalList((prev: any[]) =>
+        prev.map((item) =>
+          Number(item.id) === Number(jadwal.id) ? { ...item, status: nextStatus } : item
+        )
+      );
+
+      const labelJenis = kind === 'remedial' ? 'Remedial' : 'Susulan';
+      const isNowOn = kind === 'remedial' ? nextFlags.bukaRemedial : nextFlags.bukaSusulan;
+      const mapelLabel = jadwal.data_mapel?.nama_mapel || jadwal.nama_ujian || 'Ujian';
+      const msg = isNowOn
+        ? `${labelJenis} ${mapelLabel} AKTIF`
+        : `${labelJenis} ${mapelLabel} DINONAKTIFKAN`;
+
+      if (Platform.OS === 'android') {
+        ToastAndroid.show(msg, ToastAndroid.SHORT);
+      } else {
+        Alert.alert('Info', msg);
+      }
+    } catch (err: any) {
+      Alert.alert('Gagal', err?.message || 'Gagal memperbarui status Remedial/Susulan.');
+    } finally {
+      setTogglingModeKey('');
+    }
+  };
 
   // DateTimePicker State
   const [showDatePicker, setShowDatePicker] = useState(false);
@@ -2966,6 +3017,8 @@ export default function UjianJadwal() {
               const showNilaiBtn = isOperatorOrPanitiaCore || isWakaKurikulum || isTaughtByMe || isAssignedProctor;
               const showPengawasBtn = canManageJadwal || isOperatorOrPanitiaCore || isWakaKurikulum;
               const showCrudBtns = isOperatorOrPanitiaCore;
+              const { bukaRemedial, bukaSusulan } = resolveJadwalRemedialSusulanFlags(jadwal);
+              const canToggleRemedialSusulan = isOperatorOrPanitiaCore || isWakaKurikulum || isTaughtByMe;
 
               return (
                 <View key={jadwal.id} style={[styles.card, { padding: 10, borderRadius: 14 }]}>
@@ -3022,6 +3075,52 @@ export default function UjianJadwal() {
                       </Text>
                     </View>
                   </View>
+
+                  {/* Penanda Status Remedial / Susulan Aktif */}
+                  {(bukaRemedial || bukaSusulan) && (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginBottom: 4 }}>
+                      {bukaRemedial && (
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 4,
+                            backgroundColor: '#FEF9C3',
+                            borderColor: '#EBD66C',
+                            borderWidth: 1,
+                            paddingHorizontal: 7,
+                            paddingVertical: 2,
+                            borderRadius: 6,
+                          }}
+                        >
+                          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#d97706' }} />
+                          <Text style={{ fontSize: 9.5, fontWeight: '800', color: '#713F12' }}>
+                            REMEDIAL AKTIF
+                          </Text>
+                        </View>
+                      )}
+                      {bukaSusulan && (
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 4,
+                            backgroundColor: '#FDECEC',
+                            borderColor: '#F5B7B1',
+                            borderWidth: 1,
+                            paddingHorizontal: 7,
+                            paddingVertical: 2,
+                            borderRadius: 6,
+                          }}
+                        >
+                          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#e11d48' }} />
+                          <Text style={{ fontSize: 9.5, fontWeight: '800', color: '#7F1D1D' }}>
+                            SUSULAN AKTIF
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                  )}
 
                   {/* Info Guru Pengampu per Kelas (Expand/Collapse — diambil dari database Jadwal Mengajar) */}
                   {(() => {
@@ -3226,6 +3325,63 @@ export default function UjianJadwal() {
                       ) : (
                         <View style={{ flex: 1 }} />
                       )}
+                    </View>
+                  )}
+
+                  {/* Baris 3: Toggle Remedial (Kiri) & Susulan (Kanan) — Panitia/OPS/Kurikulum & Guru Pengampu */}
+                  {canToggleRemedialSusulan && (
+                    <View style={[styles.actionRow, { marginTop: 4, gap: 5 }]}>
+                      <TouchableOpacity
+                        disabled={togglingModeKey === `${jadwal.id}:remedial`}
+                        onPress={() => handleToggleRemedialSusulan(jadwal, 'remedial')}
+                        style={[
+                          styles.actionBtn,
+                          {
+                            paddingVertical: 6.5,
+                            backgroundColor: bukaRemedial ? '#d97706' : '#FEF9C3',
+                            borderWidth: 1,
+                            borderColor: bukaRemedial ? '#b45309' : '#EBD66C',
+                            opacity: togglingModeKey === `${jadwal.id}:remedial` ? 0.6 : 1,
+                          },
+                        ]}
+                      >
+                        <RotateCcw size={12.5} color={bukaRemedial ? '#ffffff' : '#713F12'} />
+                        <Text
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: '800',
+                            color: bukaRemedial ? '#ffffff' : '#713F12',
+                          }}
+                        >
+                          {bukaRemedial ? 'Remedial • ON' : 'Remedial'}
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        disabled={togglingModeKey === `${jadwal.id}:susulan`}
+                        onPress={() => handleToggleRemedialSusulan(jadwal, 'susulan')}
+                        style={[
+                          styles.actionBtn,
+                          {
+                            paddingVertical: 6.5,
+                            backgroundColor: bukaSusulan ? '#e11d48' : '#FDECEC',
+                            borderWidth: 1,
+                            borderColor: bukaSusulan ? '#be123c' : '#F5B7B1',
+                            opacity: togglingModeKey === `${jadwal.id}:susulan` ? 0.6 : 1,
+                          },
+                        ]}
+                      >
+                        <Clock size={12.5} color={bukaSusulan ? '#ffffff' : '#7F1D1D'} />
+                        <Text
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: '800',
+                            color: bukaSusulan ? '#ffffff' : '#7F1D1D',
+                          }}
+                        >
+                          {bukaSusulan ? 'Susulan • ON' : 'Susulan'}
+                        </Text>
+                      </TouchableOpacity>
                     </View>
                   )}
 

@@ -61,6 +61,14 @@ import {
 } from '../../services/cbt/aiGradingService';
 import { getSapaanPegawai } from '../../utils/sapaanHelper';
 import { autoFinalizeExpiredCbtSessions } from '../../services/cbt/cbtAutoFinalizeService';
+import {
+  resolveJadwalRemedialSusulanFlags,
+  extractRemedialBaseScore,
+  countAnsweredQuestions,
+  fetchRegularPassingContextForJadwals,
+  computeMinRegularPassingScoreFromRows,
+  applyRemedialSusulanScoreRule,
+} from '../../utils/cbtRemedialSusulanHelper';
 
 function PengawasSignatureCanvas({
   onChange,
@@ -162,6 +170,7 @@ export default function UjianAwasi() {
   const [jadwalList, setJadwalList] = useState<any[]>([]);
   const [selectedJadwalId, setSelectedJadwalId] = useState<string>(jadwalId || '');
   const [selectedJadwal, setSelectedJadwal] = useState<any>(null);
+  const [mapelKkm, setMapelKkm] = useState<number>(DEFAULT_CBT_KKM);
 
   // Ruangan yang aktif diawasi
   const [currentRuangId, setCurrentRuangId] = useState<string>(ruangId && ruangId !== 'semua' ? ruangId : '');
@@ -169,8 +178,9 @@ export default function UjianAwasi() {
   const [availableRuangTabs, setAvailableRuangTabs] = useState<any[]>([]);
   const [isSwitchRuangModalOpen, setIsSwitchRuangModalOpen] = useState(false);
 
-  // Filter Kelas yang aktif diawasi
+  // Filter Kelas & Mode Remedial/Susulan yang aktif diawasi
   const [selectedKelas, setSelectedKelas] = useState<string>('semua');
+  const [modeFilter, setModeFilter] = useState<'semua' | 'remedial_susulan' | 'remedial' | 'susulan'>('semua');
   const [isSwitchKelasModalOpen, setIsSwitchKelasModalOpen] = useState(false);
 
   // Pencarian nama / NISN siswa
@@ -338,6 +348,12 @@ export default function UjianAwasi() {
 
       const currentJadwal = jadwalRes.data;
       setSelectedJadwal(currentJadwal);
+      if (currentJadwal?.mapel_id) {
+        const fetchedKkm = await fetchMapelKkm(supabase, currentJadwal.mapel_id, DEFAULT_CBT_KKM);
+        setMapelKkm(fetchedKkm);
+      } else {
+        setMapelKkm(DEFAULT_CBT_KKM);
+      }
 
       const rList = ruangRes.data || [];
       setRuangList(rList);
@@ -638,6 +654,20 @@ export default function UjianAwasi() {
           }
         }
       )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'cbt_jadwal_ujian',
+          filter: `id=eq.${jId}`,
+        },
+        (payload: any) => {
+          if (payload?.new) {
+            setSelectedJadwal((prev: any) => (prev ? { ...prev, ...payload.new } : payload.new));
+          }
+        }
+      )
       .subscribe();
 
     const examChannel = supabase
@@ -894,6 +924,14 @@ export default function UjianAwasi() {
           })
         : null;
 
+    const hasSpecialMakeupTarget = validTargets.some((s) =>
+      Boolean(s?.sesi?.is_remedial || s?.sesi?.is_susulan)
+    );
+    const activeJadwalIdForPass = selectedJadwal?.id || (Array.isArray(jadwalId) ? jadwalId[0] : jadwalId);
+    const regularPassingCtx = hasSpecialMakeupTarget
+      ? await fetchRegularPassingContextForJadwals(supabase, [activeJadwalIdForPass])
+      : null;
+
     await Promise.all(
       validTargets.map(async (student) => {
         const sesiId = student.sesi.id;
@@ -1036,12 +1074,36 @@ export default function UjianAwasi() {
             kkm: mapelKkm,
           });
 
+          const isRemedialProctor = Boolean(student?.sesi?.is_remedial);
+          const isSusulanProctor = Boolean(student?.sesi?.is_susulan);
+          let finalNilaiProctor = scoreRes.finalScore;
+          if (isRemedialProctor || isSusulanProctor) {
+            const minPassInfo = computeMinRegularPassingScoreFromRows({
+              sesiRows: regularPassingCtx?.sesiRowsByJadwal?.get(String(activeJadwalIdForPass)) || [],
+              studentMetaById: regularPassingCtx?.studentMetaById || null,
+              kelasTingkatByName: regularPassingCtx?.kelasTingkatByName || null,
+              targetKelas: student.kelas || '',
+              kkm: mapelKkm,
+            });
+            finalNilaiProctor = applyRemedialSusulanScoreRule({
+              rawAverage: scoreRes.rawAverage,
+              fallbackScore: scoreRes.finalScore,
+              answeredCount: countAnsweredQuestions(studentAnswers),
+              kkm: mapelKkm,
+              minPassingScore: minPassInfo.minPassingScore,
+              minPassingScope: minPassInfo.scope,
+              isRemedial: isRemedialProctor,
+              isSusulan: isSusulanProctor,
+              baseScore: extractRemedialBaseScore(student?.sesi?.catatan_pengawas),
+            }).finalScore;
+          }
+
           updatePayload = {
             ...updatePayload,
             skor_pg: totalSkorPg,
             skor_isian: totalSkorIsian,
             skor_esai: totalSkorEsai,
-            nilai_akhir: scoreRes.finalScore,
+            nilai_akhir: finalNilaiProctor,
           };
         }
 
@@ -1339,8 +1401,41 @@ export default function UjianAwasi() {
     }
   }, [availableKelasList, selectedKelas]);
 
-  // Filter siswa pengerjaan sesuai ruangan, kelas aktif, dan pencarian nama/NISN
-  const filteredSesiList = React.useMemo(() => {
+  const { bukaRemedial, bukaSusulan } = resolveJadwalRemedialSusulanFlags(selectedJadwal);
+
+  const getStudentMakeupMeta = React.useCallback(
+    (sesi: any, fallbackStatus?: string) => {
+      const status = sesi?.status || fallbackStatus || 'belum_mulai';
+      const hasRealSesi = Boolean(sesi?.id);
+      const nilaiAkhir =
+        sesi?.nilai_akhir !== null && sesi?.nilai_akhir !== undefined && sesi?.nilai_akhir !== ''
+          ? Number(sesi.nilai_akhir)
+          : null;
+      const isSelesai = status === 'selesai';
+      const isBelumTuntas =
+        isSelesai && nilaiAkhir !== null && !Number.isNaN(nilaiAkhir) && nilaiAkhir < mapelKkm;
+      const isWaitingRemedial = Boolean(bukaRemedial && isBelumTuntas);
+      const isWaitingSusulan = Boolean(bukaSusulan && (!hasRealSesi || status === 'belum_mulai'));
+      const isSessionRemedial = Boolean(sesi?.is_remedial);
+      const isSessionSusulan = Boolean(sesi?.is_susulan);
+      const isRemedialParticipant = isWaitingRemedial || isSessionRemedial;
+      const isSusulanParticipant = isWaitingSusulan || isSessionSusulan;
+      return {
+        isBelumTuntas,
+        isWaitingRemedial,
+        isWaitingSusulan,
+        isSessionRemedial,
+        isSessionSusulan,
+        isRemedialParticipant,
+        isSusulanParticipant,
+        isMakeupParticipant: isRemedialParticipant || isSusulanParticipant,
+      };
+    },
+    [bukaRemedial, bukaSusulan, mapelKkm]
+  );
+
+  // Filter siswa pengerjaan sesuai ruangan, kelas aktif, dan pencarian nama/NISN (sebelum filter mode)
+  const baseFilteredSesiList = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return sesiList.filter((s) => {
       if (selectedKelas && selectedKelas !== 'semua' && s.kelas !== selectedKelas) {
@@ -1358,6 +1453,38 @@ export default function UjianAwasi() {
       return true;
     });
   }, [sesiList, selectedKelas, searchQuery]);
+
+  const makeupCounts = React.useMemo(() => {
+    let remedial = 0;
+    let susulan = 0;
+    let combined = 0;
+    baseFilteredSesiList.forEach((s) => {
+      const m = getStudentMakeupMeta(s.sesi, s.status);
+      if (m.isRemedialParticipant) remedial += 1;
+      if (m.isSusulanParticipant) susulan += 1;
+      if (m.isMakeupParticipant) combined += 1;
+    });
+    return { remedial, susulan, combined };
+  }, [baseFilteredSesiList, getStudentMakeupMeta]);
+
+  const showMakeupFilterBar = bukaRemedial || bukaSusulan || makeupCounts.combined > 0;
+
+  useEffect(() => {
+    if (!showMakeupFilterBar && modeFilter !== 'semua') {
+      setModeFilter('semua');
+    }
+  }, [showMakeupFilterBar, modeFilter]);
+
+  const filteredSesiList = React.useMemo(() => {
+    if (modeFilter === 'semua') return baseFilteredSesiList;
+    return baseFilteredSesiList.filter((s) => {
+      const m = getStudentMakeupMeta(s.sesi, s.status);
+      if (modeFilter === 'remedial') return m.isRemedialParticipant;
+      if (modeFilter === 'susulan') return m.isSusulanParticipant;
+      if (modeFilter === 'remedial_susulan') return m.isMakeupParticipant;
+      return true;
+    });
+  }, [baseFilteredSesiList, modeFilter, getStudentMakeupMeta]);
 
   // Penentuan nama ruangan yang tampil pada header
   const getSelectedRuangNama = () => {
@@ -2289,7 +2416,10 @@ export default function UjianAwasi() {
   // Statistik Ringkasan (KPIs) berdasarkan filter aktif
   const totalSiswa = filteredSesiList.length;
   const mengerjakanCount = filteredSesiList.filter(s => s.status === 'mengerjakan' && isStudentPageOpen(s.id)).length;
-  const selesaiCount = filteredSesiList.filter(s => s.status === 'selesai').length;
+  const selesaiCount = filteredSesiList.filter((s) => {
+    if (s.status !== 'selesai') return false;
+    return !getStudentMakeupMeta(s.sesi, s.status).isWaitingRemedial;
+  }).length;
   const diblokirCount = filteredSesiList.filter(s => s.status === 'diblokir').length;
 
   // White Screen Loader saat pertama kali membuka halaman pengawasan sebelum card siap muncul
@@ -2332,6 +2462,20 @@ export default function UjianAwasi() {
             <Text style={styles.headerSubText} numberOfLines={1}>
               Pengawas: {selectedJadwal?.pengawas?.nama || 'Muhamad Nadiri'}
             </Text>
+            {(bukaRemedial || bukaSusulan) && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 4 }}>
+                {bukaRemedial && (
+                  <View style={{ backgroundColor: '#fef3c7', borderWidth: 1, borderColor: '#fcd34d', paddingHorizontal: 7, paddingVertical: 1.5, borderRadius: 999 }}>
+                    <Text style={{ fontSize: 9.5, fontWeight: '800', color: '#92400e' }}>● REMEDIAL AKTIF</Text>
+                  </View>
+                )}
+                {bukaSusulan && (
+                  <View style={{ backgroundColor: '#ffe4e6', borderWidth: 1, borderColor: '#fda4af', paddingHorizontal: 7, paddingVertical: 1.5, borderRadius: 999 }}>
+                    <Text style={{ fontSize: 9.5, fontWeight: '800', color: '#9f1239' }}>● SUSULAN AKTIF</Text>
+                  </View>
+                )}
+              </View>
+            )}
           </View>
         </View>
       </View>
@@ -2505,6 +2649,49 @@ export default function UjianAwasi() {
             <Text style={{ fontSize: 12, fontWeight: '700', color: '#334155' }}>Berita Acara</Text>
           </TouchableOpacity>
         </View>
+
+        {showMakeupFilterBar && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ marginTop: 8 }}
+            contentContainerStyle={{ gap: 6, paddingRight: 6 }}
+          >
+            {([
+              { key: 'semua', label: `Semua (${baseFilteredSesiList.length})`, activeBg: '#1E257F' },
+              { key: 'remedial_susulan', label: `Remedial & Susulan (${makeupCounts.combined})`, activeBg: '#4f46e5' },
+              { key: 'remedial', label: `Remedial (${makeupCounts.remedial})`, activeBg: '#d97706' },
+              { key: 'susulan', label: `Susulan (${makeupCounts.susulan})`, activeBg: '#e11d48' },
+            ] as const).map((tab) => {
+              const active = modeFilter === tab.key;
+              return (
+                <TouchableOpacity
+                  key={tab.key}
+                  onPress={() => setModeFilter(tab.key)}
+                  activeOpacity={0.75}
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 999,
+                    backgroundColor: active ? tab.activeBg : '#f1f5f9',
+                    borderWidth: 1,
+                    borderColor: active ? tab.activeBg : '#e2e8f0',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '800',
+                      color: active ? '#ffffff' : '#475569',
+                    }}
+                  >
+                    {tab.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        )}
       </View>
 
       {isGlobalTimerPaused && (
@@ -2585,9 +2772,12 @@ export default function UjianAwasi() {
               const isDiblokir = item.status === 'diblokir';
               const isPageOpen = isStudentPageOpen(item.id);
               const isAktif = isMengerjakan && isPageOpen;
+              const makeup = getStudentMakeupMeta(item.sesi, item.status);
 
               const statusLabel = isAktif
                 ? 'Mengerjakan'
+                : makeup.isWaitingRemedial
+                ? 'Remedial'
                 : isSelesai
                 ? 'Selesai'
                 : isDijeda
@@ -2596,7 +2786,18 @@ export default function UjianAwasi() {
                 ? 'Diblokir'
                 : isMengerjakan
                 ? 'Tidak Aktif'
+                : makeup.isWaitingSusulan
+                ? 'Susulan'
                 : 'Belum Mulai';
+
+              const makeupModeBadge =
+                !makeup.isWaitingRemedial && !makeup.isWaitingSusulan
+                  ? makeup.isSessionRemedial
+                    ? { label: 'REMEDIAL', bg: 'rgba(217, 119, 6, 0.95)' }
+                    : makeup.isSessionSusulan
+                    ? { label: 'SUSULAN', bg: 'rgba(225, 29, 72, 0.95)' }
+                    : null
+                  : null;
 
               const liveSisa = getLiveSisaDetik(item);
               const waktuLabel = item.sesi?.id ? formatTimeWithSeconds(liveSisa) : 'Waktu';
@@ -2606,7 +2807,17 @@ export default function UjianAwasi() {
               const hasLiveVideo = Boolean(liveFeed?.image && isFeedRecent);
 
               return (
-                <View key={item.id} style={styles.cardContainer}>
+                <View
+                  key={item.id}
+                  style={[
+                    styles.cardContainer,
+                    makeup.isWaitingRemedial
+                      ? { borderWidth: 2, borderColor: '#f59e0b' }
+                      : makeup.isWaitingSusulan
+                      ? { borderWidth: 2, borderColor: '#f43f5e' }
+                      : null,
+                  ]}
+                >
                   {/* ── LAYER 0: Background Penuh (Live Video atau Foto Profil Siswa) ── */}
                   {hasLiveVideo ? (
                     <Image
@@ -2667,6 +2878,8 @@ export default function UjianAwasi() {
                         styles.overlayPill,
                         isAktif
                           ? styles.pillMengerjakan
+                          : makeup.isWaitingRemedial
+                          ? { backgroundColor: 'rgba(217, 119, 6, 0.95)' }
                           : isSelesai
                           ? styles.pillSelesai
                           : isDijeda
@@ -2675,6 +2888,8 @@ export default function UjianAwasi() {
                           ? styles.pillDiblokir
                           : isMengerjakan
                           ? { backgroundColor: 'rgba(71, 85, 105, 0.85)' }
+                          : makeup.isWaitingSusulan
+                          ? { backgroundColor: 'rgba(225, 29, 72, 0.95)' }
                           : null,
                       ]}
                     >
@@ -2682,6 +2897,14 @@ export default function UjianAwasi() {
                         {statusLabel}
                       </Text>
                     </View>
+
+                    {makeupModeBadge && (
+                      <View style={[styles.overlayPill, { backgroundColor: makeupModeBadge.bg }]}>
+                        <Text style={[styles.overlayPillText, { fontSize: 8.5, fontWeight: '900' }]} numberOfLines={1}>
+                          {makeupModeBadge.label}
+                        </Text>
+                      </View>
+                    )}
 
                     {/* Pill 2: Waktu Berdetik */}
                     <View style={styles.overlayPill}>
@@ -2802,7 +3025,15 @@ export default function UjianAwasi() {
         const isAnyBlocked = filteredSesiList.some(s => s.sesi?.status === 'diblokir' || s.status === 'diblokir');
         const startedSessions = filteredSesiList.filter(s => s.sesi?.id && s.sesi?.status !== 'belum_mulai');
         const hasUnfinishedActive = filteredSesiList.some(s => s.sesi?.id && ['mengerjakan', 'dijeda', 'diblokir'].includes(s.sesi?.status));
-        const isAllFinished = startedSessions.length > 0 && !hasUnfinishedActive && startedSessions.every(s => s.sesi?.status === 'selesai');
+        const hasWaitingMakeup = filteredSesiList.some((s) => {
+          const m = getStudentMakeupMeta(s.sesi, s.status);
+          return m.isWaitingRemedial || m.isWaitingSusulan;
+        });
+        const isAllFinished =
+          startedSessions.length > 0 &&
+          !hasUnfinishedActive &&
+          !hasWaitingMakeup &&
+          startedSessions.every(s => s.sesi?.status === 'selesai');
 
         return (
           <View

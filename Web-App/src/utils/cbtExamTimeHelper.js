@@ -178,8 +178,9 @@ export function resolveSessionFinishDeadline(sesi, jadwal, rawSettings, nowDate 
 
   let deadlineMs = opDayCutoffMs;
   let mode = 'flexible_day_rollover';
+  const isSpecialMakeupSession = Boolean(sesi?.is_remedial || sesi?.is_susulan);
 
-  if (!waktuSelesaiFleksibel) {
+  if (!waktuSelesaiFleksibel && !isSpecialMakeupSession) {
     mode = 'strict_schedule_end';
     const strictEndMs = buildExamDateTimeMs(sessionOpDateStr, jadwal?.jam_selesai);
     if (strictEndMs !== null) {

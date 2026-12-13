@@ -28,6 +28,14 @@ import {
   normalizeJenisSoal,
 } from '../../utils/cbtSoalGroupingHelper';
 import { autoFinalizeExpiredCbtSessions } from '../../services/cbt/cbtAutoFinalizeService';
+import {
+  extractRemedialBaseScore,
+  countAnsweredQuestions,
+  computeMinRegularPassingScoreFromRows,
+  fetchMinRegularPassingScore,
+  fetchRegularPassingContextForJadwals,
+  applyRemedialSusulanScoreRule,
+} from '../../utils/cbtRemedialSusulanHelper';
 
 const ROMAN_TINGKAT_MAP = { VII: '7', VIII: '8', IX: '9' };
 const TINGKAT_ROMAN_LABEL = { '7': 'VII', '8': 'VIII', '9': 'IX' };
@@ -328,6 +336,9 @@ export default function CbtLegerNilai() {
           skor_esai: s?.skor_esai ? parseFloat(s.skor_esai) : 0,
           status: statusSesi,
           status_kelulusan: statusKelulusan,
+          is_remedial: Boolean(s?.is_remedial),
+          is_susulan: Boolean(s?.is_susulan),
+          catatan_pengawas: s?.catatan_pengawas || null,
           total_pelanggaran: s?.total_pelanggaran || 0,
           ruang_nama: ruangNama,
           ruang_id: ruangId,
@@ -655,7 +666,37 @@ export default function CbtLegerNilai() {
         kkm: activeKkm,
       });
 
-      const final100 = scoreResult.finalScore;
+      const targetSesiManual = selectedStudentAnswers?.sesi;
+      const isRemedialManual = Boolean(targetSesiManual?.is_remedial);
+      const isSusulanManual = Boolean(targetSesiManual?.is_susulan);
+      let final100 = scoreResult.finalScore;
+      if (isRemedialManual || isSusulanManual) {
+        let minPassInfo = computeMinRegularPassingScoreFromRows({
+          sesiRows: sesiList,
+          targetKelas: kelasStr,
+          targetTingkat: targetSesiManual?.tingkat || tingkatSiswa,
+          kkm: activeKkm,
+        });
+        if (minPassInfo.scope === 'none') {
+          minPassInfo = await fetchMinRegularPassingScore(supabase, {
+            jadwalId: jadwal?.id || jadwalId,
+            siswaId: targetSesiManual?.siswa_id,
+            siswaKelas: kelasStr,
+            kkm: activeKkm,
+          });
+        }
+        final100 = applyRemedialSusulanScoreRule({
+          rawAverage: scoreResult.rawAverage,
+          fallbackScore: scoreResult.finalScore,
+          answeredCount: countAnsweredQuestions(selectedStudentAnswers?.answers || []),
+          kkm: activeKkm,
+          minPassingScore: minPassInfo.minPassingScore,
+          minPassingScope: minPassInfo.scope,
+          isRemedial: isRemedialManual,
+          isSusulan: isSusulanManual,
+          baseScore: extractRemedialBaseScore(targetSesiManual?.catatan_pengawas),
+        }).finalScore;
+      }
 
       await supabase
         .from('cbt_sesi_siswa')
@@ -842,7 +883,36 @@ export default function CbtLegerNilai() {
         kkm: activeKkm,
       });
 
-      const final100 = scoreResult.finalScore;
+      const isRemedialAiSingle = Boolean(sesi?.is_remedial);
+      const isSusulanAiSingle = Boolean(sesi?.is_susulan);
+      let final100 = scoreResult.finalScore;
+      if (isRemedialAiSingle || isSusulanAiSingle) {
+        let minPassInfo = computeMinRegularPassingScoreFromRows({
+          sesiRows: sesiList,
+          targetKelas: kelasStr,
+          targetTingkat: sesi?.tingkat || tingkatSiswa,
+          kkm: activeKkm,
+        });
+        if (minPassInfo.scope === 'none') {
+          minPassInfo = await fetchMinRegularPassingScore(supabase, {
+            jadwalId: jadwal?.id || jadwalId,
+            siswaId: sesi?.siswa_id,
+            siswaKelas: kelasStr,
+            kkm: activeKkm,
+          });
+        }
+        final100 = applyRemedialSusulanScoreRule({
+          rawAverage: scoreResult.rawAverage,
+          fallbackScore: scoreResult.finalScore,
+          answeredCount: countAnsweredQuestions(updatedAnswersMap),
+          kkm: activeKkm,
+          minPassingScore: minPassInfo.minPassingScore,
+          minPassingScope: minPassInfo.scope,
+          isRemedial: isRemedialAiSingle,
+          isSusulan: isSusulanAiSingle,
+          baseScore: extractRemedialBaseScore(sesi?.catatan_pengawas),
+        }).finalScore;
+      }
       const { error: sesiErr } = await supabase
         .from('cbt_sesi_siswa')
         .update({
@@ -1136,6 +1206,7 @@ export default function CbtLegerNilai() {
       }
 
       const touchedBankIds = new Set();
+      const bulkAiComputedEntries = [];
 
       sessionPlan.forEach(({ sesi, sSoals, ansBySoal }) => {
         const resolvedBankId = Number(sSoals?.[0]?.bank_soal_id || jadwal?.bank_soal_id || 0);
@@ -1228,14 +1299,80 @@ export default function CbtLegerNilai() {
           kkm: activeKkm,
         });
 
-        sesiUpdates.push({
-          id: sesi.id,
+        bulkAiComputedEntries.push({
+          sesi,
           skor_pg: totalSkorPG,
           skor_isian: totalSkorIsian,
           skor_esai: totalSkorEsai,
-          nilai_akhir: scoreRes.finalScore,
+          rawAverage: scoreRes.rawAverage,
+          regularFinalScore: scoreRes.finalScore,
+          answeredCount: countAnsweredQuestions(ansBySoal),
         });
       });
+
+      // Pass 2: Hitung minLulus terbaru dari hasil peserta reguler lalu terapkan kompresi untuk Remedial & Susulan
+      const bulkAiRegMap = new Map();
+      bulkAiComputedEntries.forEach((entry) => {
+        if (!entry.sesi?.is_remedial && !entry.sesi?.is_susulan) {
+          bulkAiRegMap.set(String(entry.sesi.id), entry.regularFinalScore);
+        }
+      });
+      const bulkAiRowsForMinPass = sesiList.map((row) =>
+        bulkAiRegMap.has(String(row.id))
+          ? { ...row, nilai_akhir: bulkAiRegMap.get(String(row.id)) }
+          : row
+      );
+      let bulkAiFallbackCtx = null;
+      for (const entry of bulkAiComputedEntries) {
+        const isRem = Boolean(entry.sesi?.is_remedial);
+        const isSus = Boolean(entry.sesi?.is_susulan);
+        let finalScoreBulk = entry.regularFinalScore;
+        if (isRem || isSus) {
+          const targetKls = entry.sesi.kelas_nama || entry.sesi.data_siswa?.kelas || '';
+          let minPassInfo = computeMinRegularPassingScoreFromRows({
+            sesiRows: bulkAiRowsForMinPass,
+            targetKelas: targetKls,
+            targetTingkat: entry.sesi.tingkat || '',
+            kkm: activeKkm,
+          });
+          if (minPassInfo.scope === 'none') {
+            if (!bulkAiFallbackCtx) {
+              bulkAiFallbackCtx = await fetchRegularPassingContextForJadwals(supabase, [jadwal?.id || jadwalId]);
+            }
+            const dbRows = (bulkAiFallbackCtx.sesiRowsByJadwal.get(String(jadwal?.id || jadwalId)) || []).map((r) =>
+              bulkAiRegMap.has(String(r.id))
+                ? { ...r, nilai_akhir: bulkAiRegMap.get(String(r.id)) }
+                : r
+            );
+            minPassInfo = computeMinRegularPassingScoreFromRows({
+              sesiRows: dbRows,
+              studentMetaById: bulkAiFallbackCtx.studentMetaById,
+              kelasTingkatByName: bulkAiFallbackCtx.kelasTingkatByName,
+              targetKelas: targetKls,
+              targetTingkat: entry.sesi.tingkat || '',
+              kkm: activeKkm,
+            });
+          }
+          finalScoreBulk = applyRemedialSusulanScoreRule({
+            rawAverage: entry.rawAverage,
+            fallbackScore: entry.regularFinalScore,
+            answeredCount: entry.answeredCount,
+            kkm: activeKkm,
+            minPassingScore: minPassInfo.minPassingScore,
+            minPassingScope: minPassInfo.scope,
+            isRemedial: isRem,
+            isSusulan: isSus,
+            baseScore: extractRemedialBaseScore(entry.sesi?.catatan_pengawas),
+          }).finalScore;
+        }
+        sesiUpdates.push({
+          id: entry.sesi.id,
+          skor_pg: entry.skor_pg,
+          skor_isian: entry.skor_isian,
+          skor_esai: entry.skor_esai,
+          nilai_akhir: finalScoreBulk,
+        });
+      }
 
       if (chosenScheme !== 'bank') {
         const idsToUpdate = Array.from(touchedBankIds);
@@ -1449,6 +1586,7 @@ export default function CbtLegerNilai() {
 
       const touchedBankIds = new Set();
       const sesiUpdates = [];
+      const recalcComputedEntries = [];
 
       targetSessions.forEach((sesi) => {
         const sAns = answersBySesiId.get(String(sesi.id)) || [];
@@ -1550,14 +1688,80 @@ export default function CbtLegerNilai() {
           kkm: activeKkm,
         });
 
-        sesiUpdates.push({
-          id: sesi.id,
+        recalcComputedEntries.push({
+          sesi,
           skor_pg: totalSkorPG,
           skor_isian: totalSkorIsian,
           skor_esai: totalSkorEsai,
-          nilai_akhir: scoreRes.finalScore,
+          rawAverage: scoreRes.rawAverage,
+          regularFinalScore: scoreRes.finalScore,
+          answeredCount: countAnsweredQuestions(sAns),
         });
       });
+
+      // Pass 2: Hitung minLulus terbaru dari hasil peserta reguler lalu terapkan kompresi untuk Remedial & Susulan
+      const recalcRegMap = new Map();
+      recalcComputedEntries.forEach((entry) => {
+        if (!entry.sesi?.is_remedial && !entry.sesi?.is_susulan) {
+          recalcRegMap.set(String(entry.sesi.id), entry.regularFinalScore);
+        }
+      });
+      const recalcRowsForMinPass = sesiList.map((row) =>
+        recalcRegMap.has(String(row.id))
+          ? { ...row, nilai_akhir: recalcRegMap.get(String(row.id)) }
+          : row
+      );
+      let recalcFallbackCtx = null;
+      for (const entry of recalcComputedEntries) {
+        const isRem = Boolean(entry.sesi?.is_remedial);
+        const isSus = Boolean(entry.sesi?.is_susulan);
+        let finalScoreBulk = entry.regularFinalScore;
+        if (isRem || isSus) {
+          const targetKls = entry.sesi.kelas_nama || entry.sesi.data_siswa?.kelas || '';
+          let minPassInfo = computeMinRegularPassingScoreFromRows({
+            sesiRows: recalcRowsForMinPass,
+            targetKelas: targetKls,
+            targetTingkat: entry.sesi.tingkat || '',
+            kkm: activeKkm,
+          });
+          if (minPassInfo.scope === 'none') {
+            if (!recalcFallbackCtx) {
+              recalcFallbackCtx = await fetchRegularPassingContextForJadwals(supabase, [jadwal?.id || jadwalId]);
+            }
+            const dbRows = (recalcFallbackCtx.sesiRowsByJadwal.get(String(jadwal?.id || jadwalId)) || []).map((r) =>
+              recalcRegMap.has(String(r.id))
+                ? { ...r, nilai_akhir: recalcRegMap.get(String(r.id)) }
+                : r
+            );
+            minPassInfo = computeMinRegularPassingScoreFromRows({
+              sesiRows: dbRows,
+              studentMetaById: recalcFallbackCtx.studentMetaById,
+              kelasTingkatByName: recalcFallbackCtx.kelasTingkatByName,
+              targetKelas: targetKls,
+              targetTingkat: entry.sesi.tingkat || '',
+              kkm: activeKkm,
+            });
+          }
+          finalScoreBulk = applyRemedialSusulanScoreRule({
+            rawAverage: entry.rawAverage,
+            fallbackScore: entry.regularFinalScore,
+            answeredCount: entry.answeredCount,
+            kkm: activeKkm,
+            minPassingScore: minPassInfo.minPassingScore,
+            minPassingScope: minPassInfo.scope,
+            isRemedial: isRem,
+            isSusulan: isSus,
+            baseScore: extractRemedialBaseScore(entry.sesi?.catatan_pengawas),
+          }).finalScore;
+        }
+        sesiUpdates.push({
+          id: entry.sesi.id,
+          skor_pg: entry.skor_pg,
+          skor_isian: entry.skor_isian,
+          skor_esai: entry.skor_esai,
+          nilai_akhir: finalScoreBulk,
+        });
+      }
 
       if (chosenScheme !== 'bank') {
         const idsToUpdate = Array.from(touchedBankIds);
@@ -1806,13 +2010,52 @@ export default function CbtLegerNilai() {
         kkm: activeKkm,
       });
 
+      const isRemSingle = Boolean(sesi?.is_remedial);
+      const isSusSingle = Boolean(sesi?.is_susulan);
+      let finalScoreSingle = scoreRes.finalScore;
+      let singleSpecialNote = '';
+      if (isRemSingle || isSusSingle) {
+        const targetKlsSingle = sesi?.kelas_nama || sesi?.data_siswa?.kelas || '';
+        let minPassInfo = computeMinRegularPassingScoreFromRows({
+          sesiRows: sesiList,
+          targetKelas: targetKlsSingle,
+          targetTingkat: sesi?.tingkat || '',
+          kkm: activeKkm,
+        });
+        if (minPassInfo.scope === 'none') {
+          minPassInfo = await fetchMinRegularPassingScore(supabase, {
+            jadwalId: jadwal?.id || jadwalId,
+            siswaId: sesi?.siswa_id,
+            siswaKelas: targetKlsSingle,
+            kkm: activeKkm,
+          });
+        }
+        const specialSingleRes = applyRemedialSusulanScoreRule({
+          rawAverage: scoreRes.rawAverage,
+          fallbackScore: scoreRes.finalScore,
+          answeredCount: countAnsweredQuestions(answers),
+          kkm: activeKkm,
+          minPassingScore: minPassInfo.minPassingScore,
+          minPassingScope: minPassInfo.scope,
+          isRemedial: isRemSingle,
+          isSusulan: isSusSingle,
+          baseScore: extractRemedialBaseScore(sesi?.catatan_pengawas),
+        });
+        finalScoreSingle = specialSingleRes.finalScore;
+        singleSpecialNote = specialSingleRes.appliedCompression
+          ? ` • Kompresi ${isRemSingle ? 'Remedial' : 'Susulan'} (${specialSingleRes.lowerBound?.toFixed(2)}–${specialSingleRes.upperBound?.toFixed(2)})`
+          : isRemSingle
+          ? ' • Remedial'
+          : ' • Susulan';
+      }
+
       const { error: updErr } = await supabase
         .from('cbt_sesi_siswa')
         .update({
           skor_pg: totalSkorPG,
           skor_isian: totalSkorIsian,
           skor_esai: totalSkorEsai,
-          nilai_akhir: scoreRes.finalScore,
+          nilai_akhir: finalScoreSingle,
         })
         .eq('id', sesi.id);
       if (updErr) throw updErr;
@@ -1825,8 +2068,8 @@ export default function CbtLegerNilai() {
       Swal.fire({
         icon: 'success',
         title: 'Nilai Siswa Diperbarui!',
-        text: `${namaSiswa}: ${nilaiLama} → ${scoreRes.finalScore} (${appliedLabel}).`,
-        timer: 2400,
+        text: `${namaSiswa}: ${nilaiLama} → ${finalScoreSingle} (${appliedLabel}${singleSpecialNote}).`,
+        timer: 2600,
         showConfirmButton: false,
       });
     } catch (err) {

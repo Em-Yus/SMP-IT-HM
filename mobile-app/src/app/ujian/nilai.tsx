@@ -54,6 +54,14 @@ import {
   BatchGradingInputItem,
 } from '../../services/cbt/aiGradingService';
 import { autoFinalizeExpiredCbtSessions } from '../../services/cbt/cbtAutoFinalizeService';
+import {
+  extractRemedialBaseScore,
+  countAnsweredQuestions,
+  computeMinRegularPassingScoreFromRows,
+  fetchMinRegularPassingScore,
+  fetchRegularPassingContextForJadwals,
+  applyRemedialSusulanScoreRule,
+} from '../../utils/cbtRemedialSusulanHelper';
 import CbtMobileMathText from '../../components/CbtMobileMathText';
 import {
   groupAndNormalizeSoalList,
@@ -302,6 +310,9 @@ export default function UjianNilai() {
           kelas_id: kId,
           tingkat,
           status: s?.status || 'belum_mulai',
+          is_remedial: Boolean(s?.is_remedial),
+          is_susulan: Boolean(s?.is_susulan),
+          catatan_pengawas: s?.catatan_pengawas || null,
           skor_pg: s?.skor_pg !== null && s?.skor_pg !== undefined ? parseFloat(s.skor_pg) : null,
           skor_isian: s?.skor_isian !== null && s?.skor_isian !== undefined ? parseFloat(s.skor_isian) : null,
           skor_esai: s?.skor_esai !== null && s?.skor_esai !== undefined ? parseFloat(s.skor_esai) : null,
@@ -582,7 +593,36 @@ export default function UjianNilai() {
         kkm: activeKkm,
       });
 
-      const final100 = scoreResult.finalScore;
+      const isRemedialManual = Boolean(selectedStudent?.is_remedial);
+      const isSusulanManual = Boolean(selectedStudent?.is_susulan);
+      let final100 = scoreResult.finalScore;
+      if (isRemedialManual || isSusulanManual) {
+        let minPassInfo = computeMinRegularPassingScoreFromRows({
+          sesiRows: nilaiList,
+          targetKelas: String(selectedStudent?.kelas || ''),
+          targetTingkat: String(selectedStudent?.tingkat || tingkatSiswa || ''),
+          kkm: activeKkm,
+        });
+        if (minPassInfo.scope === 'none') {
+          minPassInfo = await fetchMinRegularPassingScore(supabase, {
+            jadwalId: selectedJadwal?.id || selectedJadwalId,
+            siswaId: selectedStudent?.siswa_id,
+            siswaKelas: String(selectedStudent?.kelas || ''),
+            kkm: activeKkm,
+          });
+        }
+        final100 = applyRemedialSusulanScoreRule({
+          rawAverage: scoreResult.rawAverage,
+          fallbackScore: scoreResult.finalScore,
+          answeredCount: countAnsweredQuestions(studentAnswers),
+          kkm: activeKkm,
+          minPassingScore: minPassInfo.minPassingScore,
+          minPassingScope: minPassInfo.scope,
+          isRemedial: isRemedialManual,
+          isSusulan: isSusulanManual,
+          baseScore: extractRemedialBaseScore(selectedStudent?.catatan_pengawas),
+        }).finalScore;
+      }
 
       if (selectedStudent.id && !String(selectedStudent.id).startsWith('draft_')) {
         await supabase
@@ -761,7 +801,36 @@ export default function UjianNilai() {
         kkm: activeKkm,
       });
 
-      const final100 = scoreResult.finalScore;
+      const isRemedialAiSingle = Boolean(selectedStudent?.is_remedial);
+      const isSusulanAiSingle = Boolean(selectedStudent?.is_susulan);
+      let final100 = scoreResult.finalScore;
+      if (isRemedialAiSingle || isSusulanAiSingle) {
+        let minPassInfo = computeMinRegularPassingScoreFromRows({
+          sesiRows: nilaiList,
+          targetKelas: String(selectedStudent?.kelas || ''),
+          targetTingkat: String(selectedStudent?.tingkat || tingkatSiswa || ''),
+          kkm: activeKkm,
+        });
+        if (minPassInfo.scope === 'none') {
+          minPassInfo = await fetchMinRegularPassingScore(supabase, {
+            jadwalId: selectedJadwal?.id || selectedJadwalId,
+            siswaId: selectedStudent?.siswa_id,
+            siswaKelas: String(selectedStudent?.kelas || ''),
+            kkm: activeKkm,
+          });
+        }
+        final100 = applyRemedialSusulanScoreRule({
+          rawAverage: scoreResult.rawAverage,
+          fallbackScore: scoreResult.finalScore,
+          answeredCount: countAnsweredQuestions(updatedAnswersMap),
+          kkm: activeKkm,
+          minPassingScore: minPassInfo.minPassingScore,
+          minPassingScope: minPassInfo.scope,
+          isRemedial: isRemedialAiSingle,
+          isSusulan: isSusulanAiSingle,
+          baseScore: extractRemedialBaseScore(selectedStudent?.catatan_pengawas),
+        }).finalScore;
+      }
       const { error: sesiErr } = await supabase
         .from('cbt_sesi_siswa')
         .update({
@@ -991,6 +1060,15 @@ export default function UjianNilai() {
       const activeKkm = await fetchMapelKkm(supabase, selectedJadwal?.mapel_id, mapelKkm);
       setMapelKkm(activeKkm);
       const touchedBankIds = new Set<number>();
+      const bulkAiComputedEntries: Array<{
+        sesi: any;
+        skor_pg: number;
+        skor_isian: number;
+        skor_esai: number;
+        rawAverage: number;
+        regularFinalScore: number;
+        answeredCount: number;
+      }> = [];
 
       sessionPlan.forEach(({ sesi, sSoals, ansBySoal }) => {
         const resolvedBankId = Number(sSoals?.[0]?.bank_soal_id || selectedJadwal?.bank_soal_id || 0);
@@ -1083,14 +1161,81 @@ export default function UjianNilai() {
           kkm: activeKkm,
         });
 
-        sesiUpdates.push({
-          id: sesi.id,
+        bulkAiComputedEntries.push({
+          sesi,
           skor_pg: totalSkorPg,
           skor_isian: totalSkorIsian,
           skor_esai: totalSkorEsai,
-          nilai_akhir: scoreRes.finalScore,
+          rawAverage: scoreRes.rawAverage,
+          regularFinalScore: scoreRes.finalScore,
+          answeredCount: countAnsweredQuestions(ansBySoal),
         });
       });
+
+      // Pass 2: Hitung minLulus terbaru dari peserta reguler lalu kompresi untuk Remedial & Susulan
+      const bulkAiRegMap = new Map<string, number>();
+      bulkAiComputedEntries.forEach((entry) => {
+        if (!entry.sesi?.is_remedial && !entry.sesi?.is_susulan) {
+          bulkAiRegMap.set(String(entry.sesi.id), entry.regularFinalScore);
+        }
+      });
+      const bulkAiRowsForMinPass = nilaiList.map((row) =>
+        bulkAiRegMap.has(String(row.id))
+          ? { ...row, nilai_akhir: bulkAiRegMap.get(String(row.id)) }
+          : row
+      );
+      let bulkAiFallbackCtx: any = null;
+      const targetJadwalIdAi = selectedJadwal?.id || selectedJadwalId;
+      for (const entry of bulkAiComputedEntries) {
+        const isRem = Boolean(entry.sesi?.is_remedial);
+        const isSus = Boolean(entry.sesi?.is_susulan);
+        let finalScoreBulk = entry.regularFinalScore;
+        if (isRem || isSus) {
+          const targetKls = String(entry.sesi?.kelas || '');
+          let minPassInfo = computeMinRegularPassingScoreFromRows({
+            sesiRows: bulkAiRowsForMinPass,
+            targetKelas: targetKls,
+            targetTingkat: String(entry.sesi?.tingkat || ''),
+            kkm: activeKkm,
+          });
+          if (minPassInfo.scope === 'none') {
+            if (!bulkAiFallbackCtx) {
+              bulkAiFallbackCtx = await fetchRegularPassingContextForJadwals(supabase, [targetJadwalIdAi]);
+            }
+            const dbRows = (bulkAiFallbackCtx.sesiRowsByJadwal.get(String(targetJadwalIdAi)) || []).map((r: any) =>
+              bulkAiRegMap.has(String(r.id))
+                ? { ...r, nilai_akhir: bulkAiRegMap.get(String(r.id)) }
+                : r
+            );
+            minPassInfo = computeMinRegularPassingScoreFromRows({
+              sesiRows: dbRows,
+              studentMetaById: bulkAiFallbackCtx.studentMetaById,
+              kelasTingkatByName: bulkAiFallbackCtx.kelasTingkatByName,
+              targetKelas: targetKls,
+              targetTingkat: String(entry.sesi?.tingkat || ''),
+              kkm: activeKkm,
+            });
+          }
+          finalScoreBulk = applyRemedialSusulanScoreRule({
+            rawAverage: entry.rawAverage,
+            fallbackScore: entry.regularFinalScore,
+            answeredCount: entry.answeredCount,
+            kkm: activeKkm,
+            minPassingScore: minPassInfo.minPassingScore,
+            minPassingScope: minPassInfo.scope,
+            isRemedial: isRem,
+            isSusulan: isSus,
+            baseScore: extractRemedialBaseScore(entry.sesi?.catatan_pengawas),
+          }).finalScore;
+        }
+        sesiUpdates.push({
+          id: entry.sesi.id,
+          skor_pg: entry.skor_pg,
+          skor_isian: entry.skor_isian,
+          skor_esai: entry.skor_esai,
+          nilai_akhir: finalScoreBulk,
+        });
+      }
 
       if (chosenMode !== 'bank') {
         const idsToUpdate = Array.from(touchedBankIds);
@@ -1271,6 +1416,15 @@ export default function UjianNilai() {
         skor_esai: number;
         nilai_akhir: number;
       }> = [];
+      const recalcComputedEntries: Array<{
+        sesi: any;
+        skor_pg: number;
+        skor_isian: number;
+        skor_esai: number;
+        rawAverage: number;
+        regularFinalScore: number;
+        answeredCount: number;
+      }> = [];
 
       finishedSessions.forEach((sesi) => {
         const sAns = answersBySesiId.get(String(sesi.id)) || [];
@@ -1372,14 +1526,81 @@ export default function UjianNilai() {
           kkm: activeKkm,
         });
 
-        sesiUpdates.push({
-          id: sesi.id,
+        recalcComputedEntries.push({
+          sesi,
           skor_pg: totalSkorPg,
           skor_isian: totalSkorIsian,
           skor_esai: totalSkorEsai,
-          nilai_akhir: scoreRes.finalScore,
+          rawAverage: scoreRes.rawAverage,
+          regularFinalScore: scoreRes.finalScore,
+          answeredCount: countAnsweredQuestions(sAns),
         });
       });
+
+      // Pass 2: Hitung minLulus terbaru dari peserta reguler lalu kompresi untuk Remedial & Susulan
+      const recalcRegMap = new Map<string, number>();
+      recalcComputedEntries.forEach((entry) => {
+        if (!entry.sesi?.is_remedial && !entry.sesi?.is_susulan) {
+          recalcRegMap.set(String(entry.sesi.id), entry.regularFinalScore);
+        }
+      });
+      const recalcRowsForMinPass = nilaiList.map((row) =>
+        recalcRegMap.has(String(row.id))
+          ? { ...row, nilai_akhir: recalcRegMap.get(String(row.id)) }
+          : row
+      );
+      let recalcFallbackCtx: any = null;
+      const targetJadwalIdRecalc = selectedJadwal?.id || selectedJadwalId;
+      for (const entry of recalcComputedEntries) {
+        const isRem = Boolean(entry.sesi?.is_remedial);
+        const isSus = Boolean(entry.sesi?.is_susulan);
+        let finalScoreBulk = entry.regularFinalScore;
+        if (isRem || isSus) {
+          const targetKls = String(entry.sesi?.kelas || '');
+          let minPassInfo = computeMinRegularPassingScoreFromRows({
+            sesiRows: recalcRowsForMinPass,
+            targetKelas: targetKls,
+            targetTingkat: String(entry.sesi?.tingkat || ''),
+            kkm: activeKkm,
+          });
+          if (minPassInfo.scope === 'none') {
+            if (!recalcFallbackCtx) {
+              recalcFallbackCtx = await fetchRegularPassingContextForJadwals(supabase, [targetJadwalIdRecalc]);
+            }
+            const dbRows = (recalcFallbackCtx.sesiRowsByJadwal.get(String(targetJadwalIdRecalc)) || []).map((r: any) =>
+              recalcRegMap.has(String(r.id))
+                ? { ...r, nilai_akhir: recalcRegMap.get(String(r.id)) }
+                : r
+            );
+            minPassInfo = computeMinRegularPassingScoreFromRows({
+              sesiRows: dbRows,
+              studentMetaById: recalcFallbackCtx.studentMetaById,
+              kelasTingkatByName: recalcFallbackCtx.kelasTingkatByName,
+              targetKelas: targetKls,
+              targetTingkat: String(entry.sesi?.tingkat || ''),
+              kkm: activeKkm,
+            });
+          }
+          finalScoreBulk = applyRemedialSusulanScoreRule({
+            rawAverage: entry.rawAverage,
+            fallbackScore: entry.regularFinalScore,
+            answeredCount: entry.answeredCount,
+            kkm: activeKkm,
+            minPassingScore: minPassInfo.minPassingScore,
+            minPassingScope: minPassInfo.scope,
+            isRemedial: isRem,
+            isSusulan: isSus,
+            baseScore: extractRemedialBaseScore(entry.sesi?.catatan_pengawas),
+          }).finalScore;
+        }
+        sesiUpdates.push({
+          id: entry.sesi.id,
+          skor_pg: entry.skor_pg,
+          skor_isian: entry.skor_isian,
+          skor_esai: entry.skor_esai,
+          nilai_akhir: finalScoreBulk,
+        });
+      }
 
       if (chosenMode !== 'bank') {
         const idsToUpdate = Array.from(touchedBankIds);
@@ -1579,6 +1800,45 @@ export default function UjianNilai() {
         kkm: activeKkm,
       });
 
+      const isRemSingle = Boolean(sesi?.is_remedial);
+      const isSusSingle = Boolean(sesi?.is_susulan);
+      let finalScoreSingle = scoreRes.finalScore;
+      let singleSpecialNote = '';
+      if (isRemSingle || isSusSingle) {
+        const targetKlsSingle = String(sesi?.kelas || '');
+        let minPassInfo = computeMinRegularPassingScoreFromRows({
+          sesiRows: nilaiList,
+          targetKelas: targetKlsSingle,
+          targetTingkat: String(sesi?.tingkat || ''),
+          kkm: activeKkm,
+        });
+        if (minPassInfo.scope === 'none') {
+          minPassInfo = await fetchMinRegularPassingScore(supabase, {
+            jadwalId: selectedJadwal?.id || selectedJadwalId,
+            siswaId: sesi?.siswa_id,
+            siswaKelas: targetKlsSingle,
+            kkm: activeKkm,
+          });
+        }
+        const specialSingleRes = applyRemedialSusulanScoreRule({
+          rawAverage: scoreRes.rawAverage,
+          fallbackScore: scoreRes.finalScore,
+          answeredCount: countAnsweredQuestions(answers),
+          kkm: activeKkm,
+          minPassingScore: minPassInfo.minPassingScore,
+          minPassingScope: minPassInfo.scope,
+          isRemedial: isRemSingle,
+          isSusulan: isSusSingle,
+          baseScore: extractRemedialBaseScore(sesi?.catatan_pengawas),
+        });
+        finalScoreSingle = specialSingleRes.finalScore;
+        singleSpecialNote = specialSingleRes.appliedCompression
+          ? ` • Kompresi ${isRemSingle ? 'Remedial' : 'Susulan'} (${specialSingleRes.lowerBound?.toFixed(2)}–${specialSingleRes.upperBound?.toFixed(2)})`
+          : isRemSingle
+          ? ' • Remedial'
+          : ' • Susulan';
+      }
+
       const nilaiLama = sesi.nilai_akhir !== null && sesi.nilai_akhir !== undefined ? Number(sesi.nilai_akhir).toFixed(1) : '0';
       const { error: updErr } = await supabase
         .from('cbt_sesi_siswa')
@@ -1586,7 +1846,7 @@ export default function UjianNilai() {
           skor_pg: totalSkorPg,
           skor_isian: totalSkorIsian,
           skor_esai: totalSkorEsai,
-          nilai_akhir: scoreRes.finalScore,
+          nilai_akhir: finalScoreSingle,
         })
         .eq('id', sesi.id);
       if (updErr) throw updErr;
@@ -1598,7 +1858,7 @@ export default function UjianNilai() {
           : getSkemaKonversiLabel(chosenMode, activeKkm);
       Alert.alert(
         'Nilai Siswa Diperbarui!',
-        `${sesi.nama}: ${nilaiLama} → ${scoreRes.finalScore} (${appliedLabel}).`
+        `${sesi.nama}: ${nilaiLama} → ${finalScoreSingle} (${appliedLabel}${singleSpecialNote}).`
       );
     } catch (err: any) {
       console.error('Error handleRecalculateSingleStudentScore:', err);

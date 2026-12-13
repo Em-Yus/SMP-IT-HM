@@ -90,6 +90,14 @@ import {
   resolveSessionFinishDeadline,
 } from '../utils/cbtExamTimeHelper';
 import { autoFinalizeExpiredCbtSessions } from '../services/cbt/cbtAutoFinalizeService';
+import {
+  resolveJadwalRemedialSusulanFlags,
+  extractRemedialBaseScore,
+  upsertRemedialBaseScoreTag,
+  countAnsweredQuestions,
+  fetchMinRegularPassingScore,
+  applyRemedialSusulanScoreRule,
+} from '../utils/cbtRemedialSusulanHelper';
 import Svg, { Path, SvgXml } from 'react-native-svg';
 import { sanitizeSvgXmlForMobile } from '../utils/cbtSvgSanitizer';
 
@@ -459,7 +467,11 @@ const processExamQuestions = (
 
 export default function CbtUjian() {
   const insets = useSafeAreaInsets();
-  const { jadwalId } = useLocalSearchParams<{ jadwalId: string }>();
+  const { jadwalId, mode: rawModeParam } = useLocalSearchParams<{ jadwalId: string; mode?: string }>();
+  const normalizedModeStr = String(Array.isArray(rawModeParam) ? rawModeParam[0] : rawModeParam || '').trim().toLowerCase();
+  const examMode: '' | 'remedial' | 'susulan' =
+    normalizedModeStr === 'remedial' ? 'remedial' : normalizedModeStr === 'susulan' ? 'susulan' : '';
+  const pendingRemedialSesiRef = useRef<any>(null);
 
   // Permissions & Cam
   const [permission, requestPermission] = useCameraPermissions();
@@ -705,13 +717,19 @@ export default function CbtUjian() {
       if (sErr) throw sErr;
 
       if (latestSesi) {
-        setSesi(latestSesi);
-        sesiRef.current = latestSesi;
-
         if (latestSesi.status === 'selesai') {
+          if (examMode === 'remedial' && currentStep !== 'soal') {
+            pendingRemedialSesiRef.current = latestSesi;
+            return;
+          }
+          setSesi(latestSesi);
+          sesiRef.current = latestSesi;
           handleProctorFinishRedirect();
           return;
-        } else if (latestSesi.status === 'diblokir') {
+        }
+        setSesi(latestSesi);
+        sesiRef.current = latestSesi;
+        if (latestSesi.status === 'diblokir') {
           const meta = await loadLatestBlockMeta(latestSesi.id);
           setBlockCount(Math.max(1, meta.count));
           setBlockReason(meta.reason || 'Diblokir oleh sistem keamanan / Pengawas Ruang');
@@ -797,7 +815,7 @@ export default function CbtUjian() {
 
   const handleStartExam = async () => {
     if (isStartingExamRef.current) return;
-    if (sesi?.status === 'selesai') {
+    if (sesi?.status === 'selesai' && examMode !== 'remedial') {
       handleProctorFinishRedirect();
       return;
     }
@@ -844,21 +862,99 @@ export default function CbtUjian() {
 
       // Pastikan baris cbt_sesi_siswa HANYA dibuat/diaktifkan saat siswa benar-benar masuk ke layar soal
       if (resolvedJadwalId && siswa?.id) {
-        const { data: checkSesi, error: checkErr } = await supabase
-          .from('cbt_sesi_siswa')
-          .select('*')
-          .eq('jadwal_id', resolvedJadwalId)
-          .eq('siswa_id', siswa.id)
-          .order('id', { ascending: false })
-          .limit(1)
-          .maybeSingle();
+        const [{ data: checkSesi, error: checkErr }, { data: freshJadwalRow }] = await Promise.all([
+          supabase
+            .from('cbt_sesi_siswa')
+            .select('*')
+            .eq('jadwal_id', resolvedJadwalId)
+            .eq('siswa_id', siswa.id)
+            .order('id', { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+          supabase
+            .from('cbt_jadwal_ujian')
+            .select('id, status, durasi_menit, mapel_id, tanggal_ujian, jam_mulai, jam_selesai')
+            .eq('id', resolvedJadwalId)
+            .maybeSingle(),
+        ]);
 
         if (checkErr) throw checkErr;
 
+        const activeFlags = resolveJadwalRemedialSusulanFlags(freshJadwalRow || jadwal);
+        const mapelKkmStart =
+          activeMapelKkmRef.current ??
+          (await fetchMapelKkm(supabase, (freshJadwalRow || jadwal)?.mapel_id, DEFAULT_CBT_KKM));
+        activeMapelKkmRef.current = mapelKkmStart;
+        const defaultSecs = ((freshJadwalRow || jadwal)?.durasi_menit || 60) * 60;
+
         if (checkSesi?.status === 'selesai') {
-          setSesi(checkSesi);
-          sesiRef.current = checkSesi;
-          handleProctorFinishRedirect();
+          const prevNilai =
+            checkSesi.nilai_akhir !== null && checkSesi.nilai_akhir !== undefined
+              ? Number(checkSesi.nilai_akhir)
+              : null;
+          const canStartRemedial =
+            examMode === 'remedial' &&
+            activeFlags.bukaRemedial &&
+            prevNilai !== null &&
+            !Number.isNaN(prevNilai) &&
+            prevNilai < mapelKkmStart;
+
+          if (!canStartRemedial) {
+            if (examMode === 'remedial') {
+              isLeavingSafelyRef.current = true;
+              Alert.alert(
+                'Remedial Tidak Tersedia',
+                'Akses remedial sudah ditutup oleh guru atau nilai kamu telah mencapai KKM.',
+                [{ text: 'Kembali ke Jadwal', onPress: () => router.replace('/cbt-jadwal-siswa' as any) }],
+                { cancelable: false }
+              );
+              return;
+            }
+            setSesi(checkSesi);
+            sesiRef.current = checkSesi;
+            handleProctorFinishRedirect();
+            return;
+          }
+
+          // Mulai Ujian Remedial: simpan nilai awal di catatan_pengawas, bersihkan jawaban & pelanggaran lama, lalu buka kembali sesi
+          const nextCatatan = upsertRemedialBaseScoreTag(checkSesi.catatan_pengawas, prevNilai);
+          await Promise.all([
+            supabase.from('cbt_jawaban_siswa').delete().eq('sesi_id', checkSesi.id),
+            supabase.from('cbt_log_pelanggaran').delete().eq('sesi_id', checkSesi.id),
+            AsyncStorage.removeItem(`cbt_answers_${checkSesi.id}`),
+            AsyncStorage.removeItem(`cbt_unsynced_answers_${checkSesi.id}`),
+          ]);
+          clearPendingBlockLocal(checkSesi.id);
+
+          const { data: reopenedSesi, error: reopenErr } = await supabase
+            .from('cbt_sesi_siswa')
+            .update({
+              status: 'mengerjakan',
+              is_remedial: true,
+              catatan_pengawas: nextCatatan,
+              waktu_mulai: new Date().toISOString(),
+              waktu_selesai: null,
+              sisa_detik: defaultSecs,
+              total_pelanggaran: 0,
+            })
+            .eq('id', checkSesi.id)
+            .select()
+            .single();
+
+          if (reopenErr) throw reopenErr;
+          pendingRemedialSesiRef.current = null;
+          failedAnswerQueueRef.current = {};
+          setUnsyncedAnswerCount(0);
+          setJawabanMap({});
+          setCurrentIndex(0);
+          setBlockCount(0);
+          blockCountRef.current = 0;
+          setSesi(reopenedSesi);
+          sesiRef.current = reopenedSesi;
+          lastDbSisaDetikRef.current = defaultSecs;
+          sisaDetikRef.current = defaultSecs;
+          setSisaDetik(defaultSecs);
+          setCurrentStep('soal');
           return;
         }
         if (checkSesi?.status === 'diblokir') {
@@ -873,29 +969,42 @@ export default function CbtUjian() {
           return;
         }
 
-        const defaultSecs = (jadwal?.durasi_menit || 60) * 60;
         if (!checkSesi) {
-          const timeEval = evaluateExamScheduleWindow(jadwal, settingsUjianRef.current || settingsUjian);
-          if (!timeEval.isOperationalDayMatch) {
+          const isSusulanAllowed = examMode === 'susulan' && activeFlags.bukaSusulan;
+          if (examMode === 'susulan' && !activeFlags.bukaSusulan) {
+            isLeavingSafelyRef.current = true;
             Alert.alert(
-              'Bukan Waktu Ujian',
-              `Ujian ini dijadwalkan pada tanggal ${jadwal?.tanggal_ujian}. Hari operasional saat ini adalah ${timeEval.operationalTodayStr}.`
+              'Susulan Ditutup',
+              'Akses ujian susulan untuk jadwal ini sudah ditutup oleh guru atau panitia.',
+              [{ text: 'Kembali ke Jadwal', onPress: () => router.replace('/cbt-jadwal-siswa' as any) }],
+              { cancelable: false }
             );
             return;
           }
-          if (timeEval.isBeforeStart) {
-            Alert.alert(
-              'Ujian Belum Dimulai',
-              `Ujian ini baru dapat diakses pukul ${timeEval.jamMulaiLabel} WIB.`
-            );
-            return;
-          }
-          if (timeEval.isAfterEnd) {
-            Alert.alert(
-              'Waktu Ujian Berakhir',
-              `Akses masuk ujian ini telah ditutup pada pukul ${timeEval.jamSelesaiLabel} WIB.`
-            );
-            return;
+
+          if (!isSusulanAllowed) {
+            const timeEval = evaluateExamScheduleWindow(freshJadwalRow || jadwal, settingsUjianRef.current || settingsUjian);
+            if (!timeEval.isOperationalDayMatch) {
+              Alert.alert(
+                'Bukan Waktu Ujian',
+                `Ujian ini dijadwalkan pada tanggal ${(freshJadwalRow || jadwal)?.tanggal_ujian}. Hari operasional saat ini adalah ${timeEval.operationalTodayStr}.`
+              );
+              return;
+            }
+            if (timeEval.isBeforeStart) {
+              Alert.alert(
+                'Ujian Belum Dimulai',
+                `Ujian ini baru dapat diakses pukul ${timeEval.jamMulaiLabel} WIB.`
+              );
+              return;
+            }
+            if (timeEval.isAfterEnd) {
+              Alert.alert(
+                'Waktu Ujian Berakhir',
+                `Akses masuk ujian ini telah ditutup pada pukul ${timeEval.jamSelesaiLabel} WIB.`
+              );
+              return;
+            }
           }
 
           const { data: newSesi, error: createErr } = await supabase
@@ -904,6 +1013,7 @@ export default function CbtUjian() {
               jadwal_id: resolvedJadwalId,
               siswa_id: siswa.id,
               status: 'mengerjakan',
+              is_susulan: isSusulanAllowed,
               waktu_mulai: new Date().toISOString(),
               sisa_detik: defaultSecs,
               total_pelanggaran: 0,
@@ -923,16 +1033,19 @@ export default function CbtUjian() {
               ? checkSesi.sisa_detik
               : defaultSecs;
           if (checkSesi.status === 'belum_mulai') {
+            const isSusulanFlag = Boolean(checkSesi.is_susulan || (examMode === 'susulan' && activeFlags.bukaSusulan));
             const startedIso = checkSesi.waktu_mulai || new Date().toISOString();
             await supabase
               .from('cbt_sesi_siswa')
               .update({
                 status: 'mengerjakan',
+                is_susulan: isSusulanFlag,
                 waktu_mulai: startedIso,
                 sisa_detik: activeRem,
               })
               .eq('id', checkSesi.id);
             checkSesi.status = 'mengerjakan';
+            checkSesi.is_susulan = isSusulanFlag;
             checkSesi.waktu_mulai = startedIso;
             checkSesi.sisa_detik = activeRem;
           }
@@ -1217,6 +1330,28 @@ export default function CbtUjian() {
             skemaKonversi: skema,
             kkm: mapelKkm,
           });
+          const isRemedialProctor = Boolean(activeSesi?.is_remedial || examMode === 'remedial');
+          const isSusulanProctor = Boolean(activeSesi?.is_susulan || examMode === 'susulan');
+          let finalNilaiProctor = scoreResult.finalScore;
+          if (isRemedialProctor || isSusulanProctor) {
+            const minPassInfo = await fetchMinRegularPassingScore(supabase, {
+              jadwalId: activeJadwal?.id || (Array.isArray(jadwalId) ? jadwalId[0] : jadwalId),
+              siswaId: activeSesi?.siswa_id || siswa?.id,
+              siswaKelas: siswa?.kelas || '',
+              kkm: mapelKkm,
+            });
+            finalNilaiProctor = applyRemedialSusulanScoreRule({
+              rawAverage: scoreResult.rawAverage,
+              fallbackScore: scoreResult.finalScore,
+              answeredCount: countAnsweredQuestions(upsertRows),
+              kkm: mapelKkm,
+              minPassingScore: minPassInfo.minPassingScore,
+              minPassingScope: minPassInfo.scope,
+              isRemedial: isRemedialProctor,
+              isSusulan: isSusulanProctor,
+              baseScore: extractRemedialBaseScore(activeSesi?.catatan_pengawas),
+            }).finalScore;
+          }
 
           await supabase
             .from('cbt_sesi_siswa')
@@ -1227,7 +1362,7 @@ export default function CbtUjian() {
               skor_pg: totalSkorPg,
               skor_isian: totalSkorIsian,
               skor_esai: totalSkorEsai,
-              nilai_akhir: scoreResult.finalScore,
+              nilai_akhir: finalNilaiProctor,
             })
             .eq('id', activeSesi.id);
 
@@ -2168,11 +2303,11 @@ export default function CbtUjian() {
       }
 
       setJadwal(jadwalData);
-      if (jadwalData.mapel_id) {
-        fetchMapelKkm(supabase, jadwalData.mapel_id, DEFAULT_CBT_KKM).then((k) => {
-          activeMapelKkmRef.current = k;
-        });
-      }
+      const mapelKkm = jadwalData.mapel_id
+        ? await fetchMapelKkm(supabase, jadwalData.mapel_id, DEFAULT_CBT_KKM)
+        : DEFAULT_CBT_KKM;
+      activeMapelKkmRef.current = mapelKkm;
+      const { bukaRemedial, bukaSusulan } = resolveJadwalRemedialSusulanFlags(jadwalData);
 
       const setRes = setQueryRes?.data || null;
 
@@ -2261,36 +2396,49 @@ export default function CbtUjian() {
 
       // 3. Gunakan Sesi Siswa yang sudah diambil secara paralel di atas
       let activeSesi = sesiQueryRes?.data || null;
+      pendingRemedialSesiRef.current = null;
 
       // Validasi Tanggal Operasional (pergantian hari pukul 18.00 WIB) & Waktu Pelaksanaan Ujian (jika sesi baru)
       if (!activeSesi) {
-        const timeEval = evaluateExamScheduleWindow(jadwalData, loadedSettings);
-
-        if (!timeEval.isOperationalDayMatch) {
+        if (examMode === 'susulan' && !bukaSusulan) {
+          isLeavingSafelyRef.current = true;
           Alert.alert(
-            'Bukan Waktu Ujian',
-            `Ujian ini dijadwalkan pada tanggal ${jadwalData.tanggal_ujian}. Hari operasional ujian saat ini adalah ${timeEval.operationalTodayStr} (pergantian hari pukul 18.00 WIB).`,
+            'Susulan Belum Dibuka',
+            'Akses ujian susulan untuk jadwal ini belum diaktifkan oleh guru atau panitia.',
             [{ text: 'Kembali', onPress: () => router.replace('/cbt-jadwal-siswa' as any) }]
           );
           return;
         }
 
-        if (timeEval.isBeforeStart) {
-          Alert.alert(
-            'Ujian Belum Dimulai',
-            `Ujian ini baru dapat diakses pada tanggal ${jadwalData.tanggal_ujian} pukul ${timeEval.jamMulaiLabel} WIB.`,
-            [{ text: 'Kembali', onPress: () => router.replace('/cbt-jadwal-siswa' as any) }]
-          );
-          return;
-        }
+        if (!(examMode === 'susulan' && bukaSusulan)) {
+          const timeEval = evaluateExamScheduleWindow(jadwalData, loadedSettings);
 
-        if (timeEval.isAfterEnd) {
-          Alert.alert(
-            'Waktu Ujian Berakhir',
-            `Akses masuk ujian ini telah ditutup pada pukul ${timeEval.jamSelesaiLabel} WIB.`,
-            [{ text: 'Kembali', onPress: () => router.replace('/cbt-jadwal-siswa' as any) }]
-          );
-          return;
+          if (!timeEval.isOperationalDayMatch) {
+            Alert.alert(
+              'Bukan Waktu Ujian',
+              `Ujian ini dijadwalkan pada tanggal ${jadwalData.tanggal_ujian}. Hari operasional ujian saat ini adalah ${timeEval.operationalTodayStr} (pergantian hari pukul 18.00 WIB).`,
+              [{ text: 'Kembali', onPress: () => router.replace('/cbt-jadwal-siswa' as any) }]
+            );
+            return;
+          }
+
+          if (timeEval.isBeforeStart) {
+            Alert.alert(
+              'Ujian Belum Dimulai',
+              `Ujian ini baru dapat diakses pada tanggal ${jadwalData.tanggal_ujian} pukul ${timeEval.jamMulaiLabel} WIB.`,
+              [{ text: 'Kembali', onPress: () => router.replace('/cbt-jadwal-siswa' as any) }]
+            );
+            return;
+          }
+
+          if (timeEval.isAfterEnd) {
+            Alert.alert(
+              'Waktu Ujian Berakhir',
+              `Akses masuk ujian ini telah ditutup pada pukul ${timeEval.jamSelesaiLabel} WIB.`,
+              [{ text: 'Kembali', onPress: () => router.replace('/cbt-jadwal-siswa' as any) }]
+            );
+            return;
+          }
         }
 
         // JANGAN buat baris cbt_sesi_siswa di layar scan QR (cegah sesi hantu 0 jawaban).
@@ -2310,11 +2458,41 @@ export default function CbtUjian() {
       } else {
         // Jika sudah selesai
         if (activeSesi.status === 'selesai') {
+          const prevNilai =
+            activeSesi.nilai_akhir !== null && activeSesi.nilai_akhir !== undefined
+              ? Number(activeSesi.nilai_akhir)
+              : null;
+          if (examMode === 'remedial' && bukaRemedial && prevNilai !== null && !Number.isNaN(prevNilai) && prevNilai < mapelKkm) {
+            // Mode Remedial sah: tunda reset DB hingga siswa verifikasi kartu & klik Mulai Remedial di Beranda
+            pendingRemedialSesiRef.current = activeSesi;
+            const initialRemaining = (jadwalData.durasi_menit || 60) * 60;
+            setSesi(null);
+            sesiRef.current = null;
+            lastDbSisaDetikRef.current = initialRemaining;
+            sisaDetikRef.current = initialRemaining;
+            setSisaDetik(initialRemaining);
+            setJawabanMap({});
+            failedAnswerQueueRef.current = {};
+            setUnsyncedAnswerCount(0);
+            isResumingRef.current = false;
+            setCurrentStep('scan');
+            return;
+          }
           isLeavingSafelyRef.current = true;
           if (Platform.OS === 'android') {
-            ToastAndroid.show('Kamu telah menyelesaikan ujian ini.', ToastAndroid.SHORT);
+            ToastAndroid.show(
+              examMode === 'remedial'
+                ? 'Sesi remedial belum dibuka atau nilai sudah mencapai KKM.'
+                : 'Kamu telah menyelesaikan ujian ini.',
+              ToastAndroid.SHORT
+            );
           } else {
-            Alert.alert('Info', 'Kamu telah menyelesaikan ujian ini.');
+            Alert.alert(
+              examMode === 'remedial' ? 'Remedial Tidak Tersedia' : 'Info',
+              examMode === 'remedial'
+                ? 'Sesi remedial belum dibuka oleh guru atau nilai kamu sudah mencapai KKM.'
+                : 'Kamu telah menyelesaikan ujian ini.'
+            );
           }
           router.replace('/cbt-jadwal-siswa' as any);
           return;
@@ -2347,15 +2525,18 @@ export default function CbtUjian() {
         }
         if (activeSesi.status === 'belum_mulai') {
           const totalDetik = activeSesi.sisa_detik || (jadwalData.durasi_menit || 60) * 60;
+          const isSusulanFlag = Boolean(activeSesi.is_susulan || (examMode === 'susulan' && bukaSusulan));
           await supabase
             .from('cbt_sesi_siswa')
             .update({
               status: 'mengerjakan',
+              is_susulan: isSusulanFlag,
               waktu_mulai: activeSesi.waktu_mulai || new Date().toISOString(),
               sisa_detik: totalDetik,
             })
             .eq('id', activeSesi.id);
           activeSesi.status = 'mengerjakan';
+          activeSesi.is_susulan = isSusulanFlag;
           activeSesi.sisa_detik = totalDetik;
         }
         if (activeSesi.status === 'diblokir') {
@@ -3579,7 +3760,30 @@ export default function CbtUjian() {
         kkm: mapelKkm,
       });
 
-      const finalNilai = scoreResult.finalScore;
+      const isRemedialSession = Boolean(activeSesi?.is_remedial || examMode === 'remedial');
+      const isSusulanSession = Boolean(activeSesi?.is_susulan || examMode === 'susulan');
+      const answeredCount = countAnsweredQuestions(upsertRows);
+      let specialScoreInfo = null;
+      if (isRemedialSession || isSusulanSession) {
+        const minPassInfo = await fetchMinRegularPassingScore(supabase, {
+          jadwalId: activeJadwal?.id || (Array.isArray(jadwalId) ? jadwalId[0] : jadwalId),
+          siswaId: activeSesi?.siswa_id || siswa?.id,
+          siswaKelas: siswa?.kelas || '',
+          kkm: mapelKkm,
+        });
+        specialScoreInfo = applyRemedialSusulanScoreRule({
+          rawAverage: scoreResult.rawAverage,
+          fallbackScore: scoreResult.finalScore,
+          answeredCount,
+          kkm: mapelKkm,
+          minPassingScore: minPassInfo.minPassingScore,
+          minPassingScope: minPassInfo.scope,
+          isRemedial: isRemedialSession,
+          isSusulan: isSusulanSession,
+          baseScore: extractRemedialBaseScore(activeSesi?.catatan_pengawas),
+        });
+      }
+      const finalNilai = specialScoreInfo ? specialScoreInfo.finalScore : scoreResult.finalScore;
 
       // Update status sesi menjadi selesai dengan Auto-Retry 3x
       await runSupabaseMutationWithRetry(
@@ -3594,6 +3798,8 @@ export default function CbtUjian() {
               skor_isian: totalSkorIsian,
               skor_esai: totalSkorEsai,
               nilai_akhir: finalNilai,
+              ...(isRemedialSession ? { is_remedial: true } : {}),
+              ...(isSusulanSession ? { is_susulan: true } : {}),
             })
             .eq('id', activeSesi.id),
         3
@@ -3610,8 +3816,26 @@ export default function CbtUjian() {
       const resultLines: string[] = [];
       if (curSet.tampilkan_hasil) {
         const isLulus = Number(finalNilai) >= mapelKkm;
-        resultLines.push(`Nilai Akhir Kamu: ${Number(finalNilai).toFixed(1)}`);
+        const modeTitleLabel = isRemedialSession
+          ? 'Nilai Akhir Remedial'
+          : isSusulanSession
+          ? 'Nilai Akhir Susulan'
+          : 'Nilai Akhir Kamu';
+        resultLines.push(`${modeTitleLabel}: ${Number(finalNilai).toFixed(1)}`);
         resultLines.push(`Status: ${isLulus ? 'LULUS' : 'BELUM TUNTAS'} (KKM Mapel: ${mapelKkm})`);
+        if (specialScoreInfo?.zeroAnswersFallback) {
+          resultLines.push(
+            `Catatan: Tidak ada jawaban yang diisi.${isRemedialSession && specialScoreInfo.baseScore !== null ? ` Nilai awal (${specialScoreInfo.baseScore.toFixed(1)}) tetap dipertahankan.` : ''}`
+          );
+        } else if (
+          specialScoreInfo?.appliedCompression &&
+          specialScoreInfo.lowerBound !== null &&
+          specialScoreInfo.upperBound !== null
+        ) {
+          resultLines.push(
+            `Catatan: Nilai ${isRemedialSession ? 'remedial' : 'susulan'} disesuaikan pada rentang ${specialScoreInfo.lowerBound.toFixed(2)} – ${specialScoreInfo.upperBound.toFixed(2)} (di atas KKM & tidak melebihi nilai terkecil siswa lulus reguler).`
+          );
+        }
       }
       if (curSet.tampilkan_ranking && jadwalId) {
         try {
@@ -4103,6 +4327,46 @@ export default function CbtUjian() {
             </View>
           )}
 
+          {/* Banner Mode Remedial / Susulan */}
+          {examMode === 'remedial' && (
+            <View
+              style={{
+                backgroundColor: '#fffbeb',
+                borderWidth: 1,
+                borderColor: '#fcd34d',
+                borderRadius: 14,
+                padding: 12,
+                marginBottom: 12,
+              }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '800', color: '#92400e', marginBottom: 2 }}>
+                MODE UJIAN REMEDIAL
+              </Text>
+              <Text style={{ fontSize: 11.5, color: '#78350f', lineHeight: 16 }}>
+                Nilai akhir remedial berada di atas KKM ({activeMapelKkmRef.current ?? DEFAULT_CBT_KKM}) dan tidak melebihi nilai terkecil siswa yang lulus ujian reguler di kelasmu.
+              </Text>
+            </View>
+          )}
+          {examMode === 'susulan' && (
+            <View
+              style={{
+                backgroundColor: '#fff1f2',
+                borderWidth: 1,
+                borderColor: '#fda4af',
+                borderRadius: 14,
+                padding: 12,
+                marginBottom: 12,
+              }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '800', color: '#9f1239', marginBottom: 2 }}>
+                MODE UJIAN SUSULAN
+              </Text>
+              <Text style={{ fontSize: 11.5, color: '#881337', lineHeight: 16 }}>
+                Kamu mengikuti ujian susulan yang dibuka oleh guru/panitia (berlaku hingga pukul 18.00 WIB hari ini). Nilai akhir susulan berada di atas KKM ({activeMapelKkmRef.current ?? DEFAULT_CBT_KKM}) dan tidak melebihi nilai terkecil siswa yang lulus ujian reguler di kelasmu.
+              </Text>
+            </View>
+          )}
+
           {/* CARD 1: IDENTITAS PESERTA */}
           <View style={styles.berandaCard}>
             <View style={styles.berandaCardHeader}>
@@ -4170,7 +4434,13 @@ export default function CbtUjian() {
           <TouchableOpacity
             style={[
               styles.startExamBtn,
-              (isBlocked || sesi?.status === 'diblokir') && styles.startExamBtnBlocked
+              (isBlocked || sesi?.status === 'diblokir')
+                ? styles.startExamBtnBlocked
+                : examMode === 'remedial'
+                ? { backgroundColor: '#d97706' }
+                : examMode === 'susulan'
+                ? { backgroundColor: '#e11d48' }
+                : null,
             ]}
             onPress={() => {
               if (isBlocked || sesi?.status === 'diblokir') {
@@ -4194,7 +4464,13 @@ export default function CbtUjian() {
             ) : (
               <>
                 <Play size={20} color="#fff" />
-                <Text style={styles.startExamBtnText}>Mulai Mengerjakan Ujian Sekarang</Text>
+                <Text style={styles.startExamBtnText}>
+                  {examMode === 'remedial'
+                    ? 'Mulai Mengerjakan Ujian Remedial'
+                    : examMode === 'susulan'
+                    ? 'Mulai Mengerjakan Ujian Susulan'
+                    : 'Mulai Mengerjakan Ujian Sekarang'}
+                </Text>
               </>
             )}
           </TouchableOpacity>

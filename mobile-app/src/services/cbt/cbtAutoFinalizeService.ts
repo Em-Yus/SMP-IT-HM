@@ -4,6 +4,12 @@ import {
   resolveSessionFinishDeadline,
 } from '../../utils/cbtExamTimeHelper';
 import {
+  extractRemedialBaseScore,
+  fetchRegularPassingContextForJadwals,
+  computeMinRegularPassingScoreFromRows,
+  applyRemedialSusulanScoreRule,
+} from '../../utils/cbtRemedialSusulanHelper';
+import {
   DEFAULT_CBT_KKM,
   calculateCbtFinalScore,
   fetchMapelKkmMap,
@@ -137,7 +143,7 @@ export async function autoFinalizeExpiredCbtSessions(
       let sesiQuery = supabase
         .from('cbt_sesi_siswa')
         .select(
-          'id, jadwal_id, siswa_id, status, waktu_mulai, waktu_selesai, sisa_detik, skor_pg, skor_isian, skor_esai, nilai_akhir, created_at'
+          'id, jadwal_id, siswa_id, status, waktu_mulai, waktu_selesai, sisa_detik, skor_pg, skor_isian, skor_esai, nilai_akhir, is_remedial, is_susulan, catatan_pengawas, created_at'
         )
         .in('status', ACTIVE_UNFINISHED_STATUSES);
 
@@ -383,6 +389,14 @@ export async function autoFinalizeExpiredCbtSessions(
         }
       }
 
+      const specialMakeupJadwalIds = expiredTargets
+        .filter(({ sesi }) => Boolean(sesi?.is_remedial || sesi?.is_susulan))
+        .map(({ sesi }) => sesi.jadwal_id);
+      const regularPassingCtx =
+        specialMakeupJadwalIds.length > 0
+          ? await fetchRegularPassingContextForJadwals(supabase, specialMakeupJadwalIds)
+          : null;
+
       const finalizedSessions: FinalizedSessionSummary[] = [];
 
       await Promise.all(
@@ -401,13 +415,20 @@ export async function autoFinalizeExpiredCbtSessions(
             sisa_detik: 0,
           };
 
+          const isRemedialSession = Boolean(sesi.is_remedial);
+          const isSusulanSession = Boolean(sesi.is_susulan);
+          const remedialBaseScore = isRemedialSession
+            ? extractRemedialBaseScore(sesi.catatan_pengawas)
+            : null;
+
           if (filledAnswers.length === 0) {
             updatePayload = {
               ...updatePayload,
               skor_pg: 0,
               skor_isian: 0,
               skor_esai: 0,
-              nilai_akhir: 0,
+              nilai_akhir:
+                isRemedialSession && remedialBaseScore !== null ? remedialBaseScore : 0,
             };
           } else {
             const alreadyGradedAll = filledAnswers.every(
@@ -558,12 +579,34 @@ export async function autoFinalizeExpiredCbtSessions(
                   kkm: mapelKkm,
                 });
 
+                let finalComputedScore = scoreRes.finalScore;
+                if (isRemedialSession || isSusulanSession) {
+                  const minPassInfo = computeMinRegularPassingScoreFromRows({
+                    sesiRows: regularPassingCtx?.sesiRowsByJadwal?.get(String(sesi.jadwal_id)) || [],
+                    studentMetaById: regularPassingCtx?.studentMetaById || null,
+                    kelasTingkatByName: regularPassingCtx?.kelasTingkatByName || null,
+                    targetKelas: sw?.kelas || '',
+                    kkm: mapelKkm,
+                  });
+                  finalComputedScore = applyRemedialSusulanScoreRule({
+                    rawAverage: scoreRes.rawAverage,
+                    fallbackScore: scoreRes.finalScore,
+                    answeredCount: filledAnswers.length,
+                    kkm: mapelKkm,
+                    minPassingScore: minPassInfo.minPassingScore,
+                    minPassingScope: minPassInfo.scope,
+                    isRemedial: isRemedialSession,
+                    isSusulan: isSusulanSession,
+                    baseScore: remedialBaseScore,
+                  }).finalScore;
+                }
+
                 updatePayload = {
                   ...updatePayload,
                   skor_pg: totalSkorPg,
                   skor_isian: totalSkorIsian,
                   skor_esai: totalSkorEsai,
-                  nilai_akhir: scoreRes.finalScore,
+                  nilai_akhir: finalComputedScore,
                 };
               }
             }
