@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { Edit3, Check, RefreshCw, Search, X, MonitorCheck } from 'lucide-react';
+import { Edit3, Check, RefreshCw, Search, X, MonitorCheck, Lock } from 'lucide-react';
 import Swal from 'sweetalert2';
 import {
   parseTingkatNumber,
@@ -9,6 +9,8 @@ import {
   getDefaultSemester,
   getDaftarTahunPelajaran,
   fetchCbtFinalScores,
+  UJIAN_PRAKTIK_ALIASES,
+  isUjianPraktikJenis,
 } from '../utils/nilaiHelper';
 
 export default function InputNilai() {
@@ -218,6 +220,7 @@ export default function InputNilai() {
         const tugas4 = nilaiSiswa.find(n => n.jenis_nilai === 'Tugas 4');
         const pts = nilaiSiswa.find(n => n.jenis_nilai === 'PTS' || n.jenis_nilai === 'PSTS');
         const pas = nilaiSiswa.find(n => ['PAS', 'PAT', 'PSAS', 'PSAT', 'PSAJ'].includes(n.jenis_nilai));
+        const praktik = nilaiSiswa.find(n => isUjianPraktikJenis(n.jenis_nilai));
 
         const cbtScore = cbtScoreMap.get(Number(siswa.id)) || null;
         if (cbtScore) syncedCount += 1;
@@ -229,7 +232,8 @@ export default function InputNilai() {
           tugas3?.id_tujuan_pemb ||
           tugas4?.id_tujuan_pemb ||
           pts?.id_tujuan_pemb ||
-          pas?.id_tujuan_pemb;
+          pas?.id_tujuan_pemb ||
+          praktik?.id_tujuan_pemb;
 
         // Default: kolom TP yang Perlu Peningkatan terceklis semua;
         // TP yang sudah terceklis di TP Tercapai otomatis tidak terceklis di TP yang Perlu Peningkatan.
@@ -279,6 +283,7 @@ export default function InputNilai() {
           nilai_tugas_4: tugas4 ? String(tugas4.nilai_siswa) : '',
           nilai_pts: pts ? String(pts.nilai_siswa) : '',
           nilai_pas: resolvedPas,
+          nilai_praktik: praktik ? String(praktik.nilai_siswa) : '',
           existing_jenis: nilaiSiswa.map(n => n.jenis_nilai),
           pas_from_cbt: Boolean(cbtScore),
           pas_cbt_raw: cbtScore ? cbtScore.rawNilai : null,
@@ -465,6 +470,7 @@ export default function InputNilai() {
         { field: 'nilai_tugas_4', jenis: 'Tugas 4', aliases: ['Tugas 4'] },
         { field: 'nilai_pts', jenis: 'PTS', aliases: ['PTS', 'PSTS'] },
         { field: 'nilai_pas', jenis: 'PAS', aliases: ['PAS', 'PAT', 'PSAS', 'PSAT', 'PSAJ'] },
+        { field: 'nilai_praktik', jenis: 'Ujian Praktik', aliases: UJIAN_PRAKTIK_ALIASES },
       ];
 
       dataNilai.forEach(siswa => {
@@ -573,7 +579,8 @@ export default function InputNilai() {
         const scores = [
           parseFloat(item.nilai_tugas_1), parseFloat(item.nilai_tugas_2),
           parseFloat(item.nilai_tugas_3), parseFloat(item.nilai_tugas_4),
-          parseFloat(item.nilai_pts), parseFloat(item.nilai_pas)
+          parseFloat(item.nilai_pts), parseFloat(item.nilai_pas),
+          parseFloat(item.nilai_praktik)
         ].filter(v => !isNaN(v));
 
         if (scores.length === 0) {
@@ -628,7 +635,7 @@ export default function InputNilai() {
             <Edit3 className="text-primary" /> Input Nilai Akademik
           </h2>
           <p className="text-gray-500 text-sm mt-1">
-            Masukkan nilai Tugas 1–4, PSTS, dan {akhirLabel} (otomatis dari hasil Ujian CBT) per mata pelajaran.
+            Masukkan nilai Tugas 1–4, PSTS, {akhirLabel} (otomatis dari hasil Ujian CBT), dan Ujian Praktik (opsional) per mata pelajaran.
           </p>
         </div>
         <div className="flex gap-2">
@@ -772,17 +779,27 @@ export default function InputNilai() {
                 <tr>
                   <th className="px-4 py-4 w-10 text-center">No</th>
                   <th className="px-4 py-4 min-w-[200px]">Nama Siswa</th>
-                  <th className="px-2 py-4 w-16 text-center">Tugas 1</th>
-                  <th className="px-2 py-4 w-16 text-center">Tugas 2</th>
-                  <th className="px-2 py-4 w-16 text-center">Tugas 3</th>
-                  <th className="px-2 py-4 w-16 text-center">Tugas 4</th>
-                  <th className="px-2 py-4 w-16 text-center">PSTS</th>
-                  <th className="px-2 py-4 w-20 text-center bg-indigo-50/70 text-[#1E257F]">
+                  <th className="px-2 py-4 w-[76px] min-w-[76px] text-center">Tugas 1</th>
+                  <th className="px-2 py-4 w-[76px] min-w-[76px] text-center">Tugas 2</th>
+                  <th className="px-2 py-4 w-[76px] min-w-[76px] text-center">Tugas 3</th>
+                  <th className="px-2 py-4 w-[76px] min-w-[76px] text-center">Tugas 4</th>
+                  <th className="px-2 py-4 w-[76px] min-w-[76px] text-center">PSTS</th>
+                  <th className="px-2 py-4 w-[76px] min-w-[76px] text-center bg-indigo-50/70 text-[#1E257F]">
                     <div className="flex flex-col items-center leading-tight">
                       <span>{akhirLabel}</span>
-                      <span className="text-[9px] font-extrabold tracking-wider px-1.5 py-0.5 rounded bg-[#1E257F] text-white mt-0.5">
+                      <span className="inline-flex items-center gap-0.5 text-[9px] font-extrabold tracking-wider px-1.5 py-0.5 rounded bg-[#1E257F] text-white mt-0.5">
+                        <Lock size={8} />
                         CBT
                       </span>
+                    </div>
+                  </th>
+                  <th
+                    className="px-2 py-4 w-[76px] min-w-[76px] text-center bg-emerald-50/70 text-emerald-800"
+                    title="Opsional — kosongkan jika mata pelajaran tidak memiliki ujian praktik"
+                  >
+                    <div className="flex flex-col items-center leading-tight">
+                      <span>Ujian</span>
+                      <span>Praktik</span>
                     </div>
                   </th>
                   <th className="px-4 py-4 w-20 text-center text-blue-700">Rapor</th>
@@ -794,7 +811,7 @@ export default function InputNilai() {
               <tbody className="divide-y divide-gray-100 text-sm">
                 {filteredDataNilai.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="px-6 py-12 text-center text-gray-500">
+                    <td colSpan={13} className="px-6 py-12 text-center text-gray-500">
                       <Search size={32} className="mx-auto text-gray-300 mb-2" />
                       <p className="font-semibold text-gray-700">
                         Siswa dengan kata kunci &ldquo;{searchQuery}&rdquo; tidak ditemukan.
@@ -873,21 +890,20 @@ export default function InputNilai() {
                           type="number" 
                           min="0" max="100"
                           value={item.nilai_pas} 
-                          readOnly={item.pas_from_cbt}
-                          placeholder={item.pas_from_cbt ? '' : 'CBT'}
+                          readOnly
+                          tabIndex={-1}
+                          placeholder="-"
                           title={
                             item.pas_from_cbt
-                              ? `Otomatis dari Ujian CBT (${item.pas_cbt_ujian} • Skor asli: ${item.pas_cbt_raw})`
-                              : `Belum ada nilai Ujian CBT ${akhirLabel} (dapat diisi manual jika non-CBT)`
+                              ? `Terkunci • Otomatis dari Ujian CBT (${item.pas_cbt_ujian} • Skor asli: ${item.pas_cbt_raw})`
+                              : `Terkunci • Nilai ${akhirLabel} terisi otomatis dari hasil Ujian CBT`
                           }
+                          onFocus={(e) => e.currentTarget.blur()}
                           onWheel={(e) => e.currentTarget.blur()}
-                          onChange={(e) => {
-                            if (!item.pas_from_cbt) handleInputChange(item.row_key, 'nilai_pas', e.target.value);
-                          }}
-                          className={`w-full px-1 py-2 border rounded-lg text-center outline-none ${
-                            item.pas_from_cbt
-                              ? 'bg-indigo-50 border-indigo-200 text-[#1E257F] font-bold cursor-default'
-                              : 'bg-white border-gray-200 focus:ring-2 focus:ring-primary'
+                          className={`w-full px-1 py-2 border rounded-lg text-center outline-none cursor-not-allowed select-none ${
+                            item.nilai_pas !== ''
+                              ? 'bg-indigo-50 border-indigo-200 text-[#1E257F] font-bold'
+                              : 'bg-gray-100 border-gray-200 text-gray-400'
                           }`}
                         />
                         {item.pas_from_cbt && (
@@ -895,6 +911,18 @@ export default function InputNilai() {
                             CBT{item.pas_cbt_raw !== null && Number(item.pas_cbt_raw) !== Number(item.nilai_pas) ? ` (${item.pas_cbt_raw})` : ''}
                           </div>
                         )}
+                      </td>
+                      <td className="px-2 py-4 align-top bg-emerald-50/20">
+                        <input
+                          type="number"
+                          min="0" max="100"
+                          value={item.nilai_praktik}
+                          placeholder="-"
+                          title="Nilai Ujian Praktik (opsional — kosongkan jika mata pelajaran tidak memiliki ujian praktik)"
+                          onWheel={(e) => e.currentTarget.blur()}
+                          onChange={(e) => handleInputChange(item.row_key, 'nilai_praktik', e.target.value)}
+                          className="w-full px-1 py-2 border border-emerald-200 bg-white rounded-lg text-center focus:ring-2 focus:ring-emerald-500 outline-none"
+                        />
                       </td>
                       <td className="px-4 py-4 align-top text-center">
                         <div className="font-bold text-xl text-blue-700 mt-1">{hasAvg ? rankInfo.avg.toFixed(1) : '-'}</div>

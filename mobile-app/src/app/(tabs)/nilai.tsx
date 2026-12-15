@@ -42,6 +42,10 @@ const JENIS_ORDER_MAP: Record<string, number> = {
   PSAS: 7,
   PSAT: 7,
   PSAJ: 7,
+  'Ujian Praktik': 8,
+  'Ujian Praktek': 8,
+  Praktik: 8,
+  Praktek: 8,
 };
 
 export default function NilaiScreen() {

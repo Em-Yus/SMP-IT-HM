@@ -126,6 +126,7 @@ export default function RaporSiswa() {
         ['Tugas'],
         ['PTS', 'PSTS'],
         ['PAS', 'PAT', 'PSAS', 'PSAT', 'PSAJ'],
+        ['Ujian Praktik', 'Ujian Praktek', 'Praktik', 'Praktek'],
       ];
 
       slotGroups.forEach(aliases => {

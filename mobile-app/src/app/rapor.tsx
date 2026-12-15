@@ -177,6 +177,7 @@ export default function RaporGuru() {
         ['Tugas'],
         ['PTS', 'PSTS'],
         ['PAS', 'PAT', 'PSAS', 'PSAT', 'PSAJ'],
+        ['Ujian Praktik', 'Ujian Praktek', 'Praktik', 'Praktek'],
       ];
 
       slotGroups.forEach(aliases => {

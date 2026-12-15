@@ -1,11 +1,23 @@
 /**
- * Helper terpusat untuk istilah penilaian Kurikulum Merdeka (Tugas 1-4, PSTS, PSAS/PSAT/PSAJ)
+ * Helper terpusat untuk istilah penilaian Kurikulum Merdeka (Tugas 1-4, PSTS, PSAS/PSAT/PSAJ, Ujian Praktik)
  * dan penarikan otomatis nilai kolom terakhir dari hasil Ujian CBT (cbt_sesi_siswa).
  *
  * Catatan kompatibilitas DB:
- * - Tabel `nilai_siswa` tetap menyimpan `jenis_nilai` sebagai 'Tugas 1'..'Tugas 4', 'PTS', dan 'PAS'
+ * - Tabel `nilai_siswa` menyimpan `jenis_nilai` sebagai 'Tugas 1'..'Tugas 4', 'PTS', 'PAS', dan 'Ujian Praktik'
  *   agar 100% kompatibel dengan Rapor Guru, Rapor Siswa, dan data historis.
  */
+
+export const UJIAN_PRAKTIK_ALIASES = ['Ujian Praktik', 'Ujian Praktek', 'Praktik', 'Praktek'];
+
+export function isUjianPraktikJenis(jenisNilai: string | null | undefined): boolean {
+  const upper = String(jenisNilai || '').trim().toUpperCase();
+  return (
+    upper === 'UJIAN PRAKTIK' ||
+    upper === 'UJIAN PRAKTEK' ||
+    upper === 'PRAKTIK' ||
+    upper === 'PRAKTEK'
+  );
+}
 
 export interface CbtFinalScoreInfo {
   nilai: number;
@@ -76,6 +88,7 @@ export function getDisplayJenisNilai(
   ) {
     return getKolomUjianAkhirLabel(semester || 'Ganjil', tingkat, namaKelas);
   }
+  if (isUjianPraktikJenis(raw)) return 'Ujian Praktik';
   return raw || 'Tugas';
 }
 
@@ -877,6 +890,7 @@ export function groupStudentNilaiByMapel(
         tugas4: null,
         pts: null,
         pas: null,
+        praktik: null,
         ptsFromCbt: false,
         pasFromCbt: false,
         ptsCbtInfo: null,
@@ -904,6 +918,8 @@ export function groupStudentNilaiByMapel(
       grouped[mapelId].pas = val;
       grouped[mapelId].pasFromCbt = isCbt;
       grouped[mapelId].pasCbtInfo = isCbt ? row : null;
+    } else if (isUjianPraktikJenis(jenis)) {
+      grouped[mapelId].praktik = val;
     } else if (
       jenis.toLowerCase().includes('tugas') ||
       jenis.toLowerCase().includes('harian') ||
@@ -930,9 +946,15 @@ export function groupStudentNilaiByMapel(
   let totalSemuaMapel = 0;
   let countMapelWithScores = 0;
   list.forEach((item: any) => {
-    const scores = [item.tugas1, item.tugas2, item.tugas3, item.tugas4, item.pts, item.pas].filter(
-      (v) => v !== null && v !== undefined
-    );
+    const scores = [
+      item.tugas1,
+      item.tugas2,
+      item.tugas3,
+      item.tugas4,
+      item.pts,
+      item.pas,
+      item.praktik,
+    ].filter((v) => v !== null && v !== undefined);
     if (scores.length > 0) {
       const avg = scores.reduce((sum: number, v: number) => sum + v, 0) / scores.length;
       totalSemuaMapel += avg;

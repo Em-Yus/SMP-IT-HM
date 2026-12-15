@@ -98,7 +98,7 @@ export default function NilaiSiswa() {
   };
 
   const getMapelScores = (item) => {
-    return [item.tugas1, item.tugas2, item.tugas3, item.tugas4, item.pts, item.pas].filter(
+    return [item.tugas1, item.tugas2, item.tugas3, item.tugas4, item.pts, item.pas, item.praktik].filter(
       (v) => v !== null && v !== undefined
     );
   };
@@ -312,6 +312,13 @@ export default function NilaiSiswa() {
                     <th scope="col" className="px-3 py-3.5 text-center bg-[#F8F9FA] border-b border-[#E2E8F0]">
                       {getKolomUjianAkhirLabel(filterSemester, userData?.tingkat, userData?.kelas)}
                     </th>
+                    <th scope="col" className="px-3 py-3.5 text-center bg-[#F8F9FA] border-b border-[#E2E8F0]">
+                      <span className="block leading-tight">
+                        Ujian
+                        <br />
+                        Praktik
+                      </span>
+                    </th>
                     <th scope="col" className="px-5 py-3.5 text-center bg-[#F8F9FA] border-b border-[#E2E8F0]">
                       Rata-rata
                     </th>
@@ -397,6 +404,11 @@ export default function NilaiSiswa() {
                           ) : (
                             <span className="text-gray-300">-</span>
                           )}
+                        </td>
+                        <td className="px-3 py-3.5 text-center border-b border-gray-100">
+                          <span className={item.praktik !== null ? 'font-semibold text-emerald-700' : 'text-gray-300'}>
+                            {item.praktik !== null ? item.praktik : '-'}
+                          </span>
                         </td>
                         <td className="px-5 py-3.5 text-center border-b border-gray-100">
                           {predikat ? (

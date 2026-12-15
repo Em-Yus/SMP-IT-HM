@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator
 import { supabase } from '../../services/supabaseClient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Picker } from '@react-native-picker/picker';
-import { ChevronLeft, Save, CheckCircle2, Search, X, MonitorCheck, RefreshCw } from 'lucide-react-native';
+import { ChevronLeft, Save, CheckCircle2, Search, X, MonitorCheck, RefreshCw, Lock } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import {
@@ -12,6 +12,8 @@ import {
   getDefaultSemester,
   getDaftarTahunPelajaran,
   fetchCbtFinalScores,
+  UJIAN_PRAKTIK_ALIASES,
+  isUjianPraktikJenis,
 } from '../utils/nilaiHelper';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
@@ -199,11 +201,20 @@ export default function InputNilai() {
         const tugas4 = nilaiSiswa.find(n => n.jenis_nilai === 'Tugas 4');
         const pts = nilaiSiswa.find(n => n.jenis_nilai === 'PTS' || n.jenis_nilai === 'PSTS');
         const pas = nilaiSiswa.find(n => ['PAS', 'PAT', 'PSAS', 'PSAT', 'PSAJ'].includes(n.jenis_nilai));
+        const praktik = nilaiSiswa.find(n => isUjianPraktikJenis(n.jenis_nilai));
 
         const cbtScore = cbtScoreMap.get(Number(siswa.id)) || null;
         if (cbtScore) syncedCount += 1;
         
-        let rawCapaian = (tugas1?.id_tujuan_pemb || tugas2?.id_tujuan_pemb || tugas3?.id_tujuan_pemb || tugas4?.id_tujuan_pemb || pts?.id_tujuan_pemb || pas?.id_tujuan_pemb);
+        let rawCapaian = (
+          tugas1?.id_tujuan_pemb ||
+          tugas2?.id_tujuan_pemb ||
+          tugas3?.id_tujuan_pemb ||
+          tugas4?.id_tujuan_pemb ||
+          pts?.id_tujuan_pemb ||
+          pas?.id_tujuan_pemb ||
+          praktik?.id_tujuan_pemb
+        );
         let optimal: number[] = [];
         let peningkatan: number[] = [];
         if (rawCapaian) {
@@ -234,6 +245,8 @@ export default function InputNilai() {
           nilai_tugas_4: tugas4 ? String(tugas4.nilai_siswa) : '',
           nilai_pts: pts ? String(pts.nilai_siswa) : '',
           nilai_pas: resolvedPas,
+          nilai_praktik: praktik ? String(praktik.nilai_siswa) : '',
+          existing_jenis: nilaiSiswa.map(n => n.jenis_nilai),
           pas_from_cbt: Boolean(cbtScore),
           pas_cbt_raw: cbtScore ? cbtScore.rawNilai : null,
           pas_cbt_ujian: cbtScore ? cbtScore.namaUjian : '',
@@ -341,15 +354,27 @@ export default function InputNilai() {
       const kelasObj = JSON.parse(selectedKelasJson);
       const mapelObj = JSON.parse(selectedMapelJson);
       const payload: any[] = [];
+      const toDeleteByNipd: Array<{ nipd: string; jenisList: string[] }> = [];
       const nik_guru = 'admin';
-      const hasScore = (v: any) => v !== '' && v !== null && v !== undefined;
+      const hasScore = (v: any) => v !== '' && v !== null && v !== undefined && String(v).trim() !== '';
       const toScoreInt = (v: any) => {
         const num = Number(v);
         if (Number.isNaN(num)) return 0;
         return Math.min(100, Math.max(0, Math.round(num)));
       };
 
+      const scoreFields = [
+        { field: 'nilai_tugas_1', jenis: 'Tugas 1', aliases: ['Tugas 1'] },
+        { field: 'nilai_tugas_2', jenis: 'Tugas 2', aliases: ['Tugas 2'] },
+        { field: 'nilai_tugas_3', jenis: 'Tugas 3', aliases: ['Tugas 3'] },
+        { field: 'nilai_tugas_4', jenis: 'Tugas 4', aliases: ['Tugas 4'] },
+        { field: 'nilai_pts', jenis: 'PTS', aliases: ['PTS', 'PSTS'] },
+        { field: 'nilai_pas', jenis: 'PAS', aliases: ['PAS', 'PAT', 'PSAS', 'PSAT', 'PSAJ'] },
+        { field: 'nilai_praktik', jenis: 'Ujian Praktik', aliases: UJIAN_PRAKTIK_ALIASES },
+      ];
+
       dataNilai.forEach(siswa => {
+        if (!siswa.nipd) return;
         let capaianValue = null;
         if (siswa.capaian_optimal?.length || siswa.capaian_peningkatan?.length) {
           capaianValue = JSON.stringify({ optimal: siswa.capaian_optimal || [], peningkatan: siswa.capaian_peningkatan || [] });
@@ -361,13 +386,28 @@ export default function InputNilai() {
           nipd: siswa.nipd, id_tujuan_pemb: capaianValue, nik_guru
         };
 
-        if (hasScore(siswa.nilai_tugas_1)) payload.push({ ...baseRow, jenis_nilai: 'Tugas 1', nilai_siswa: toScoreInt(siswa.nilai_tugas_1) });
-        if (hasScore(siswa.nilai_tugas_2)) payload.push({ ...baseRow, jenis_nilai: 'Tugas 2', nilai_siswa: toScoreInt(siswa.nilai_tugas_2) });
-        if (hasScore(siswa.nilai_tugas_3)) payload.push({ ...baseRow, jenis_nilai: 'Tugas 3', nilai_siswa: toScoreInt(siswa.nilai_tugas_3) });
-        if (hasScore(siswa.nilai_tugas_4)) payload.push({ ...baseRow, jenis_nilai: 'Tugas 4', nilai_siswa: toScoreInt(siswa.nilai_tugas_4) });
-        if (hasScore(siswa.nilai_pts)) payload.push({ ...baseRow, jenis_nilai: 'PTS', nilai_siswa: toScoreInt(siswa.nilai_pts) });
-        if (hasScore(siswa.nilai_pas)) payload.push({ ...baseRow, jenis_nilai: 'PAS', nilai_siswa: toScoreInt(siswa.nilai_pas) });
+        const existingJenisSet = new Set<string>(siswa.existing_jenis || []);
+        const clearedJenis: string[] = [];
+
+        scoreFields.forEach(({ field, jenis, aliases }) => {
+          if (hasScore(siswa[field])) {
+            payload.push({ ...baseRow, jenis_nilai: jenis, nilai_siswa: toScoreInt(siswa[field]) });
+          } else {
+            aliases.forEach(alias => {
+              if (existingJenisSet.has(alias)) clearedJenis.push(alias);
+            });
+          }
+        });
+
+        if (clearedJenis.length > 0) {
+          toDeleteByNipd.push({ nipd: siswa.nipd, jenisList: [...new Set(clearedJenis)] });
+        }
       });
+
+      if (payload.length === 0 && toDeleteByNipd.length === 0) {
+        Alert.alert('Belum Ada Nilai', 'Masukkan minimal satu nilai siswa terlebih dahulu sebelum menyimpan.');
+        return;
+      }
 
       if (payload.length > 0) {
         const { error } = await supabase
@@ -376,7 +416,37 @@ export default function InputNilai() {
         if (error) throw error;
       }
 
-      setDataNilai(prev => prev.map(item => ({ ...item, pas_needs_save: false })));
+      if (toDeleteByNipd.length > 0) {
+        await Promise.all(
+          toDeleteByNipd.map(async ({ nipd, jenisList }) => {
+            const { error: delErr } = await supabase
+              .from('nilai_siswa')
+              .delete()
+              .eq('tahun_ajaran', filterTahun)
+              .eq('semester', filterSemester)
+              .eq('id_kelas', String(kelasObj.id))
+              .eq('id_mapel', String(mapelObj.id))
+              .eq('nipd', nipd)
+              .in('jenis_nilai', jenisList);
+            if (delErr) throw delErr;
+          })
+        );
+      }
+
+      setDataNilai(prev =>
+        prev.map(item => {
+          const nextExisting: string[] = [];
+          const nextItem: any = { ...item, pas_needs_save: false };
+          scoreFields.forEach(({ field, jenis }) => {
+            if (hasScore(item[field])) {
+              nextItem[field] = String(toScoreInt(item[field]));
+              nextExisting.push(jenis);
+            }
+          });
+          nextItem.existing_jenis = nextExisting;
+          return nextItem;
+        })
+      );
       Alert.alert('Berhasil', 'Data nilai berhasil disimpan.');
     } catch (err: any) {
       Alert.alert('Error', `Gagal menyimpan nilai: ${err.message}`);
@@ -392,7 +462,8 @@ export default function InputNilai() {
         const scores = [
           parseFloat(item.nilai_tugas_1), parseFloat(item.nilai_tugas_2),
           parseFloat(item.nilai_tugas_3), parseFloat(item.nilai_tugas_4),
-          parseFloat(item.nilai_pts), parseFloat(item.nilai_pas)
+          parseFloat(item.nilai_pts), parseFloat(item.nilai_pas),
+          parseFloat(item.nilai_praktik)
         ].filter(v => !isNaN(v));
 
         const total = scores.reduce((sum, v) => sum + v, 0);
@@ -435,7 +506,7 @@ export default function InputNilai() {
           <Text style={styles.headerTitle}>Input Nilai</Text>
         </View>
         <Text style={styles.headerSubtitle}>
-          Nilai Tugas 1–4, PSTS, dan {akhirLabel} (otomatis dari Ujian CBT).
+          Nilai Tugas 1–4, PSTS, {akhirLabel} (CBT), &amp; Ujian Praktik (opsional).
         </Text>
       </View>
 
@@ -598,14 +669,14 @@ export default function InputNilai() {
                       </View>
                     </View>
 
-                    {/* Baris Nilai: 6 Kolom Sejajar (Tugas 1, Tugas 2, Tugas 3, Tugas 4, PSTS, PSAS/PSAT/PSAJ) */}
+                    {/* Baris Nilai 1: Tugas 1 - Tugas 4 */}
                     <View style={styles.scoresRow}>
                       <View style={styles.scoreCol}>
                         <Text style={styles.scoreLabel}>Tugas 1</Text>
                         <TextInput
                           style={styles.scoreInputField}
                           keyboardType="numeric"
-                          placeholder="0"
+                          placeholder="-"
                           placeholderTextColor="#9CA3AF"
                           value={item.nilai_tugas_1}
                           onChangeText={(t) => handleInputChange(item.nipd, 'nilai_tugas_1', t)}
@@ -617,7 +688,7 @@ export default function InputNilai() {
                         <TextInput
                           style={styles.scoreInputField}
                           keyboardType="numeric"
-                          placeholder="0"
+                          placeholder="-"
                           placeholderTextColor="#9CA3AF"
                           value={item.nilai_tugas_2}
                           onChangeText={(t) => handleInputChange(item.nipd, 'nilai_tugas_2', t)}
@@ -629,7 +700,7 @@ export default function InputNilai() {
                         <TextInput
                           style={styles.scoreInputField}
                           keyboardType="numeric"
-                          placeholder="0"
+                          placeholder="-"
                           placeholderTextColor="#9CA3AF"
                           value={item.nilai_tugas_3}
                           onChangeText={(t) => handleInputChange(item.nipd, 'nilai_tugas_3', t)}
@@ -641,19 +712,22 @@ export default function InputNilai() {
                         <TextInput
                           style={styles.scoreInputField}
                           keyboardType="numeric"
-                          placeholder="0"
+                          placeholder="-"
                           placeholderTextColor="#9CA3AF"
                           value={item.nilai_tugas_4}
                           onChangeText={(t) => handleInputChange(item.nipd, 'nilai_tugas_4', t)}
                         />
                       </View>
+                    </View>
 
+                    {/* Baris Nilai 2: PSTS, PSAS/PSAT/PSAJ (CBT), & Ujian Praktik (Opsional) */}
+                    <View style={styles.scoresRowSecondary}>
                       <View style={styles.scoreCol}>
                         <Text style={styles.scoreLabel}>PSTS</Text>
                         <TextInput
                           style={styles.scoreInputField}
                           keyboardType="numeric"
-                          placeholder="0"
+                          placeholder="-"
                           placeholderTextColor="#9CA3AF"
                           value={item.nilai_pts}
                           onChangeText={(t) => handleInputChange(item.nipd, 'nilai_pts', t)}
@@ -661,24 +735,37 @@ export default function InputNilai() {
                       </View>
 
                       <View style={styles.scoreCol}>
-                        <Text style={[styles.scoreLabel, styles.scoreLabelCbt]}>{akhirLabel}</Text>
+                        <View style={styles.scoreLabelRow}>
+                          <Text style={[styles.scoreLabel, styles.scoreLabelCbt, styles.scoreLabelInline]}>{akhirLabel}</Text>
+                          <Lock size={10} color="#1E257F" />
+                        </View>
                         <TextInput
                           style={[
                             styles.scoreInputField,
-                            item.pas_from_cbt && styles.scoreInputFieldCbt,
+                            item.nilai_pas !== '' ? styles.scoreInputFieldCbt : styles.scoreInputFieldLocked,
                           ]}
                           keyboardType="numeric"
-                          placeholder={item.pas_from_cbt ? '' : 'CBT'}
+                          placeholder="-"
                           placeholderTextColor="#9CA3AF"
                           value={item.nilai_pas}
-                          editable={!item.pas_from_cbt}
-                          onChangeText={(t) => {
-                            if (!item.pas_from_cbt) handleInputChange(item.nipd, 'nilai_pas', t);
-                          }}
+                          editable={false}
                         />
-                        {item.pas_from_cbt && (
-                          <Text style={styles.cbtMiniTag}>CBT</Text>
-                        )}
+                        <Text style={item.pas_from_cbt ? styles.cbtMiniTag : styles.lockedMiniTag}>
+                          {item.pas_from_cbt ? 'CBT • Terkunci' : 'Otomatis CBT'}
+                        </Text>
+                      </View>
+
+                      <View style={styles.scoreCol}>
+                        <Text style={[styles.scoreLabel, styles.scoreLabelPraktik]}>Ujian Praktik</Text>
+                        <TextInput
+                          style={[styles.scoreInputField, styles.scoreInputFieldPraktik]}
+                          keyboardType="numeric"
+                          placeholder="-"
+                          placeholderTextColor="#9CA3AF"
+                          value={item.nilai_praktik}
+                          onChangeText={(t) => handleInputChange(item.nipd, 'nilai_praktik', t)}
+                        />
+                        <Text style={styles.praktikMiniTag}>Opsional</Text>
                       </View>
                     </View>
 
@@ -956,8 +1043,14 @@ const styles = StyleSheet.create({
   scoresRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    gap: 5,
+    gap: 8,
     marginTop: 14,
+  },
+  scoresRowSecondary: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 10,
   },
   scoreCol: {
     flex: 1,
@@ -969,8 +1062,21 @@ const styles = StyleSheet.create({
     color: '#1A1818',
     marginBottom: 4,
   },
+  scoreLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    marginBottom: 4,
+  },
+  scoreLabelInline: {
+    marginBottom: 0,
+  },
   scoreLabelCbt: {
     color: '#1E257F',
+  },
+  scoreLabelPraktik: {
+    color: '#047857',
   },
   scoreInputField: {
     width: '100%',
@@ -990,12 +1096,35 @@ const styles = StyleSheet.create({
     borderColor: '#818CF8',
     color: '#1E257F',
   },
+  scoreInputFieldLocked: {
+    backgroundColor: '#F3F4F6',
+    borderColor: '#E5E7EB',
+    color: '#9CA3AF',
+  },
+  scoreInputFieldPraktik: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#6EE7B7',
+    color: '#065F46',
+  },
   cbtMiniTag: {
     marginTop: 3,
     fontSize: 9,
     fontWeight: '800',
     color: '#1E257F',
     letterSpacing: 0.4,
+  },
+  lockedMiniTag: {
+    marginTop: 3,
+    fontSize: 9,
+    fontWeight: '600',
+    color: '#6B7280',
+  },
+  praktikMiniTag: {
+    marginTop: 3,
+    fontSize: 9,
+    fontWeight: '700',
+    color: '#059669',
+    letterSpacing: 0.3,
   },
   tpSectionTitle: {
     textAlign: 'center',
