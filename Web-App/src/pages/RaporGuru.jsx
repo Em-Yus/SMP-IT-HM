@@ -2,13 +2,17 @@ import { useState, useEffect, useMemo } from 'react';
 import { Award, Printer, Search, FileText, X, Save, RefreshCw } from 'lucide-react';
 import { supabase } from '../services/supabaseClient';
 import Swal from 'sweetalert2';
-import RaporPrintView from '../components/RaporPrintView';
+import RaporPrintView, { buildRaporPrintStyles } from '../components/RaporPrintView';
 import {
   getDefaultTahunPelajaran,
   getDefaultSemester,
   getDaftarTahunPelajaran,
   extractTpIdsFromNilaiRows,
   buildCapaianKompetensiFromNilaiMapel,
+  buildCapaianKompetensiPartsFromNilaiMapel,
+  extractRaporHarianDanPstsFromNilaiMapel,
+  filterMapelForRapor,
+  resolveMapelKkm,
   groupMapelForRapor,
   fetchAllNilaiForRapor,
 } from '../utils/nilaiHelper';
@@ -92,7 +96,8 @@ export default function RaporGuru() {
     const targetNipd = String(siswa.nipd || '').trim();
     const nilaiSiswa = (nilaiData || []).filter(n => String(n.nipd || '').trim() === targetNipd);
 
-    const mapelWithNilai = (mapelData || []).map(m => {
+    const filteredMapelData = filterMapelForRapor(mapelData);
+    const mapelWithNilai = filteredMapelData.map(m => {
       const nilaiMapel = nilaiSiswa.filter(n => String(n.id_mapel || '').trim() === String(m.id));
       let total = 0;
       let count = 0;
@@ -117,9 +122,22 @@ export default function RaporGuru() {
       });
 
       const nilaiAkhir = count > 0 ? Math.round(total / count) : null;
+      const { nh1, nh2, nh3, nh4, psts } = extractRaporHarianDanPstsFromNilaiMapel(nilaiMapel);
+      const capaian_kompetensi_parts = buildCapaianKompetensiPartsFromNilaiMapel(nilaiMapel, tpData);
       const capaian_kompetensi = buildCapaianKompetensiFromNilaiMapel(nilaiMapel, tpData);
 
-      return { ...m, nilai_akhir: nilaiAkhir, capaian_kompetensi };
+      return {
+        ...m,
+        kkm: resolveMapelKkm(m),
+        nilai_harian_1: nh1,
+        nilai_harian_2: nh2,
+        nilai_harian_3: nh3,
+        nilai_harian_4: nh4,
+        nilai_psts: psts,
+        nilai_akhir: nilaiAkhir,
+        capaian_kompetensi,
+        capaian_kompetensi_parts,
+      };
     });
 
     const { mapelGroups, mapelWajib, mapelPilihan } = groupMapelForRapor(mapelWithNilai);
@@ -174,10 +192,14 @@ export default function RaporGuru() {
     const cleanNipds = [...new Set((targetNipds || []).map(n => String(n || '').trim()).filter(Boolean))];
     const cleanSiswaIds = [...new Set((targetSiswaIds || []).filter(Boolean))];
 
-    // 1. Fetch Lembaga, Mapel, dan seluruh Nilai (paginated agar cetak massal tidak terpotong 1000 baris)
+    // 1. Fetch Lembaga, Mapel (+KKM & hanya yang punya urutan), dan seluruh Nilai (paginated)
     const [lembagaRes, mapelRes, nilaiData] = await Promise.all([
       supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
-      supabase.from('data_mapel').select('*').order('urutan', { ascending: true }),
+      supabase
+        .from('data_mapel')
+        .select('*, kkm_mapel(kkm_akademik)')
+        .not('urutan', 'is', null)
+        .order('urutan', { ascending: true }),
       fetchAllNilaiForRapor(supabase, { nipds: cleanNipds, tahunAjaran: filterTahun, semester: filterSemester }),
     ]);
 
@@ -383,11 +405,12 @@ export default function RaporGuru() {
       </div>
 
       {/* Hidden container for print view, visible only when printing */}
+      {printDataList.length > 0 && (
+        <style>{buildRaporPrintStyles(printDataList)}</style>
+      )}
       <div className="hidden print:block bg-white w-full">
         {printDataList.map((data, idx) => (
-          <div key={idx} style={{ pageBreakBefore: idx > 0 ? 'always' : 'auto' }}>
-            <RaporPrintView data={data} />
-          </div>
+          <RaporPrintView key={idx} data={data} studentIndex={idx} />
         ))}
       </div>
     </>

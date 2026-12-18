@@ -13,6 +13,11 @@ import {
   getDaftarTahunPelajaran,
   extractTpIdsFromNilaiRows,
   buildCapaianKompetensiFromNilaiMapel,
+  buildCapaianKompetensiPartsFromNilaiMapel,
+  extractRaporHarianDanPstsFromNilaiMapel,
+  filterMapelForRapor,
+  resolveMapelKkm,
+  isScoreBelowKkm,
   groupMapelForRapor,
   fetchAllNilaiForRapor,
 } from '../utils/nilaiHelper';
@@ -103,7 +108,11 @@ export default function RaporGuru() {
 
     const [lembagaRes, mapelRes, nilaiData] = await Promise.all([
       supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
-      supabase.from('data_mapel').select('*').order('urutan', { ascending: true }),
+      supabase
+        .from('data_mapel')
+        .select('*, kkm_mapel(kkm_akademik)')
+        .not('urutan', 'is', null)
+        .order('urutan', { ascending: true }),
       fetchAllNilaiForRapor(supabase, { nipds: cleanNipds, tahunAjaran: filterTahun, semester: filterSemester }),
     ]);
 
@@ -164,7 +173,8 @@ export default function RaporGuru() {
     const targetNipd = String(siswa.nipd || '').trim();
     const nilaiSiswa = (nilaiData || []).filter((n: any) => String(n.nipd || '').trim() === targetNipd);
     
-    const mapelWithNilai = (mapelData || []).map((m: any) => {
+    const filteredMapelData = filterMapelForRapor(mapelData || []);
+    const mapelWithNilai = filteredMapelData.map((m: any) => {
       const nilaiMapel = nilaiSiswa.filter((n: any) => String(n.id_mapel || '').trim() === String(m.id));
       let total = 0;
       let count = 0;
@@ -189,9 +199,22 @@ export default function RaporGuru() {
       });
 
       const nilaiAkhir = count > 0 ? Math.round(total / count) : null;
+      const { nh1, nh2, nh3, nh4, psts } = extractRaporHarianDanPstsFromNilaiMapel(nilaiMapel);
+      const capaian_kompetensi_parts = buildCapaianKompetensiPartsFromNilaiMapel(nilaiMapel, tpData);
       const capaian_kompetensi = buildCapaianKompetensiFromNilaiMapel(nilaiMapel, tpData);
 
-      return { ...m, nilai_akhir: nilaiAkhir, capaian_kompetensi };
+      return {
+        ...m,
+        kkm: resolveMapelKkm(m),
+        nilai_harian_1: nh1,
+        nilai_harian_2: nh2,
+        nilai_harian_3: nh3,
+        nilai_harian_4: nh4,
+        nilai_psts: psts,
+        nilai_akhir: nilaiAkhir,
+        capaian_kompetensi,
+        capaian_kompetensi_parts,
+      };
     });
 
     const { mapelGroups } = groupMapelForRapor(mapelWithNilai);
@@ -210,32 +233,112 @@ export default function RaporGuru() {
 
     const catatanSiswa = (catatanData || []).find((c: any) => String(c.nipd || '').trim() === targetNipd);
 
-    const renderMapelRow = (m: any, index: number) => `
+    const escapeHtml = (val: any) =>
+      String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const escapeCssString = (val: any) =>
+      String(val ?? '')
+        .replace(/\\/g, '\\\\')
+        .replace(/"/g, '\\"')
+        .replace(/\r?\n/g, ' ')
+        .trim();
+
+    const formatScoreCell = (val: any) => (val !== null && val !== undefined && val !== '' ? String(val) : '-');
+
+    const getScoreTdClass = (val: any, kkm: number, extraClass = '') => {
+      const below = isScoreBelowKkm(val, kkm);
+      return `border border-black px-2 py-1 text-center align-top ${extraClass} ${below ? 'cell-below-kkm' : ''}`.trim();
+    };
+
+    const renderCapaianHtml = (m: any) => {
+      const parts: string[] = [];
+      if (m?.capaian_kompetensi_parts) {
+        if (m.capaian_kompetensi_parts.optimal) parts.push(m.capaian_kompetensi_parts.optimal);
+        if (m.capaian_kompetensi_parts.peningkatan) parts.push(m.capaian_kompetensi_parts.peningkatan);
+      } else if (m?.capaian_kompetensi) {
+        String(m.capaian_kompetensi)
+          .split(/\n+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .forEach((s) => parts.push(s));
+      }
+      if (parts.length === 0) return '-';
+      return parts
+        .map(
+          (paragraph, pIdx) =>
+            `<p style="margin: 0${pIdx < parts.length - 1 ? ' 0 6px 0' : ''}; text-indent: 0; line-height: 1.4;">${escapeHtml(paragraph)}</p>`
+        )
+        .join('');
+    };
+
+    const renderHarianRow = (m: any, index: number) => {
+      const kkm = m.kkm ?? resolveMapelKkm(m);
+      return `
       <tr>
         <td class="border border-black px-2 py-1 text-center align-top">${index + 1}</td>
-        <td class="border border-black px-2 py-1 align-top">${m.nama_mapel}</td>
-        <td class="border border-black px-2 py-1 text-center align-top font-semibold">${m.nilai_akhir !== null && m.nilai_akhir !== undefined ? m.nilai_akhir : '-'}</td>
-        <td class="border border-black px-2 py-1 align-top text-justify text-sm">${m.capaian_kompetensi || '-'}</td>
+        <td class="border border-black px-2 py-1 align-top">${escapeHtml(m.nama_mapel)}</td>
+        <td class="${getScoreTdClass(m.nilai_harian_1, kkm)}">${formatScoreCell(m.nilai_harian_1)}</td>
+        <td class="${getScoreTdClass(m.nilai_harian_2, kkm)}">${formatScoreCell(m.nilai_harian_2)}</td>
+        <td class="${getScoreTdClass(m.nilai_harian_3, kkm)}">${formatScoreCell(m.nilai_harian_3)}</td>
+        <td class="${getScoreTdClass(m.nilai_harian_4, kkm)}">${formatScoreCell(m.nilai_harian_4)}</td>
+        <td class="${getScoreTdClass(m.nilai_psts, kkm, 'font-semibold')}">${formatScoreCell(m.nilai_psts)}</td>
       </tr>
     `;
+    };
 
-    const renderFooter = (halaman: number) => `
-      <div class="text-xs font-mono mt-auto pt-4 border-t-2 border-black flex justify-between w-full">
-        <span>${kelasObj?.nama_kelas} | <span class="font-bold uppercase">${siswa?.nama}</span> | ${siswa?.nipd}</span>
-        <span>Halaman : ${halaman}</span>
+    const renderMapelRow = (m: any, index: number) => {
+      const kkm = m.kkm ?? resolveMapelKkm(m);
+      return `
+      <tr>
+        <td class="border border-black px-2 py-1 text-center align-top">${index + 1}</td>
+        <td class="border border-black px-2 py-1 align-top">${escapeHtml(m.nama_mapel)}</td>
+        <td class="${getScoreTdClass(m.nilai_akhir, kkm, 'font-semibold')}">${formatScoreCell(m.nilai_akhir)}</td>
+        <td class="border border-black px-2 py-1 align-top text-justify text-sm">${renderCapaianHtml(m)}</td>
+      </tr>
+    `;
+    };
+
+    const identitasHtml = `
+      <div class="mb-4">
+        <table class="w-full text-sm">
+          <tr>
+            <td class="w-32 py-0.5">Nama Murid</td><td class="w-4 py-0.5">:</td><td class="py-0.5 uppercase font-semibold">${escapeHtml(siswa?.nama)}</td>
+            <td class="w-32 py-0.5 pl-4">Kelas</td><td class="w-4 py-0.5">:</td><td class="py-0.5">${escapeHtml(kelasObj?.nama_kelas || '-')}</td>
+          </tr>
+          <tr>
+            <td class="py-0.5">NIS/NISN</td><td class="py-0.5">:</td><td class="py-0.5">${escapeHtml(siswa?.nipd)} / ${escapeHtml(siswa?.nisn)}</td>
+            <td class="py-0.5 pl-4">Fase</td><td class="py-0.5">:</td><td class="py-0.5">D</td>
+          </tr>
+          <tr>
+            <td class="py-0.5">Sekolah</td><td class="py-0.5">:</td><td class="py-0.5">${escapeHtml(lembagaData?.nama_lembaga || '')}</td>
+            <td class="py-0.5 pl-4">Semester</td><td class="py-0.5">:</td><td class="py-0.5">${filterSemester === 'Ganjil' ? '1 (Ganjil)' : '2 (Genap)'}</td>
+          </tr>
+          <tr>
+            <td class="py-0.5 align-top">Alamat</td><td class="py-0.5 align-top">:</td><td class="py-0.5 capitalize">${escapeHtml(lembagaData?.alamat || '')}</td>
+            <td class="py-0.5 pl-4 align-top">Tahun Ajaran</td><td class="py-0.5 align-top">:</td><td class="py-0.5 align-top">${escapeHtml(filterTahun)}</td>
+          </tr>
+        </table>
       </div>
     `;
+
+    const footerLeftCss = escapeCssString(
+      `${kelasObj?.nama_kelas || '-'} | ${String(siswa?.nama || '').toUpperCase()} | ${siswa?.nipd || '-'}`
+    );
 
     const dateString = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
     const lokasi = lembagaData?.alamat?.split('Kec.')[0]?.split('Desa ')[1]?.trim() || 'Subang';
 
     const html = `
       <!DOCTYPE html>
-      <html lang="en">
+      <html lang="id">
       <head>
           <meta charset="UTF-8">
           <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <title>Rapor ${siswa.nama}</title>
+          <title>Rapor ${escapeHtml(siswa.nama)}</title>
           <script src="https://cdn.tailwindcss.com"></script>
           <style>
               @font-face {
@@ -254,139 +357,200 @@ export default function RaporGuru() {
                 size-adjust: 150%;
                 unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF;
               }
-              @page { size: A4; margin: 20mm; }
-              body { font-family: 'AmiriArabic', serif; font-size: 11pt; line-height: 1.5; }
-              .page-break { page-break-after: always; }
+              @page {
+                size: A4 portrait;
+                margin: 15mm 15mm 24mm 15mm;
+                @top-left { content: ""; }
+                @top-center { content: ""; }
+                @top-right { content: ""; }
+                @bottom-left {
+                  content: "${footerLeftCss}";
+                  font-family: 'AmiriArabic', Arial, Helvetica, sans-serif;
+                  font-size: 9pt;
+                  color: #000000;
+                  border-top: 1.5px solid #000000;
+                  vertical-align: top;
+                  padding-top: 4pt;
+                  margin-top: 4mm;
+                  margin-bottom: 10mm;
+                  white-space: nowrap;
+                }
+                @bottom-center {
+                  content: "";
+                  border-top: 1.5px solid #000000;
+                  vertical-align: top;
+                  padding-top: 4pt;
+                  margin-top: 4mm;
+                  margin-bottom: 10mm;
+                }
+                @bottom-right {
+                  content: "Halaman : " counter(page);
+                  font-family: 'AmiriArabic', Arial, Helvetica, sans-serif;
+                  font-size: 9pt;
+                  color: #000000;
+                  border-top: 1.5px solid #000000;
+                  vertical-align: top;
+                  padding-top: 4pt;
+                  margin-top: 4mm;
+                  margin-bottom: 10mm;
+                  white-space: nowrap;
+                }
+              }
+              html, body, table, th, td, p, div, span, h1, h2, h3, li {
+                font-family: 'AmiriArabic', Arial, Helvetica, sans-serif !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+              }
+              .cell-below-kkm {
+                background-color: #fee2e2 !important;
+                color: #b91c1c !important;
+                font-weight: 700 !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+              }
+              body { font-size: 10.5pt; line-height: 1.45; margin: 0; }
+              .section-break { break-before: page; page-break-before: always; }
+              thead { display: table-header-group; }
+              tr, .avoid-break { break-inside: avoid; page-break-inside: avoid; }
           </style>
       </head>
       <body class="bg-white text-black">
-          <!-- Page 1 -->
-          <div class="page-break flex flex-col" style="min-height: 250mm;">
-              <div class="flex-grow">
-                  <div class="mb-4">
-                      <table class="w-full text-sm">
-                          <tr>
-                              <td class="w-32 py-0.5">Nama Murid</td><td class="w-4 py-0.5">:</td><td class="py-0.5 uppercase font-semibold">${siswa?.nama}</td>
-                              <td class="w-32 py-0.5 pl-4">Kelas</td><td class="w-4 py-0.5">:</td><td class="py-0.5">${kelasObj?.nama_kelas || '-'}</td>
-                          </tr>
-                          <tr>
-                              <td class="py-0.5">NIS/NISN</td><td class="py-0.5">:</td><td class="py-0.5">${siswa?.nipd} / ${siswa?.nisn}</td>
-                              <td class="py-0.5 pl-4">Fase</td><td class="py-0.5">:</td><td class="py-0.5">D</td>
-                          </tr>
-                          <tr>
-                              <td class="py-0.5">Sekolah</td><td class="py-0.5">:</td><td class="py-0.5">${lembagaData?.nama_lembaga || ''}</td>
-                              <td class="py-0.5 pl-4">Semester</td><td class="py-0.5">:</td><td class="py-0.5">${filterSemester === 'Ganjil' ? '1 (Ganjil)' : '2 (Genap)'}</td>
-                          </tr>
-                          <tr>
-                              <td class="py-0.5 align-top">Alamat</td><td class="py-0.5 align-top">:</td><td class="py-0.5 capitalize">${lembagaData?.alamat || ''}</td>
-                              <td class="py-0.5 pl-4 align-top">Tahun Ajaran</td><td class="py-0.5 align-top">:</td><td class="py-0.5 align-top">${filterTahun}</td>
-                          </tr>
-                      </table>
-                  </div>
+          <!-- Bagian 1 (Halaman 1): Nilai Harian 1-4 & PSTS -->
+          <div>
+              ${identitasHtml}
 
-                  <h2 class="text-center font-bold text-lg mb-4 mt-6">LAPORAN HASIL BELAJAR</h2>
+              <h2 class="text-center font-bold text-lg mb-4 mt-6">LAPORAN NILAI HARIAN DAN PSTS</h2>
 
-                  <table class="w-full border-collapse border border-black text-sm mb-4">
-                      <thead>
-                          <tr class="bg-gray-100 font-bold">
-                              <th class="border border-black py-2 w-10 text-center">No</th>
-                              <th class="border border-black py-2 w-48 text-center">Mata Pelajaran</th>
-                              <th class="border border-black py-2 w-20 text-center">Nilai Akhir</th>
-                              <th class="border border-black py-2 text-center">Capaian Kompetensi</th>
-                          </tr>
-                      </thead>
-                      <tbody>
-                          ${mapelGroups.length > 0
-                            ? mapelGroups.map((group) => `
-                              <tr><td colspan="4" class="border border-black px-2 py-1 font-bold bg-gray-50">${group.kelompok}</td></tr>
-                              ${group.items.length > 0 ? group.items.map(renderMapelRow).join('') : '<tr><td colspan="4" class="border border-black px-2 py-1 text-center italic">Tidak ada data</td></tr>'}
-                            `).join('')
-                            : '<tr><td colspan="4" class="border border-black px-2 py-1 text-center italic">Tidak ada data</td></tr>'}
-                      </tbody>
-                  </table>
-              </div>
-              ${renderFooter(1)}
+              <table class="w-full border-collapse border border-black text-sm mb-4">
+                  <thead>
+                      <tr class="bg-gray-100 font-bold">
+                          <th rowspan="2" class="border border-black py-1.5 w-10 text-center align-middle">No</th>
+                          <th rowspan="2" class="border border-black py-1.5 text-center align-middle">Mata Pelajaran</th>
+                          <th colspan="4" class="border border-black py-1.5 text-center">Nilai Harian</th>
+                          <th rowspan="2" class="border border-black py-1.5 w-16 text-center align-middle">PSTS</th>
+                      </tr>
+                      <tr class="bg-gray-100 font-bold">
+                          <th class="border border-black py-1 w-14 text-center">1</th>
+                          <th class="border border-black py-1 w-14 text-center">2</th>
+                          <th class="border border-black py-1 w-14 text-center">3</th>
+                          <th class="border border-black py-1 w-14 text-center">4</th>
+                      </tr>
+                  </thead>
+                  <tbody>
+                      ${mapelGroups.length > 0
+                        ? mapelGroups.map((group) => `
+                          <tr><td colspan="7" class="border border-black px-2 py-1 font-bold bg-gray-50">${escapeHtml(group.kelompok)}</td></tr>
+                          ${group.items.length > 0 ? group.items.map(renderHarianRow).join('') : '<tr><td colspan="7" class="border border-black px-2 py-1 text-center italic">Tidak ada data</td></tr>'}
+                        `).join('')
+                        : '<tr><td colspan="7" class="border border-black px-2 py-1 text-center italic">Tidak ada data</td></tr>'}
+                  </tbody>
+              </table>
           </div>
 
-          <!-- Page 2 -->
-          <div class="flex flex-col pt-8" style="min-height: 250mm;">
-              <div class="flex-grow">
-                  <!-- KOKURIKULER -->
-                  <table class="w-full border-collapse border border-black text-sm mb-6">
-                      <thead>
-                          <tr class="bg-gray-100 font-bold"><th class="border border-black py-2 text-center">Kokurikuler</th></tr>
-                      </thead>
-                      <tbody>
-                          <tr>
-                              <td class="border border-black px-4 py-4 min-h-[60px] align-top">
-                                  ${kokuSiswa.length > 0 ? `<ul class="list-disc pl-5">${kokuSiswa.map((k: any) => `<li class="mb-1">${k.data_kokurikuler?.nama_projek}</li>`).join('')}</ul>` : '<span class="italic text-gray-500">Tidak ada catatan kegiatan kokurikuler.</span>'}
-                              </td>
-                          </tr>
-                      </tbody>
-                  </table>
+          <!-- Bagian 2 (Halaman 2+): Laporan Hasil Belajar -->
+          <div class="section-break">
+              ${identitasHtml}
 
-                  <!-- EKSKUL -->
-                  <table class="w-full border-collapse border border-black text-sm mb-6">
-                      <thead>
-                          <tr class="bg-gray-100 font-bold">
-                              <th class="border border-black py-2 w-10 text-center">No</th>
-                              <th class="border border-black py-2 w-48 text-center">Ekstrakurikuler</th>
-                              <th class="border border-black py-2 text-center">Keterangan</th>
-                          </tr>
-                      </thead>
-                      <tbody>
-                          ${ekskulSiswa.length > 0 ? ekskulSiswa.map((e: any, i: number) => {
-                            let desc = e.deskripsi || '';
-                            let predikatText = e.predikat ? `[Predikat: ${e.predikat}] ` : '';
-                            let fullKet = `${predikatText}${desc}`.trim();
-                            return `
-                          <tr>
-                              <td class="border border-black px-2 py-1 text-center">${i + 1}</td>
-                              <td class="border border-black px-2 py-1">${e.data_ekskul?.nama_ekskul}</td>
-                              <td class="border border-black px-2 py-1">${fullKet || (e.predikat ? `Predikat ${e.predikat}` : 'Baik')}</td>
-                          </tr>`;
-                          }).join('') : '<tr><td class="border border-black px-2 py-1 text-center">1</td><td class="border border-black px-2 py-1">-</td><td class="border border-black px-2 py-1">-</td></tr>'}
-                      </tbody>
-                  </table>
+              <h2 class="text-center font-bold text-lg mb-4 mt-6">LAPORAN HASIL BELAJAR</h2>
 
-                  <div class="flex gap-4 mb-6">
-                      <div class="w-1/3">
-                          <table class="w-full border-collapse border border-black text-sm">
-                              <thead><tr class="bg-gray-100 font-bold"><th colspan="3" class="border border-black py-2 text-center">Ketidakhadiran</th></tr></thead>
-                              <tbody>
-                                  <tr><td class="border border-black px-2 py-1">Sakit</td><td class="border border-black px-2 py-1 text-center w-6">:</td><td class="border border-black px-2 py-1 text-right">${presensi.sakit} hari</td></tr>
-                                  <tr><td class="border border-black px-2 py-1">Izin</td><td class="border border-black px-2 py-1 text-center">:</td><td class="border border-black px-2 py-1 text-right">${presensi.izin} hari</td></tr>
-                                  <tr><td class="border border-black px-2 py-1">Tanpa Keterangan</td><td class="border border-black px-2 py-1 text-center">:</td><td class="border border-black px-2 py-1 text-right">${presensi.alpha} hari</td></tr>
-                              </tbody>
-                          </table>
-                      </div>
-                      <div class="w-2/3">
-                          <table class="w-full border-collapse border border-black text-sm h-full">
-                              <thead><tr class="bg-gray-100 font-bold"><th class="border border-black py-2 text-center">Catatan Wali Kelas</th></tr></thead>
-                              <tbody>
-                                  <tr><td class="border border-black px-3 py-2 align-top h-[76px]">${catatanSiswa?.catatan || ''}</td></tr>
-                              </tbody>
-                          </table>
-                      </div>
+              <table class="w-full border-collapse border border-black text-sm mb-4">
+                  <thead>
+                      <tr class="bg-gray-100 font-bold">
+                          <th class="border border-black py-2 w-10 text-center">No</th>
+                          <th class="border border-black py-2 w-48 text-center">Mata Pelajaran</th>
+                          <th class="border border-black py-2 w-20 text-center">Nilai Akhir</th>
+                          <th class="border border-black py-2 text-center">Capaian Kompetensi</th>
+                      </tr>
+                  </thead>
+                  <tbody>
+                      ${mapelGroups.length > 0
+                        ? mapelGroups.map((group) => `
+                          <tr><td colspan="4" class="border border-black px-2 py-1 font-bold bg-gray-50">${escapeHtml(group.kelompok)}</td></tr>
+                          ${group.items.length > 0 ? group.items.map(renderMapelRow).join('') : '<tr><td colspan="4" class="border border-black px-2 py-1 text-center italic">Tidak ada data</td></tr>'}
+                        `).join('')
+                        : '<tr><td colspan="4" class="border border-black px-2 py-1 text-center italic">Tidak ada data</td></tr>'}
+                  </tbody>
+              </table>
+          </div>
+
+          <!-- Bagian 3 (Halaman Terakhir): Kokurikuler, Ekskul, Absensi, Catatan, TTD -->
+          <div class="section-break pt-2">
+              <!-- KOKURIKULER -->
+              <table class="w-full border-collapse border border-black text-sm mb-6">
+                  <thead>
+                      <tr class="bg-gray-100 font-bold"><th class="border border-black py-2 text-center">Kokurikuler</th></tr>
+                  </thead>
+                  <tbody>
+                      <tr>
+                          <td class="border border-black px-4 py-4 min-h-[60px] align-top">
+                              ${kokuSiswa.length > 0 ? `<ul class="list-disc pl-5">${kokuSiswa.map((k: any) => `<li class="mb-1">${escapeHtml(k.data_kokurikuler?.nama_projek)}</li>`).join('')}</ul>` : '<span class="italic text-gray-500">Tidak ada catatan kegiatan kokurikuler.</span>'}
+                          </td>
+                      </tr>
+                  </tbody>
+              </table>
+
+              <!-- EKSKUL -->
+              <table class="w-full border-collapse border border-black text-sm mb-6">
+                  <thead>
+                      <tr class="bg-gray-100 font-bold">
+                          <th class="border border-black py-2 w-10 text-center">No</th>
+                          <th class="border border-black py-2 w-48 text-center">Ekstrakurikuler</th>
+                          <th class="border border-black py-2 text-center">Keterangan</th>
+                      </tr>
+                  </thead>
+                  <tbody>
+                      ${ekskulSiswa.length > 0 ? ekskulSiswa.map((e: any, i: number) => {
+                        let desc = e.deskripsi || '';
+                        let predikatText = e.predikat ? `[Predikat: ${e.predikat}] ` : '';
+                        let fullKet = `${predikatText}${desc}`.trim();
+                        return `
+                      <tr>
+                          <td class="border border-black px-2 py-1 text-center">${i + 1}</td>
+                          <td class="border border-black px-2 py-1">${escapeHtml(e.data_ekskul?.nama_ekskul)}</td>
+                          <td class="border border-black px-2 py-1">${escapeHtml(fullKet || (e.predikat ? `Predikat ${e.predikat}` : 'Baik'))}</td>
+                      </tr>`;
+                      }).join('') : '<tr><td class="border border-black px-2 py-1 text-center">1</td><td class="border border-black px-2 py-1">-</td><td class="border border-black px-2 py-1">-</td></tr>'}
+                  </tbody>
+              </table>
+
+              <div class="flex gap-4 mb-6 avoid-break">
+                  <div class="w-1/3">
+                      <table class="w-full border-collapse border border-black text-sm">
+                          <thead><tr class="bg-gray-100 font-bold"><th colspan="3" class="border border-black py-2 text-center">Ketidakhadiran</th></tr></thead>
+                          <tbody>
+                              <tr><td class="border border-black px-2 py-1">Sakit</td><td class="border border-black px-2 py-1 text-center w-6">:</td><td class="border border-black px-2 py-1 text-right">${presensi.sakit} hari</td></tr>
+                              <tr><td class="border border-black px-2 py-1">Izin</td><td class="border border-black px-2 py-1 text-center">:</td><td class="border border-black px-2 py-1 text-right">${presensi.izin} hari</td></tr>
+                              <tr><td class="border border-black px-2 py-1">Tanpa Keterangan</td><td class="border border-black px-2 py-1 text-center">:</td><td class="border border-black px-2 py-1 text-right">${presensi.alpha} hari</td></tr>
+                          </tbody>
+                      </table>
                   </div>
-
-                  ${filterSemester === 'Genap' ? `<div class="border border-black p-3 mb-6 text-center font-bold text-sm">Keterangan Kenaikan Kelas : ${catatanSiswa?.kenaikan_kelas || '...........................................'}</div>` : ''}
-
-                  <!-- TANGGAPAN ORTU -->
-                  <table class="w-full border-collapse border border-black text-sm mb-12">
-                      <thead><tr class="bg-gray-100 font-bold"><th class="border border-black py-2 text-center">Tanggapan Orang Tua/Wali Murid</th></tr></thead>
-                      <tbody><tr><td class="border border-black px-2 py-1 h-[80px]"></td></tr></tbody>
-                  </table>
-
-                  <div class="flex justify-between text-sm px-8 mb-4">
-                      <div class="text-center w-48"><p class="mb-20">Orang Tua Murid</p><p class="border-b border-black inline-block w-full"></p></div>
-                      <div class="text-center w-48"><p class="mb-20">${lokasi}, ${dateString}<br/>Wali Kelas</p><p class="border-b border-black inline-block w-full font-bold">${kelasObj?.wali_kelas_nama || ''}</p></div>
-                  </div>
-                  <div class="flex justify-center text-sm px-8 mb-8">
-                      <div class="text-center w-64"><p class="mb-20">Mengetahui,<br/>Kepala Sekolah</p><p class="font-bold underline">${lembagaData?.kepala_sekolah || ''}</p><p>NIP. ${lembagaData?.nip_kepsek || '-'}</p></div>
+                  <div class="w-2/3">
+                      <table class="w-full border-collapse border border-black text-sm h-full">
+                          <thead><tr class="bg-gray-100 font-bold"><th class="border border-black py-2 text-center">Catatan Wali Kelas</th></tr></thead>
+                          <tbody>
+                              <tr><td class="border border-black px-3 py-2 align-top h-[76px]">${escapeHtml(catatanSiswa?.catatan || '')}</td></tr>
+                          </tbody>
+                      </table>
                   </div>
               </div>
-              ${renderFooter(2)}
+
+              ${filterSemester === 'Genap' ? `<div class="border border-black p-3 mb-6 text-center font-bold text-sm avoid-break">Keterangan Kenaikan Kelas : ${escapeHtml(catatanSiswa?.kenaikan_kelas || '...........................................')}</div>` : ''}
+
+              <!-- TANGGAPAN ORTU -->
+              <table class="w-full border-collapse border border-black text-sm mb-10 avoid-break">
+                  <thead><tr class="bg-gray-100 font-bold"><th class="border border-black py-2 text-center">Tanggapan Orang Tua/Wali Murid</th></tr></thead>
+                  <tbody><tr><td class="border border-black px-2 py-1 h-[80px]"></td></tr></tbody>
+              </table>
+
+              <div class="avoid-break">
+                  <div class="flex justify-between text-sm px-8 mb-4">
+                      <div class="text-center w-48"><p class="mb-20">Orang Tua Murid</p><p class="border-b border-black inline-block w-full"></p></div>
+                      <div class="text-center w-48"><p class="mb-20">${escapeHtml(lokasi)}, ${escapeHtml(dateString)}<br/>Wali Kelas</p><p class="border-b border-black inline-block w-full font-bold">${escapeHtml(kelasObj?.wali_kelas_nama || '')}</p></div>
+                  </div>
+                  <div class="flex justify-center text-sm px-8 mb-4">
+                      <div class="text-center w-64"><p class="mb-20">Mengetahui,<br/>Kepala Sekolah</p><p class="font-bold underline">${escapeHtml(lembagaData?.kepala_sekolah || '')}</p><p>NIP. ${escapeHtml(lembagaData?.nip_kepsek || '-')}</p></div>
+                  </div>
+              </div>
           </div>
       </body>
       </html>

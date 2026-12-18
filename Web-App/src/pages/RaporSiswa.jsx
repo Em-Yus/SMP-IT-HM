@@ -8,6 +8,10 @@ import {
   getDaftarTahunPelajaran,
   extractTpIdsFromNilaiRows,
   buildCapaianKompetensiFromNilaiMapel,
+  buildCapaianKompetensiPartsFromNilaiMapel,
+  filterMapelForRapor,
+  resolveMapelKkm,
+  isScoreBelowKkm,
   groupMapelForRapor,
   fetchAllNilaiForRapor,
 } from '../utils/nilaiHelper';
@@ -50,8 +54,12 @@ export default function RaporSiswa() {
       // 3. Fetch Kelas & Wali Kelas
       const { data: kelasData } = await supabase.from('data_kelas').select('*').eq('nama_kelas', siswa.kelas).maybeSingle();
       
-      // 4. Fetch Mapel
-      const { data: mapelData } = await supabase.from('data_mapel').select('*').order('urutan', { ascending: true });
+      // 4. Fetch Mapel (+ KKM & hanya mapel dengan urutan terisi)
+      const { data: mapelData } = await supabase
+        .from('data_mapel')
+        .select('*, kkm_mapel(kkm_akademik)')
+        .not('urutan', 'is', null)
+        .order('urutan', { ascending: true });
       
       // 5. Fetch Nilai (paginated + trim nipd)
       const nilaiData = await fetchAllNilaiForRapor(supabase, {
@@ -113,7 +121,8 @@ export default function RaporSiswa() {
   const constructPrintData = (siswa, lembagaData, kelasData, mapelData, nilaiData, tpData, ekskulData, kokuData, presensiData, catatanData) => {
     const nilaiSiswa = nilaiData || [];
 
-    const mapelWithNilai = (mapelData || []).map(m => {
+    const filteredMapelData = filterMapelForRapor(mapelData);
+    const mapelWithNilai = filteredMapelData.map(m => {
       const nilaiMapel = nilaiSiswa.filter(n => String(n.id_mapel) === String(m.id));
       let total = 0;
       let count = 0;
@@ -138,9 +147,16 @@ export default function RaporSiswa() {
       });
 
       const nilaiAkhir = count > 0 ? Math.round(total / count) : null;
+      const capaian_kompetensi_parts = buildCapaianKompetensiPartsFromNilaiMapel(nilaiMapel, tpData);
       const capaian_kompetensi = buildCapaianKompetensiFromNilaiMapel(nilaiMapel, tpData);
 
-      return { ...m, nilai_akhir: nilaiAkhir, capaian_kompetensi: capaian_kompetensi || '-' };
+      return {
+        ...m,
+        kkm: resolveMapelKkm(m),
+        nilai_akhir: nilaiAkhir,
+        capaian_kompetensi: capaian_kompetensi || '-',
+        capaian_kompetensi_parts,
+      };
     });
 
     const { mapelGroups, mapelWajib, mapelPilihan } = groupMapelForRapor(mapelWithNilai);
@@ -293,18 +309,37 @@ export default function RaporSiswa() {
                                 {group.kelompok}
                               </td>
                             </tr>
-                            {group.items.map((m, i) => (
+                            {group.items.map((m, i) => {
+                              const belowKkm = isScoreBelowKkm(m.nilai_akhir, m.kkm);
+                              return (
                               <tr key={`m-${m.id || i}`} className="hover:bg-gray-50">
                                 <td className="border border-gray-300 px-4 py-2 text-center align-top">{i + 1}</td>
                                 <td className="border border-gray-300 px-4 py-2 font-medium align-top">{m.nama_mapel}</td>
-                                <td className="border border-gray-300 px-4 py-2 text-center font-bold text-orange-600 align-top">
+                                <td
+                                  title={`KKM: ${m.kkm ?? 75}${belowKkm ? ' (Belum mencapai KKM)' : ''}`}
+                                  className={`border border-gray-300 px-4 py-2 text-center font-bold align-top ${
+                                    belowKkm ? 'bg-red-100 text-red-700' : 'text-orange-600'
+                                  }`}
+                                >
                                   {m.nilai_akhir !== null && m.nilai_akhir !== undefined ? m.nilai_akhir : '-'}
                                 </td>
                                 <td className="border border-gray-300 px-4 py-2 text-gray-700 text-xs leading-relaxed align-top">
-                                  {m.capaian_kompetensi || '-'}
+                                  {m.capaian_kompetensi_parts?.optimal || m.capaian_kompetensi_parts?.peningkatan ? (
+                                    <div className="space-y-1.5">
+                                      {m.capaian_kompetensi_parts.optimal && (
+                                        <p className="m-0 indent-0">{m.capaian_kompetensi_parts.optimal}</p>
+                                      )}
+                                      {m.capaian_kompetensi_parts.peningkatan && (
+                                        <p className="m-0 indent-0">{m.capaian_kompetensi_parts.peningkatan}</p>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    m.capaian_kompetensi || '-'
+                                  )}
                                 </td>
                               </tr>
-                            ))}
+                              );
+                            })}
                           </React.Fragment>
                         ))
                       ) : (

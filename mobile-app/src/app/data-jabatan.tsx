@@ -42,8 +42,10 @@ export const menusConfig = [
       { to: "/tujuan-pembelajaran", label: "Tujuan Pembelajaran" },
       { to: "/kelas-mengaji", label: "Kelas Mengaji" },
       { to: "/input-nilai", label: "Input Nilai" },
+      { to: "/leger-nilai", label: "Leger Nilai" },
       { to: "/catatan-wali", label: "Catatan Wali Kelas" },
-      { to: "/rapor-guru", label: "Cetak Rapor" }
+      { to: "/rapor-guru", label: "Cetak Rapor" },
+      { to: "/kartu-sampul-rapor", label: "Kartu Sampul Rapor" }
     ]
   },
   {

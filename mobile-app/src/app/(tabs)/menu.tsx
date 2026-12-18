@@ -194,10 +194,10 @@ export default function SiswaMenuScreen() {
           bgColor: '#e0e7ff',
         },
         {
-          name: 'Cetak Rapor',
-          desc: 'Laporan capaian belajar',
+          name: 'Rapor Digital',
+          desc: 'Laporan hasil belajar',
           icon: GraduationCap,
-          route: '/rapor',
+          route: '/(tabs)/rapor',
           color: '#e11d48',
           bgColor: '#ffe4e6',
         },

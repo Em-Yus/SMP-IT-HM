@@ -21,7 +21,9 @@ import JadwalGuru from './pages/JadwalGuru';
 import PresensiGuru from './pages/PresensiGuru';
 import PresensiSiswa from './pages/PresensiSiswa';
 import InputNilai from './pages/InputNilai';
+import LegerNilai from './pages/LegerNilai';
 import RaporGuru from './pages/RaporGuru';
+import KartuSampulRapor from './pages/KartuSampulRapor';
 import CatatanWali from './pages/CatatanWali';
 import TagihanSiswa from './pages/TagihanSiswa';
 import CetakSuratTagihan from './pages/CetakSuratTagihan';
@@ -123,8 +125,10 @@ function App() {
           <Route path="/jadwal-guru" element={<JadwalGuru />} />
           <Route path="/presensi-guru" element={<PresensiGuru />} />
           <Route path="/input-nilai" element={<InputNilai />} />
+          <Route path="/leger-nilai" element={<LegerNilai />} />
           <Route path="/catatan-wali" element={<CatatanWali />} />
           <Route path="/rapor-guru" element={<RaporGuru />} />
+          <Route path="/kartu-sampul-rapor" element={<KartuSampulRapor />} />
           <Route path="/tagihan-siswa" element={<TagihanSiswa />} />
           <Route path="/cetak-surat-tagihan" element={<CetakSuratTagihan />} />
           <Route path="/surat-tagihan" element={<CetakSuratTagihan />} />

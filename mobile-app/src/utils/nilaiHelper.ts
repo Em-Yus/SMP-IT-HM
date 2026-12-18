@@ -385,10 +385,96 @@ export function extractTpIdsFromNilaiRows(nilaiRows: any[] = []): number[] {
   return [...idSet];
 }
 
-export function buildCapaianKompetensiFromNilaiMapel(
+/**
+ * Memeriksa apakah nilai kolom `urutan` pada `data_mapel` terisi valid (> 0).
+ * Mapel dengan `urutan` kosong (null, undefined, string kosong, NaN, atau <= 0)
+ * tidak ditampilkan pada halaman rapor (Rapor Digital Siswa maupun Cetak Rapor Wali Kelas).
+ */
+export function hasValidRaporUrutan(urutan: any): boolean {
+  if (urutan === null || urutan === undefined) return false;
+  const str = String(urutan).trim();
+  if (!str) return false;
+  const num = Number(str);
+  return Number.isFinite(num) && num > 0;
+}
+
+/**
+ * Menyaring dan mengurutkan daftar `data_mapel` untuk tampilan rapor.
+ */
+export function filterMapelForRapor<T extends { urutan?: any }>(mapelList: T[] = []): T[] {
+  return (mapelList || [])
+    .filter((m) => hasValidRaporUrutan(m?.urutan))
+    .sort((a, b) => Number(a.urutan) - Number(b.urutan));
+}
+
+/**
+ * Mengambil nilai KKM akademik sebuah mata pelajaran dari relasi `kkm_mapel` (fallback 75).
+ */
+export function resolveMapelKkm(mapel: any, defaultKkm = 75): number {
+  const rel = mapel?.kkm_mapel;
+  const raw = Array.isArray(rel) ? rel[0]?.kkm_akademik : rel?.kkm_akademik;
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? num : defaultKkm;
+}
+
+/**
+ * Memeriksa apakah suatu nilai angka terisi dan berada di bawah KKM (< kkm).
+ */
+export function isScoreBelowKkm(score: any, kkm = 75): boolean {
+  if (score === null || score === undefined || score === '') return false;
+  const num = Number(score);
+  const kkmNum = Number(kkm);
+  if (!Number.isFinite(num) || !Number.isFinite(kkmNum)) return false;
+  return num < kkmNum;
+}
+
+/**
+ * Mengekstrak Nilai Harian 1–4 (Tugas 1–4, termasuk fallback legacy 'Tugas') dan PSTS (PTS/PSTS/UTS)
+ * dari baris `nilai_siswa` satu mata pelajaran untuk halaman pertama cetakan rapor.
+ */
+export function extractRaporHarianDanPstsFromNilaiMapel(nilaiMapel: any[] = []): {
+  nh1: number | null;
+  nh2: number | null;
+  nh3: number | null;
+  nh4: number | null;
+  psts: number | null;
+} {
+  const parseVal = (row: any): number | null => {
+    if (!row || row.nilai_siswa === null || row.nilai_siswa === undefined || row.nilai_siswa === '') {
+      return null;
+    }
+    const num = Number(row.nilai_siswa);
+    return Number.isFinite(num) ? num : null;
+  };
+
+  const findByAliases = (aliases: string[]): number | null => {
+    const upperSet = new Set(aliases.map((a) => a.toUpperCase()));
+    const match = (nilaiMapel || []).find((x) =>
+      upperSet.has(String(x?.jenis_nilai || '').trim().toUpperCase())
+    );
+    return parseVal(match);
+  };
+
+  let nh1 = findByAliases(['Tugas 1']);
+  const nh2 = findByAliases(['Tugas 2']);
+  const nh3 = findByAliases(['Tugas 3']);
+  const nh4 = findByAliases(['Tugas 4']);
+  if (nh1 === null) {
+    nh1 = findByAliases(['Tugas']);
+  }
+  const psts = findByAliases(['PSTS', 'PTS', 'UTS']);
+
+  return { nh1, nh2, nh3, nh4, psts };
+}
+
+/**
+ * Mengembalikan teks Capaian Kompetensi secara terpisah antara paragraf TP Tercapai Optimal
+ * dan paragraf TP Perlu Peningkatan (tanpa menggabungkannya dalam satu paragraf).
+ */
+export function buildCapaianKompetensiPartsFromNilaiMapel(
   nilaiMapel: any[] = [],
   tpData: any[] = []
-): string | null {
+): { optimal: string | null; peningkatan: string | null } {
   const optimalIds = new Set<number>();
   const peningkatanIds = new Set<number>();
 
@@ -417,15 +503,25 @@ export function buildCapaianKompetensiFromNilaiMapel(
     if (text && !tpsPeningkatan.includes(text)) tpsPeningkatan.push(text);
   });
 
-  const parts: string[] = [];
-  if (tpsOptimal.length > 0) {
-    parts.push(`Mencapai Kompetensi dengan sangat baik dalam hal ${tpsOptimal.join(', ')}.`);
-  }
-  if (tpsPeningkatan.length > 0) {
-    parts.push(`Perlu peningkatan dalam hal ${tpsPeningkatan.join(', ')}.`);
-  }
+  const optimal =
+    tpsOptimal.length > 0
+      ? `Mencapai Kompetensi dengan sangat baik dalam hal ${tpsOptimal.join(', ')}.`
+      : null;
+  const peningkatan =
+    tpsPeningkatan.length > 0
+      ? `Perlu peningkatan dalam hal ${tpsPeningkatan.join(', ')}.`
+      : null;
 
-  return parts.length > 0 ? parts.join(' ') : null;
+  return { optimal, peningkatan };
+}
+
+export function buildCapaianKompetensiFromNilaiMapel(
+  nilaiMapel: any[] = [],
+  tpData: any[] = []
+): string | null {
+  const { optimal, peningkatan } = buildCapaianKompetensiPartsFromNilaiMapel(nilaiMapel, tpData);
+  const parts = [optimal, peningkatan].filter(Boolean) as string[];
+  return parts.length > 0 ? parts.join('\n\n') : null;
 }
 
 /**

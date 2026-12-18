@@ -14,6 +14,7 @@ export default function MainLayout() {
 
   const [permissions, setPermissions] = useState([]);
   const [userRoles, setUserRoles] = useState([]);
+  const [isWaliKelas, setIsWaliKelas] = useState(false);
   const [logoUrl, setLogoUrl] = useState(() => localStorage.getItem('school_logo_url') || 'https://www.e-ujian.com/smpithm/logo');
   const [schoolName, setSchoolName] = useState(() => localStorage.getItem('school_name') || 'SMP IT HM');
   const [searchQuery, setSearchQuery] = useState('');
@@ -53,12 +54,16 @@ export default function MainLayout() {
 
           // Check if teacher is inactive
           if (userObj && userObj.id) {
-            const { data: guruCheck } = await supabase.from('data_guru').select('tanggal_keluar').eq('id', userObj.id).maybeSingle();
+            const [{ data: guruCheck }, { data: waliCheck }] = await Promise.all([
+              supabase.from('data_guru').select('tanggal_keluar').eq('id', userObj.id).maybeSingle(),
+              supabase.from('data_kelas').select('id').eq('wali_kelas_id', userObj.id).limit(1),
+            ]);
             if (guruCheck && guruCheck.tanggal_keluar) {
               localStorage.clear();
               navigate('/login-guru');
               return;
             }
+            setIsWaliKelas(Boolean(waliCheck && waliCheck.length > 0));
           }
 
           let currentUserRoles = [];
@@ -222,6 +227,27 @@ export default function MainLayout() {
       if (isFinanceRole) return true;
     }
 
+    // Leger Nilai: Wali Kelas (rombel walinya) + Operator, Admin, Kepsek, Waka Kurikulum (seluruh rombel)
+    if (path === '/leger-nilai') {
+      const userSession = localStorage.getItem('user_guru');
+      const userObj = userSession ? JSON.parse(userSession) : null;
+      if (userObj?.role === 'admin' || permissions.includes('*') || permissions.includes('/leger-nilai') || permissions.includes('/rapor-guru') || isWaliKelas) {
+        return true;
+      }
+      const hasLegerRole = userRoles.some(r => {
+        const lower = (r || '').toLowerCase();
+        return lower.includes('operator') || lower.includes('admin') || lower.includes('kepala sekolah') || lower.includes('kepsek') || lower.includes('waka') || lower.includes('kurikulum') || lower.includes('wali kelas');
+      });
+      if (hasLegerRole) return true;
+    }
+
+    // Kartu Sampul Rapor otomatis terbuka untuk pemilik akses Cetak Rapor, Cetak Kartu Siswa, atau izin langsungnya
+    if (path === '/kartu-sampul-rapor') {
+      if (permissions.includes('*') || permissions.includes('/kartu-sampul-rapor') || permissions.includes('/rapor-guru') || permissions.includes('/kartu-siswa')) {
+        return true;
+      }
+    }
+
     if (permissions.includes('*')) return true;
     return permissions.includes(path);
   };
@@ -283,7 +309,7 @@ export default function MainLayout() {
         };
       })
       .filter(group => group.items.length > 0);
-  }, [menus, searchQuery, permissions, userRoles, cbtStatus]);
+  }, [menus, searchQuery, permissions, userRoles, cbtStatus, isWaliKelas]);
 
   // Define menus structrure to conditionally render section headers
   // The menus config is now imported from utils/menuConfig.js

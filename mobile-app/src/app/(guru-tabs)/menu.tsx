@@ -22,8 +22,10 @@ const menuGroups = [
       { name: 'Cetak QR Presensi', icon: QrCode, route: '/qr-presensi-guru' },
       { name: 'Presensi Siswa', icon: Users, route: '/presensi-siswa' },
       { name: 'Input Nilai', icon: FileText, route: '/input-nilai' },
+      { name: 'Leger Nilai', icon: ClipboardList, route: '/leger-nilai' },
       { name: 'Catatan Wali', icon: ClipboardList, route: '/catatan-wali' },
       { name: 'Cetak Rapor', icon: GraduationCap, route: '/rapor' },
+      { name: 'Kartu Sampul Rapor', icon: CreditCard, route: '/kartu-sampul-rapor' },
       { name: 'Kelas Mengaji', icon: BookOpen, route: '/mengaji' },
     ]
   },
@@ -103,6 +105,8 @@ export default function MenuScreen() {
     '/presensi-guru': '/(guru-tabs)/presensi',
     '/kelas-mengaji': '/mengaji',
     '/rapor-guru': '/rapor',
+    '/leger-nilai': '/leger-nilai',
+    '/kartu-sampul-rapor': '/kartu-sampul-rapor',
     '/input-biaya-pengembangan-mutu': '/biaya-mutu',
     '/rekap-bayar': '/rekap-keuangan',
     '/admin/pendaftaran-spmb': '/pendaftaran-spmb',
@@ -291,6 +295,29 @@ export default function MenuScreen() {
         mergedAkses.add('/laporan-keuangan');
       }
 
+      if (mergedAkses.has('/rapor') || mergedAkses.has('/kartu-siswa')) {
+        mergedAkses.add('/kartu-sampul-rapor');
+      }
+
+      const hasLegerRole = roleNames.some((r: string) => {
+        const lower = (r || '').toLowerCase();
+        return lower.includes('operator') || lower.includes('admin') || lower.includes('kepala sekolah') || lower.includes('kepsek') || lower.includes('waka') || lower.includes('kurikulum') || lower.includes('wali kelas');
+      });
+      let isAssignedWali = false;
+      try {
+        const { data: waliCheck } = await supabase
+          .from('data_kelas')
+          .select('id')
+          .eq('wali_kelas_id', guruId)
+          .limit(1);
+        isAssignedWali = Boolean(waliCheck && waliCheck.length > 0);
+      } catch {
+        // ignore
+      }
+      if (hasLegerRole || isAssignedWali || mergedAkses.has('/rapor')) {
+        mergedAkses.add('/leger-nilai');
+      }
+
       setAllowedRoutes(Array.from(mergedAkses));
     } catch (e) {
       console.error('Error in fetchHakAkses:', e);
@@ -300,7 +327,7 @@ export default function MenuScreen() {
 
   const handleMenuPress = (menuName: string, route: string) => {
     const implementedRoutes = [
-      '/rapor', '/kartu-siswa', '/identitas', '/data-siswa', '/verval-daposis',
+      '/rapor', '/leger-nilai', '/kartu-sampul-rapor', '/kartu-siswa', '/identitas', '/data-siswa', '/verval-daposis',
       '/data-periodik', '/data-siswa-nonaktif', '/data-pegawai', '/data-pegawai-nonaktif',
       '/data-jabatan', '/data-ruang', '/data-kelas', '/mata-pelajaran', '/data-surat',
       '/(guru-tabs)/jadwal', '/(guru-tabs)/presensi', '/presensi-siswa',

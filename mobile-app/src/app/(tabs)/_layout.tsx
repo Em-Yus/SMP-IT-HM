@@ -125,7 +125,7 @@ export default function TabsLayout() {
         name="rapor"
         options={{
           href: null,
-          title: 'Rapor Akademik',
+          title: 'Rapor Digital',
         }}
       />
       <Tabs.Screen

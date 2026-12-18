@@ -38,8 +38,10 @@ export const menusConfig = [
       { to: "/tujuan-pembelajaran", icon: Target, label: "Tujuan Pembelajaran" },
       { to: "/kelas-mengaji", icon: Book, label: "Kelas Mengaji" },
       { to: "/input-nilai", icon: Edit3, label: "Input Nilai" },
+      { to: "/leger-nilai", icon: ClipboardList, label: "Leger Nilai" },
       { to: "/catatan-wali", icon: FileText, label: "Catatan Wali Kelas" },
-      { to: "/rapor-guru", icon: Award, label: "Cetak Rapor" }
+      { to: "/rapor-guru", icon: Award, label: "Cetak Rapor" },
+      { to: "/kartu-sampul-rapor", icon: CreditCard, label: "Kartu Sampul Rapor" }
     ]
   },
   {
