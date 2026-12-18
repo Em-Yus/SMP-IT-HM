@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Award, Printer, Search, RefreshCw, BookOpen } from 'lucide-react';
+import { Award, Printer, Search, RefreshCw, BookOpen, FileSpreadsheet } from 'lucide-react';
 import { supabase } from '../services/supabaseClient';
 import Swal from 'sweetalert2';
 import RaporPrintView, { buildRaporPrintStyles } from '../components/RaporPrintView';
@@ -19,6 +19,18 @@ import {
   fetchAllNilaiForRapor,
 } from '../utils/nilaiHelper';
 
+const INCLUDE_HARIAN_PSTS_STORAGE_KEY = 'smpithm_rapor_include_harian_psts';
+
+const readInitialIncludeHarianPsts = () => {
+  try {
+    const saved = localStorage.getItem(INCLUDE_HARIAN_PSTS_STORAGE_KEY);
+    if (saved === null) return true; // Default aktif
+    return saved !== 'false';
+  } catch {
+    return true;
+  }
+};
+
 export default function RaporGuru() {
   const [dataKelas, setDataKelas] = useState([]);
   const [selectedKelasObj, setSelectedKelasObj] = useState(null);
@@ -29,6 +41,23 @@ export default function RaporGuru() {
 
   const [filterTahun, setFilterTahun] = useState(defaultTahun);
   const [filterSemester, setFilterSemester] = useState(defaultSemester);
+  const [includeHarianPsts, setIncludeHarianPsts] = useState(readInitialIncludeHarianPsts);
+  const supportsNativeSwitch = useMemo(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof HTMLInputElement !== 'undefined' &&
+      'switch' in HTMLInputElement.prototype,
+    []
+  );
+
+  const handleToggleIncludeHarianPsts = (checked) => {
+    setIncludeHarianPsts(checked);
+    try {
+      localStorage.setItem(INCLUDE_HARIAN_PSTS_STORAGE_KEY, checked ? 'true' : 'false');
+    } catch {
+      // Abaikan jika penyimpanan lokal tidak tersedia
+    }
+  };
   
   const [dataSiswa, setDataSiswa] = useState([]);
   const [lembagaInfo, setLembagaInfo] = useState(null);
@@ -363,40 +392,102 @@ export default function RaporGuru() {
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 mb-6 flex flex-col md:flex-row gap-4 flex-wrap">
-          <select 
-            className="px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-accent outline-none font-semibold w-full md:w-auto"
-            value={filterTahun}
-            onChange={(e) => setFilterTahun(e.target.value)}
-          >
-            {tahunOptions.map((tp) => (
-              <option key={tp} value={tp}>{tp}</option>
-            ))}
-          </select>
-          
-          <select 
-            className="px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-accent outline-none font-semibold w-full md:w-auto"
-            value={filterSemester}
-            onChange={(e) => setFilterSemester(e.target.value)}
-          >
-            <option value="Ganjil">Semester Ganjil</option>
-            <option value="Genap">Semester Genap</option>
-          </select>
+        <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 mb-6 space-y-4">
+          <div className="flex flex-col md:flex-row gap-4 flex-wrap">
+            <select 
+              className="px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-accent outline-none font-semibold w-full md:w-auto"
+              value={filterTahun}
+              onChange={(e) => setFilterTahun(e.target.value)}
+            >
+              {tahunOptions.map((tp) => (
+                <option key={tp} value={tp}>{tp}</option>
+              ))}
+            </select>
+            
+            <select 
+              className="px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-accent outline-none font-semibold w-full md:w-auto"
+              value={filterSemester}
+              onChange={(e) => setFilterSemester(e.target.value)}
+            >
+              <option value="Ganjil">Semester Ganjil</option>
+              <option value="Genap">Semester Genap</option>
+            </select>
 
-          <select 
-            className="px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-accent outline-none font-semibold flex-1 min-w-[200px]"
-            value={selectedKelasObj ? JSON.stringify(selectedKelasObj) : ''}
-            onChange={(e) => setSelectedKelasObj(e.target.value ? JSON.parse(e.target.value) : null)}
-          >
-            <option value="">-- Pilih Kelas --</option>
-            {dataKelas.map((k) => (
-              <option key={k.id} value={JSON.stringify(k)}>Kelas {k.nama_kelas}</option>
-            ))}
-          </select>
-          
-          <button onClick={handleFetchSiswa} disabled={isLoading} className="bg-primary hover:bg-blue-900 text-white px-6 py-2 rounded-lg font-semibold transition flex items-center justify-center gap-2 w-full md:w-auto shadow-md">
-            {isLoading ? <RefreshCw className="animate-spin" size={18} /> : <Search size={18} />} Tampilkan Siswa
-          </button>
+            <select 
+              className="px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-accent outline-none font-semibold flex-1 min-w-[200px]"
+              value={selectedKelasObj ? JSON.stringify(selectedKelasObj) : ''}
+              onChange={(e) => setSelectedKelasObj(e.target.value ? JSON.parse(e.target.value) : null)}
+            >
+              <option value="">-- Pilih Kelas --</option>
+              {dataKelas.map((k) => (
+                <option key={k.id} value={JSON.stringify(k)}>Kelas {k.nama_kelas}</option>
+              ))}
+            </select>
+            
+            <button onClick={handleFetchSiswa} disabled={isLoading} className="bg-primary hover:bg-blue-900 text-white px-6 py-2 rounded-lg font-semibold transition flex items-center justify-center gap-2 w-full md:w-auto shadow-md">
+              {isLoading ? <RefreshCw className="animate-spin" size={18} /> : <Search size={18} />} Tampilkan Siswa
+            </button>
+          </div>
+
+          <div className="pt-3 border-t border-gray-100">
+            <label
+              htmlFor="toggle-harian-psts"
+              className="flex items-center justify-between gap-4 p-3 rounded-xl bg-gray-50/80 border border-gray-200 hover:border-primary/40 transition cursor-pointer select-none"
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${includeHarianPsts ? 'bg-primary/10 text-primary' : 'bg-gray-200/80 text-gray-500'}`}>
+                  <FileSpreadsheet size={18} />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-gray-800">
+                      Sertakan Halaman Nilai Harian &amp; PSTS
+                    </span>
+                    <span
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                        includeHarianPsts
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : 'bg-gray-200 text-gray-600'
+                      }`}
+                    >
+                      {includeHarianPsts ? 'Aktif' : 'Nonaktif'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    {includeHarianPsts
+                      ? 'Halaman 1 (Nilai Harian 1–4 & PSTS) akan diikutsertakan saat cetak rapor satuan maupun massal.'
+                      : 'Halaman Nilai Harian & PSTS dilewati — cetakan langsung dimulai dari Laporan Hasil Belajar.'}
+                  </p>
+                </div>
+              </div>
+
+              {supportsNativeSwitch ? (
+                <input
+                  id="toggle-harian-psts"
+                  type="checkbox"
+                  {...{ switch: '' }}
+                  checked={includeHarianPsts}
+                  onChange={(e) => handleToggleIncludeHarianPsts(e.target.checked)}
+                  style={{ accentColor: '#1E257F' }}
+                  className="shrink-0 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                />
+              ) : (
+                <span className="relative inline-flex items-center shrink-0">
+                  <input
+                    id="toggle-harian-psts"
+                    type="checkbox"
+                    {...{ switch: '' }}
+                    role="switch"
+                    aria-checked={includeHarianPsts}
+                    checked={includeHarianPsts}
+                    onChange={(e) => handleToggleIncludeHarianPsts(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <span className="w-11 h-6 rounded-full bg-gray-300 peer-checked:bg-primary transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-primary peer-focus-visible:ring-offset-2 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-5 after:h-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:after:translate-x-5" />
+                </span>
+              )}
+            </label>
+          </div>
         </div>
 
         {dataSiswa.length > 0 && (
@@ -487,7 +578,12 @@ export default function RaporGuru() {
       <div className="hidden print:block bg-white w-full">
         {printKind === 'rapor' ? (
           printDataList.map((data, idx) => (
-            <RaporPrintView key={idx} data={data} studentIndex={idx} />
+            <RaporPrintView
+              key={idx}
+              data={data}
+              studentIndex={idx}
+              includeHarianPsts={includeHarianPsts}
+            />
           ))
         ) : (
           <SampulIdentitasPrintView

@@ -48,6 +48,8 @@ import {
 } from '../utils/sampulIdentitasHelper';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
+const INCLUDE_HARIAN_PSTS_STORAGE_KEY = 'smpithm_rapor_include_harian_psts';
+
 export default function RaporGuru() {
   const insets = useSafeAreaInsets();
   const bottomSafe = Math.max(insets.bottom, Platform.OS === 'android' ? 24 : 16);
@@ -58,6 +60,7 @@ export default function RaporGuru() {
 
   const [filterTahun, setFilterTahun] = useState(defaultTahun);
   const [filterSemester, setFilterSemester] = useState<string>(defaultSemester);
+  const [includeHarianPsts, setIncludeHarianPsts] = useState<boolean>(true);
   
   const [dataKelas, setDataKelas] = useState<any[]>([]);
   const [selectedKelasJson, setSelectedKelasJson] = useState('');
@@ -80,6 +83,13 @@ export default function RaporGuru() {
 
   useEffect(() => {
     fetchMasterData();
+    AsyncStorage.getItem(INCLUDE_HARIAN_PSTS_STORAGE_KEY)
+      .then((saved) => {
+        if (saved !== null) {
+          setIncludeHarianPsts(saved !== 'false');
+        }
+      })
+      .catch(() => {});
   
     const listener = DeviceEventEmitter.addListener('globalRefresh', () => {
       fetchMasterData();
@@ -87,6 +97,15 @@ export default function RaporGuru() {
 
     return () => listener.remove();
   }, []);
+
+  const handleToggleIncludeHarianPsts = async (val: boolean) => {
+    setIncludeHarianPsts(val);
+    try {
+      await AsyncStorage.setItem(INCLUDE_HARIAN_PSTS_STORAGE_KEY, val ? 'true' : 'false');
+    } catch {
+      // Abaikan jika penyimpanan lokal gagal
+    }
+  };
 
   const fetchMasterData = async () => {
     try {
@@ -212,7 +231,7 @@ export default function RaporGuru() {
     };
   };
 
-  const generateHTML = (siswa: any, globals: any, kelasObj: any) => {
+  const generateHTML = (siswa: any, globals: any, kelasObj: any, showHarianPsts = true) => {
     const { lembagaData, mapelData, nilaiData, tpData, ekskulData, kokuData, presensiData, catatanData } = globals;
 
     const targetNipd = String(siswa.nipd || '').trim();
@@ -460,6 +479,7 @@ export default function RaporGuru() {
           </style>
       </head>
       <body class="bg-white text-black">
+          ${showHarianPsts ? `
           <!-- Bagian 1 (Halaman 1): Nilai Harian 1-4 & PSTS -->
           <div>
               ${identitasHtml}
@@ -491,9 +511,10 @@ export default function RaporGuru() {
                   </tbody>
               </table>
           </div>
+          ` : ''}
 
-          <!-- Bagian 2 (Halaman 2+): Laporan Hasil Belajar -->
-          <div class="section-break">
+          <!-- Bagian 2 (Halaman 2+, atau Halaman 1 jika Nilai Harian & PSTS nonaktif): Laporan Hasil Belajar -->
+          <div class="${showHarianPsts ? 'section-break' : ''}">
               ${identitasHtml}
 
               <h2 class="text-center font-bold text-lg mb-4 mt-6">LAPORAN HASIL BELAJAR</h2>
@@ -582,19 +603,45 @@ export default function RaporGuru() {
               ${filterSemester === 'Genap' ? `<div class="border border-black p-3 mb-6 text-center font-bold text-sm avoid-break">Keterangan Kenaikan Kelas : ${escapeHtml(catatanSiswa?.kenaikan_kelas || '...........................................')}</div>` : ''}
 
               <!-- TANGGAPAN ORTU -->
-              <table class="w-full border-collapse border border-black text-sm mb-10 avoid-break">
+              <table class="w-full border-collapse border border-black text-sm mb-8 avoid-break">
                   <thead><tr class="bg-gray-100 font-bold"><th class="border border-black py-2 text-center">Tanggapan Orang Tua/Wali Murid</th></tr></thead>
                   <tbody><tr><td class="border border-black px-2 py-1 h-[80px]"></td></tr></tbody>
               </table>
 
-              <div class="avoid-break">
-                  <div class="flex justify-between text-sm px-8 mb-4">
-                      <div class="text-center w-48"><p class="mb-20">Orang Tua Murid</p><p class="border-b border-black inline-block w-full"></p></div>
-                      <div class="text-center w-48"><p class="mb-20">${escapeHtml(lokasi)}, ${escapeHtml(dateString)}<br/>Wali Kelas</p><p class="border-b border-black inline-block w-full font-bold">${escapeHtml(kelasObj?.wali_kelas_nama || '')}</p></div>
-                  </div>
-                  <div class="flex justify-center text-sm px-8 mb-4">
-                      <div class="text-center w-64"><p class="mb-20">Mengetahui,<br/>Kepala Sekolah</p><p class="font-bold underline">${escapeHtml(lembagaData?.kepala_sekolah || '')}</p><p>NIP. ${escapeHtml(lembagaData?.nip_kepsek || '-')}</p></div>
-                  </div>
+              <div class="avoid-break text-sm">
+                  <table class="w-full border-collapse">
+                      <tbody>
+                          <tr>
+                              <td class="w-1/2 text-center align-top px-4">
+                                  <div class="inline-block min-w-[210px]">
+                                      <p class="m-0 leading-snug">&nbsp;</p>
+                                      <p class="m-0 leading-snug">Orang Tua Murid</p>
+                                      <div class="h-20"></div>
+                                      <p class="m-0 border-b border-black pb-0.5 min-h-[22px]">&nbsp;</p>
+                                  </div>
+                              </td>
+                              <td class="w-1/2 text-center align-top px-4">
+                                  <div class="inline-block min-w-[210px]">
+                                      <p class="m-0 leading-snug whitespace-nowrap">${escapeHtml(lokasi)}, ${escapeHtml(dateString)}</p>
+                                      <p class="m-0 leading-snug">Wali Kelas</p>
+                                      <div class="h-20"></div>
+                                      <p class="m-0 border-b border-black pb-0.5 min-h-[22px] font-bold">${escapeHtml(kelasObj?.wali_kelas_nama || '') || '&nbsp;'}</p>
+                                  </div>
+                              </td>
+                          </tr>
+                          <tr>
+                              <td colspan="2" class="text-center align-top pt-8">
+                                  <div class="inline-block min-w-[230px]">
+                                      <p class="m-0 leading-snug">Mengetahui,</p>
+                                      <p class="m-0 leading-snug">Kepala Sekolah</p>
+                                      <div class="h-20"></div>
+                                      <p class="m-0 font-bold underline underline-offset-2 leading-snug">${escapeHtml(lembagaData?.kepala_sekolah || '') || '&nbsp;'}</p>
+                                      <p class="m-0 mt-0.5 leading-snug">NIP. ${escapeHtml(lembagaData?.nip_kepsek || '-')}</p>
+                                  </div>
+                              </td>
+                          </tr>
+                      </tbody>
+                  </table>
               </div>
           </div>
       </body>
@@ -610,7 +657,7 @@ export default function RaporGuru() {
       const kelasObj = JSON.parse(selectedKelasJson);
       const globals = await fetchGlobalDataForPrint([siswa.nipd], [siswa.id]);
       
-      const htmlContent = generateHTML(siswa, globals, kelasObj);
+      const htmlContent = generateHTML(siswa, globals, kelasObj, includeHarianPsts);
       
       const { uri } = await Print.printToFileAsync({
         html: htmlContent,
@@ -818,6 +865,30 @@ export default function RaporGuru() {
               <Picker.Item label="-- Pilih Kelas --" value="" />
               {dataKelas.map((k, idx) => <Picker.Item key={idx} label={k.nama_kelas} value={JSON.stringify(k)} />)}
             </Picker>
+          </View>
+
+          <View style={styles.harianToggleBox}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <View style={styles.harianToggleTitleRow}>
+                <Text style={styles.harianToggleTitle}>Halaman Nilai Harian &amp; PSTS</Text>
+                <View style={[styles.harianStatusPill, includeHarianPsts ? styles.harianStatusOn : styles.harianStatusOff]}>
+                  <Text style={[styles.harianStatusText, includeHarianPsts ? styles.harianStatusTextOn : styles.harianStatusTextOff]}>
+                    {includeHarianPsts ? 'Aktif' : 'Nonaktif'}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.harianToggleDesc}>
+                {includeHarianPsts
+                  ? 'Halaman 1 (Nilai Harian 1–4 & PSTS) diikutsertakan saat cetak rapor.'
+                  : 'Dilewati — cetak rapor langsung dimulai dari Laporan Hasil Belajar.'}
+              </Text>
+            </View>
+            <Switch
+              value={includeHarianPsts}
+              onValueChange={handleToggleIncludeHarianPsts}
+              trackColor={{ false: '#cbd5e1', true: '#1E257F' }}
+              thumbColor="#ffffff"
+            />
           </View>
 
           <TouchableOpacity style={styles.btnFetch} onPress={handleFetchSiswa} disabled={isLoading}>
@@ -1206,6 +1277,16 @@ const styles = StyleSheet.create({
   pickerWrapper: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, marginBottom: 12, overflow: 'hidden' },
   btnFetch: { backgroundColor: '#1E257F', paddingVertical: 14, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 8, gap: 8 },
   btnFetchText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
+  harianToggleBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 12, padding: 12, marginBottom: 8 },
+  harianToggleTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  harianToggleTitle: { fontSize: 13, fontWeight: '700', color: '#1e293b' },
+  harianStatusPill: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 },
+  harianStatusOn: { backgroundColor: '#d1fae5' },
+  harianStatusOff: { backgroundColor: '#e2e8f0' },
+  harianStatusText: { fontSize: 10, fontWeight: '700' },
+  harianStatusTextOn: { color: '#047857' },
+  harianStatusTextOff: { color: '#475569' },
+  harianToggleDesc: { fontSize: 11, color: '#64748b', marginTop: 3, lineHeight: 16 },
 
   listCard: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', elevation: 2, padding: 16 },
   listHeaderBlock: { marginBottom: 12, borderBottomWidth: 1, borderBottomColor: '#f1f5f9', paddingBottom: 12, gap: 10 },

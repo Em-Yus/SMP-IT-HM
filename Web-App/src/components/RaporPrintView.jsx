@@ -146,7 +146,7 @@ const renderCapaianParagraphs = (m) => {
   );
 };
 
-const RaporPrintView = ({ data, studentIndex = 0 }) => {
+const RaporPrintView = ({ data, studentIndex = 0, includeHarianPsts = true }) => {
   if (!data) return null;
 
   const {
@@ -261,60 +261,62 @@ const RaporPrintView = ({ data, studentIndex = 0 }) => {
       className={`w-full bg-white rapor-print-container text-black rapor-student-sheet-${studentIndex}`}
       style={{ fontFamily: "'AmiriArabic', Arial, Helvetica, sans-serif", fontSize: '10.5pt' }}
     >
-      {/* Bagian 1 (Halaman 1): Nilai Harian 1-4 & PSTS */}
-      <div className="print-page">
-        {renderIdentitasSiswa()}
+      {/* Bagian 1 (Halaman 1): Nilai Harian 1-4 & PSTS (opsional sesuai toggle) */}
+      {includeHarianPsts && (
+        <div className="print-page">
+          {renderIdentitasSiswa()}
 
-        <h2 className="text-center font-bold text-lg mb-4 mt-6">LAPORAN NILAI HARIAN DAN PSTS</h2>
+          <h2 className="text-center font-bold text-lg mb-4 mt-6">LAPORAN NILAI HARIAN DAN PSTS</h2>
 
-        <table className="w-full border-collapse border border-black text-sm mb-4">
-          <thead>
-            <tr className="bg-gray-100 font-bold">
-              <th rowSpan={2} className="border border-black py-1.5 w-10 text-center align-middle">No</th>
-              <th rowSpan={2} className="border border-black py-1.5 text-center align-middle">Mata Pelajaran</th>
-              <th colSpan={4} className="border border-black py-1.5 text-center">Nilai Harian</th>
-              <th rowSpan={2} className="border border-black py-1.5 w-16 text-center align-middle">PSTS</th>
-            </tr>
-            <tr className="bg-gray-100 font-bold">
-              <th className="border border-black py-1 w-14 text-center">1</th>
-              <th className="border border-black py-1 w-14 text-center">2</th>
-              <th className="border border-black py-1 w-14 text-center">3</th>
-              <th className="border border-black py-1 w-14 text-center">4</th>
-            </tr>
-          </thead>
-          <tbody>
-            {resolvedMapelGroups.length > 0 ? (
-              resolvedMapelGroups.map((group, gIdx) => (
-                <React.Fragment key={`h-grp-${group.kelompok}-${gIdx}`}>
-                  <tr>
-                    <td colSpan={7} className="border border-black px-2 py-1 font-bold bg-gray-50">
-                      {group.kelompok}
-                    </td>
-                  </tr>
-                  {group.items?.length > 0 ? (
-                    group.items.map((m, i) => renderHarianRow(m, i))
-                  ) : (
+          <table className="w-full border-collapse border border-black text-sm mb-4">
+            <thead>
+              <tr className="bg-gray-100 font-bold">
+                <th rowSpan={2} className="border border-black py-1.5 w-10 text-center align-middle">No</th>
+                <th rowSpan={2} className="border border-black py-1.5 text-center align-middle">Mata Pelajaran</th>
+                <th colSpan={4} className="border border-black py-1.5 text-center">Nilai Harian</th>
+                <th rowSpan={2} className="border border-black py-1.5 w-16 text-center align-middle">PSTS</th>
+              </tr>
+              <tr className="bg-gray-100 font-bold">
+                <th className="border border-black py-1 w-14 text-center">1</th>
+                <th className="border border-black py-1 w-14 text-center">2</th>
+                <th className="border border-black py-1 w-14 text-center">3</th>
+                <th className="border border-black py-1 w-14 text-center">4</th>
+              </tr>
+            </thead>
+            <tbody>
+              {resolvedMapelGroups.length > 0 ? (
+                resolvedMapelGroups.map((group, gIdx) => (
+                  <React.Fragment key={`h-grp-${group.kelompok}-${gIdx}`}>
                     <tr>
-                      <td colSpan={7} className="border border-black px-2 py-1 text-center italic">
-                        Tidak ada data
+                      <td colSpan={7} className="border border-black px-2 py-1 font-bold bg-gray-50">
+                        {group.kelompok}
                       </td>
                     </tr>
-                  )}
-                </React.Fragment>
-              ))
-            ) : (
-              <tr>
-                <td colSpan={7} className="border border-black px-2 py-1 text-center italic">
-                  Tidak ada data
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+                    {group.items?.length > 0 ? (
+                      group.items.map((m, i) => renderHarianRow(m, i))
+                    ) : (
+                      <tr>
+                        <td colSpan={7} className="border border-black px-2 py-1 text-center italic">
+                          Tidak ada data
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={7} className="border border-black px-2 py-1 text-center italic">
+                    Tidak ada data
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
 
-      {/* Bagian 2 (Halaman 2+): Laporan Hasil Belajar (Nilai Akhir & Capaian Kompetensi) */}
-      <div className="print-page rapor-print-section-break">
+      {/* Bagian 2 (Halaman 2+, atau Halaman 1 jika Nilai Harian & PSTS dinonaktifkan): Laporan Hasil Belajar */}
+      <div className={`print-page ${includeHarianPsts ? 'rapor-print-section-break' : ''}`.trim()}>
         {renderIdentitasSiswa()}
 
         <h2 className="text-center font-bold text-lg mb-4 mt-6">LAPORAN HASIL BELAJAR</h2>
@@ -469,7 +471,7 @@ const RaporPrintView = ({ data, studentIndex = 0 }) => {
         )}
 
         {/* TANGGAPAN ORTU */}
-        <table className="w-full border-collapse border border-black text-sm mb-10 rapor-print-avoid-break">
+        <table className="w-full border-collapse border border-black text-sm mb-8 rapor-print-avoid-break">
           <thead>
             <tr className="bg-gray-100 font-bold">
               <th className="border border-black py-2 text-center">Tanggapan Orang Tua/Wali Murid</th>
@@ -483,25 +485,48 @@ const RaporPrintView = ({ data, studentIndex = 0 }) => {
         </table>
 
         {/* TANDA TANGAN */}
-        <div className="rapor-print-avoid-break">
-          <div className="flex justify-between text-sm px-8 mb-4">
-            <div className="text-center w-48">
-              <p className="mb-20">Orang Tua Murid</p>
-              <p className="border-b border-black inline-block w-full"></p>
-            </div>
-            <div className="text-center w-48">
-              <p className="mb-20">{lokasi}, {dateString}<br />Wali Kelas</p>
-              <p className="border-b border-black inline-block w-full font-bold">{waliKelas?.nama || ''}</p>
-            </div>
-          </div>
-
-          <div className="flex justify-center text-sm px-8 mb-4">
-            <div className="text-center w-64">
-              <p className="mb-20">Mengetahui,<br />Kepala Sekolah</p>
-              <p className="font-bold underline">{kepalaSekolah?.nama || lembaga?.kepala_sekolah || ''}</p>
-              <p>NIP. {kepalaSekolah?.nip || lembaga?.nip_kepsek || '-'}</p>
-            </div>
-          </div>
+        <div className="rapor-print-avoid-break text-sm">
+          <table className="w-full border-collapse">
+            <tbody>
+              <tr>
+                <td className="w-1/2 text-center align-top px-4">
+                  <div className="inline-block min-w-[210px]">
+                    <p className="m-0 leading-snug">&nbsp;</p>
+                    <p className="m-0 leading-snug">Orang Tua Murid</p>
+                    <div className="h-20" />
+                    <p className="m-0 border-b border-black pb-0.5 min-h-[22px]">&nbsp;</p>
+                  </div>
+                </td>
+                <td className="w-1/2 text-center align-top px-4">
+                  <div className="inline-block min-w-[210px]">
+                    <p className="m-0 leading-snug whitespace-nowrap">
+                      {lokasi}, {dateString}
+                    </p>
+                    <p className="m-0 leading-snug">Wali Kelas</p>
+                    <div className="h-20" />
+                    <p className="m-0 border-b border-black pb-0.5 min-h-[22px] font-bold">
+                      {waliKelas?.nama || '\u00A0'}
+                    </p>
+                  </div>
+                </td>
+              </tr>
+              <tr>
+                <td colSpan={2} className="text-center align-top pt-8">
+                  <div className="inline-block min-w-[230px]">
+                    <p className="m-0 leading-snug">Mengetahui,</p>
+                    <p className="m-0 leading-snug">Kepala Sekolah</p>
+                    <div className="h-20" />
+                    <p className="m-0 font-bold underline underline-offset-2 leading-snug">
+                      {kepalaSekolah?.nama || lembaga?.kepala_sekolah || '\u00A0'}
+                    </p>
+                    <p className="m-0 mt-0.5 leading-snug">
+                      NIP. {kepalaSekolah?.nip || lembaga?.nip_kepsek || '-'}
+                    </p>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </div>
