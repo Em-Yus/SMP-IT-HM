@@ -11,6 +11,8 @@ import {
   fetchCbtFinalScores,
   UJIAN_PRAKTIK_ALIASES,
   isUjianPraktikJenis,
+  resolveMapelKkm,
+  isScoreBelowKkm,
 } from '../utils/nilaiHelper';
 
 export default function InputNilai() {
@@ -53,12 +55,23 @@ export default function InputNilai() {
     [filterSemester, selectedKelasObj]
   );
 
+  const activeKkm = useMemo(() => {
+    if (!selectedMapelJson) return 75;
+    try {
+      const parsed = JSON.parse(selectedMapelJson);
+      const fullMapel = rawMapels.find(m => Number(m.id) === Number(parsed?.id));
+      return resolveMapelKkm(fullMapel || parsed);
+    } catch {
+      return 75;
+    }
+  }, [selectedMapelJson, rawMapels]);
+
   useEffect(() => {
     const fetchMasterData = async () => {
       try {
         const [resKelas, resMapel] = await Promise.all([
           supabase.from('data_kelas').select('id, nama_kelas, tingkat').order('nama_kelas', { ascending: true }),
-          supabase.from('data_mapel').select('id, nama_mapel').order('urutan', { ascending: true })
+          supabase.from('data_mapel').select('id, nama_mapel, kkm_mapel(kkm_akademik)').order('urutan', { ascending: true })
         ]);
 
         let kelases = resKelas.data || [];
@@ -746,6 +759,10 @@ export default function InputNilai() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+                <span className="w-2.5 h-2.5 rounded-sm bg-red-200 border border-red-400 inline-block" />
+                <span>KKM {activeKkm} (Merah = &lt; KKM)</span>
+              </div>
               <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 border border-indigo-100 text-xs font-semibold text-[#1E257F]">
                 <MonitorCheck size={14} />
                 <span>
@@ -829,6 +846,13 @@ export default function InputNilai() {
                   filteredDataNilai.map((item) => {
                     const rankInfo = ranksMap[item.row_key];
                     const hasAvg = rankInfo && rankInfo.avg !== null && rankInfo.avg !== undefined;
+                    const avgBelowKkm = hasAvg && isScoreBelowKkm(rankInfo.avg, activeKkm);
+                    const scoreInputClass = (val) =>
+                      isScoreBelowKkm(val, activeKkm)
+                        ? 'w-full px-1 py-2 border border-red-300 bg-red-100 text-red-700 font-bold rounded-lg text-center focus:ring-2 focus:ring-red-400 outline-none'
+                        : 'w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none';
+                    const pasBelowKkm = isScoreBelowKkm(item.nilai_pas, activeKkm);
+                    const praktikBelowKkm = isScoreBelowKkm(item.nilai_praktik, activeKkm);
                     return (
                     <tr key={item.row_key} className="hover:bg-gray-50 transition border-b border-gray-100">
                       <td className="px-4 py-4 text-center text-gray-500 align-top">{item.no_urut}</td>
@@ -842,7 +866,7 @@ export default function InputNilai() {
                           value={item.nilai_tugas_1} 
                           onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => handleInputChange(item.row_key, 'nilai_tugas_1', e.target.value)}
-                          className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
+                          className={scoreInputClass(item.nilai_tugas_1)} 
                         />
                       </td>
                       <td className="px-2 py-4 align-top">
@@ -852,7 +876,7 @@ export default function InputNilai() {
                           value={item.nilai_tugas_2} 
                           onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => handleInputChange(item.row_key, 'nilai_tugas_2', e.target.value)}
-                          className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
+                          className={scoreInputClass(item.nilai_tugas_2)} 
                         />
                       </td>
                       <td className="px-2 py-4 align-top">
@@ -862,7 +886,7 @@ export default function InputNilai() {
                           value={item.nilai_tugas_3} 
                           onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => handleInputChange(item.row_key, 'nilai_tugas_3', e.target.value)}
-                          className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
+                          className={scoreInputClass(item.nilai_tugas_3)} 
                         />
                       </td>
                       <td className="px-2 py-4 align-top">
@@ -872,7 +896,7 @@ export default function InputNilai() {
                           value={item.nilai_tugas_4} 
                           onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => handleInputChange(item.row_key, 'nilai_tugas_4', e.target.value)}
-                          className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
+                          className={scoreInputClass(item.nilai_tugas_4)} 
                         />
                       </td>
                       <td className="px-2 py-4 align-top">
@@ -882,7 +906,7 @@ export default function InputNilai() {
                           value={item.nilai_pts} 
                           onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => handleInputChange(item.row_key, 'nilai_pts', e.target.value)}
-                          className="w-full px-1 py-2 border rounded-lg text-center focus:ring-2 focus:ring-primary outline-none" 
+                          className={scoreInputClass(item.nilai_pts)} 
                         />
                       </td>
                       <td className="px-2 py-4 align-top bg-indigo-50/30">
@@ -901,13 +925,15 @@ export default function InputNilai() {
                           onFocus={(e) => e.currentTarget.blur()}
                           onWheel={(e) => e.currentTarget.blur()}
                           className={`w-full px-1 py-2 border rounded-lg text-center outline-none cursor-not-allowed select-none ${
-                            item.nilai_pas !== ''
+                            pasBelowKkm
+                              ? 'bg-red-100 border-red-300 text-red-700 font-bold'
+                              : item.nilai_pas !== ''
                               ? 'bg-indigo-50 border-indigo-200 text-[#1E257F] font-bold'
                               : 'bg-gray-100 border-gray-200 text-gray-400'
                           }`}
                         />
                         {item.pas_from_cbt && (
-                          <div className="text-[10px] font-bold text-center text-[#1E257F] mt-1">
+                          <div className={`text-[10px] font-bold text-center mt-1 ${pasBelowKkm ? 'text-red-700' : 'text-[#1E257F]'}`}>
                             CBT{item.pas_cbt_raw !== null && Number(item.pas_cbt_raw) !== Number(item.nilai_pas) ? ` (${item.pas_cbt_raw})` : ''}
                           </div>
                         )}
@@ -921,11 +947,24 @@ export default function InputNilai() {
                           title="Nilai Ujian Praktik (opsional — kosongkan jika mata pelajaran tidak memiliki ujian praktik)"
                           onWheel={(e) => e.currentTarget.blur()}
                           onChange={(e) => handleInputChange(item.row_key, 'nilai_praktik', e.target.value)}
-                          className="w-full px-1 py-2 border border-emerald-200 bg-white rounded-lg text-center focus:ring-2 focus:ring-emerald-500 outline-none"
+                          className={`w-full px-1 py-2 border rounded-lg text-center outline-none ${
+                            praktikBelowKkm
+                              ? 'border-red-300 bg-red-100 text-red-700 font-bold focus:ring-2 focus:ring-red-400'
+                              : 'border-emerald-200 bg-white focus:ring-2 focus:ring-emerald-500'
+                          }`}
                         />
                       </td>
                       <td className="px-4 py-4 align-top text-center">
-                        <div className="font-bold text-xl text-blue-700 mt-1">{hasAvg ? rankInfo.avg.toFixed(1) : '-'}</div>
+                        <div
+                          title={hasAvg ? `KKM: ${activeKkm}${avgBelowKkm ? ' (Belum mencapai KKM)' : ' (Tuntas)'}` : undefined}
+                          className={
+                            avgBelowKkm
+                              ? 'inline-block px-2.5 py-0.5 rounded-lg bg-red-100 border border-red-300 font-bold text-lg text-red-700 mt-0.5'
+                              : 'font-bold text-xl text-blue-700 mt-1'
+                          }
+                        >
+                          {hasAvg ? rankInfo.avg.toFixed(1) : '-'}
+                        </div>
                       </td>
                       <td className="px-4 py-4 align-top text-center">
                         <div className="font-bold text-xl text-primary mt-1">{rankInfo?.rank ?? '-'}</div>

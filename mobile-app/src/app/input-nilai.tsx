@@ -14,6 +14,8 @@ import {
   fetchCbtFinalScores,
   UJIAN_PRAKTIK_ALIASES,
   isUjianPraktikJenis,
+  resolveMapelKkm,
+  isScoreBelowKkm,
 } from '../utils/nilaiHelper';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
@@ -61,6 +63,17 @@ export default function InputNilai() {
     [filterSemester, selectedKelasObj]
   );
 
+  const activeKkm = useMemo(() => {
+    if (!selectedMapelJson) return 75;
+    try {
+      const parsed = JSON.parse(selectedMapelJson);
+      const fullMapel = rawMapels.find((m) => Number(m.id) === Number(parsed?.id));
+      return resolveMapelKkm(fullMapel || parsed);
+    } catch {
+      return 75;
+    }
+  }, [selectedMapelJson, rawMapels]);
+
   useEffect(() => {
     fetchMasterData();
   
@@ -78,7 +91,7 @@ export default function InputNilai() {
     try {
       const [resKelas, resMapel] = await Promise.all([
         supabase.from('data_kelas').select('id, nama_kelas, tingkat').order('nama_kelas', { ascending: true }),
-        supabase.from('data_mapel').select('id, nama_mapel').order('urutan', { ascending: true })
+        supabase.from('data_mapel').select('id, nama_mapel, kkm_mapel(kkm_akademik)').order('urutan', { ascending: true })
       ]);
 
       let kelases = resKelas.data || [];
@@ -456,7 +469,7 @@ export default function InputNilai() {
   };
 
   const ranksMap = useMemo(() => {
-    const map: Record<string, { rank: number; avg: number }> = {};
+    const map: Record<string, { rank: number; avg: number; hasScore: boolean }> = {};
     if (dataNilai.length > 0) {
       const scoredData = dataNilai.map(item => {
         const scores = [
@@ -468,13 +481,13 @@ export default function InputNilai() {
 
         const total = scores.reduce((sum, v) => sum + v, 0);
         const avg = scores.length > 0 ? (total / scores.length) : 0;
-        return { nipd: item.nipd, avg: avg };
+        return { nipd: item.nipd, avg: avg, hasScore: scores.length > 0 };
       });
       scoredData.sort((a, b) => b.avg - a.avg);
       let currentRank = 1;
       scoredData.forEach((sd, index) => {
         if (index > 0 && sd.avg < scoredData[index - 1].avg) currentRank = index + 1;
-        map[sd.nipd] = { rank: currentRank, avg: sd.avg };
+        map[sd.nipd] = { rank: currentRank, avg: sd.avg, hasScore: sd.hasScore };
       });
     }
     return map;
@@ -602,7 +615,7 @@ export default function InputNilai() {
             <View style={styles.cbtInfoBanner}>
               <MonitorCheck size={16} color="#1E257F" />
               <Text style={styles.cbtInfoText}>
-                Kolom <Text style={{ fontWeight: 'bold' }}>{akhirLabel}</Text> diambil dari hasil Ujian CBT ({cbtMeta.syncedCount}/{dataNilai.length} siswa tersedia).
+                Kolom <Text style={{ fontWeight: 'bold' }}>{akhirLabel}</Text> diambil dari hasil Ujian CBT ({cbtMeta.syncedCount}/{dataNilai.length} siswa) &bull; <Text style={{ fontWeight: 'bold', color: '#B91C1C' }}>KKM {activeKkm}</Text> (merah = &lt; KKM).
               </Text>
             </View>
 
@@ -636,6 +649,9 @@ export default function InputNilai() {
                 const avgVal = studentRank?.avg;
                 const avgDisplay = avgVal && avgVal > 0 ? (avgVal % 1 === 0 ? avgVal.toFixed(0) : avgVal.toFixed(1)) : '0';
                 const rankDisplay = avgVal && avgVal > 0 ? String(studentRank?.rank || '0') : '0';
+                const avgBelowKkm = Boolean(studentRank?.hasScore && isScoreBelowKkm(avgVal, activeKkm));
+                const pasBelowKkm = isScoreBelowKkm(item.nilai_pas, activeKkm);
+                const praktikBelowKkm = isScoreBelowKkm(item.nilai_praktik, activeKkm);
 
                 return (
                   <View key={item.id_siswa || item.nipd} style={styles.studentCard}>
@@ -654,8 +670,8 @@ export default function InputNilai() {
                         {/* Box Rata-rata */}
                         <View style={styles.statBoxCol}>
                           <Text style={styles.statLabel}>Rata-rata</Text>
-                          <View style={styles.avgBox}>
-                            <Text style={styles.avgText}>{avgDisplay}</Text>
+                          <View style={[styles.avgBox, avgBelowKkm && styles.avgBoxBelowKkm]}>
+                            <Text style={[styles.avgText, avgBelowKkm && styles.avgTextBelowKkm]}>{avgDisplay}</Text>
                           </View>
                         </View>
 
@@ -674,7 +690,10 @@ export default function InputNilai() {
                       <View style={styles.scoreCol}>
                         <Text style={styles.scoreLabel}>Tugas 1</Text>
                         <TextInput
-                          style={styles.scoreInputField}
+                          style={[
+                            styles.scoreInputField,
+                            isScoreBelowKkm(item.nilai_tugas_1, activeKkm) && styles.scoreInputFieldBelowKkm,
+                          ]}
                           keyboardType="numeric"
                           placeholder="-"
                           placeholderTextColor="#9CA3AF"
@@ -686,7 +705,10 @@ export default function InputNilai() {
                       <View style={styles.scoreCol}>
                         <Text style={styles.scoreLabel}>Tugas 2</Text>
                         <TextInput
-                          style={styles.scoreInputField}
+                          style={[
+                            styles.scoreInputField,
+                            isScoreBelowKkm(item.nilai_tugas_2, activeKkm) && styles.scoreInputFieldBelowKkm,
+                          ]}
                           keyboardType="numeric"
                           placeholder="-"
                           placeholderTextColor="#9CA3AF"
@@ -698,7 +720,10 @@ export default function InputNilai() {
                       <View style={styles.scoreCol}>
                         <Text style={styles.scoreLabel}>Tugas 3</Text>
                         <TextInput
-                          style={styles.scoreInputField}
+                          style={[
+                            styles.scoreInputField,
+                            isScoreBelowKkm(item.nilai_tugas_3, activeKkm) && styles.scoreInputFieldBelowKkm,
+                          ]}
                           keyboardType="numeric"
                           placeholder="-"
                           placeholderTextColor="#9CA3AF"
@@ -710,7 +735,10 @@ export default function InputNilai() {
                       <View style={styles.scoreCol}>
                         <Text style={styles.scoreLabel}>Tugas 4</Text>
                         <TextInput
-                          style={styles.scoreInputField}
+                          style={[
+                            styles.scoreInputField,
+                            isScoreBelowKkm(item.nilai_tugas_4, activeKkm) && styles.scoreInputFieldBelowKkm,
+                          ]}
                           keyboardType="numeric"
                           placeholder="-"
                           placeholderTextColor="#9CA3AF"
@@ -725,7 +753,10 @@ export default function InputNilai() {
                       <View style={styles.scoreCol}>
                         <Text style={styles.scoreLabel}>PSTS</Text>
                         <TextInput
-                          style={styles.scoreInputField}
+                          style={[
+                            styles.scoreInputField,
+                            isScoreBelowKkm(item.nilai_pts, activeKkm) && styles.scoreInputFieldBelowKkm,
+                          ]}
                           keyboardType="numeric"
                           placeholder="-"
                           placeholderTextColor="#9CA3AF"
@@ -742,7 +773,11 @@ export default function InputNilai() {
                         <TextInput
                           style={[
                             styles.scoreInputField,
-                            item.nilai_pas !== '' ? styles.scoreInputFieldCbt : styles.scoreInputFieldLocked,
+                            pasBelowKkm
+                              ? styles.scoreInputFieldBelowKkm
+                              : item.nilai_pas !== ''
+                              ? styles.scoreInputFieldCbt
+                              : styles.scoreInputFieldLocked,
                           ]}
                           keyboardType="numeric"
                           placeholder="-"
@@ -758,7 +793,10 @@ export default function InputNilai() {
                       <View style={styles.scoreCol}>
                         <Text style={[styles.scoreLabel, styles.scoreLabelPraktik]}>Ujian Praktik</Text>
                         <TextInput
-                          style={[styles.scoreInputField, styles.scoreInputFieldPraktik]}
+                          style={[
+                            styles.scoreInputField,
+                            praktikBelowKkm ? styles.scoreInputFieldBelowKkm : styles.scoreInputFieldPraktik,
+                          ]}
                           keyboardType="numeric"
                           placeholder="-"
                           placeholderTextColor="#9CA3AF"
@@ -1019,10 +1057,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  avgBoxBelowKkm: {
+    borderColor: '#EF4444',
+    backgroundColor: '#FEE2E2',
+  },
   avgText: {
     fontSize: 13,
     fontWeight: 'bold',
     color: '#00B4D8',
+  },
+  avgTextBelowKkm: {
+    color: '#B91C1C',
   },
   rankBox: {
     borderWidth: 1.5,
@@ -1105,6 +1150,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#ECFDF5',
     borderColor: '#6EE7B7',
     color: '#065F46',
+  },
+  scoreInputFieldBelowKkm: {
+    backgroundColor: '#FEE2E2',
+    borderColor: '#FCA5A5',
+    color: '#B91C1C',
   },
   cbtMiniTag: {
     marginTop: 3,
