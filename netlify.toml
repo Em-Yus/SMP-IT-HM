@@ -1,0 +1,9 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+[build]
+  publish = "Web-App/dist"
+  functions = "Web-App/netlify/functions"
+
+[functions]
+  directory = "Web-App/netlify/functions"
+  node_bundler = "esbuild"

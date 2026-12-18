@@ -213,7 +213,15 @@ export default function PendaftaranSiswa() {
         body: JSON.stringify(payload),
       });
 
-      const result = await response.json();
+      const rawText = await response.text();
+      let result = {};
+      try {
+        result = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new Error(
+          'Layanan pendaftaran server sedang tidak merespons dengan benar. Silakan coba beberapa saat lagi.'
+        );
+      }
 
       if (!response.ok) {
         throw new Error(result.error || 'Terjadi kesalahan pada server.');
@@ -235,6 +243,7 @@ export default function PendaftaranSiswa() {
         title: 'Gagal Mengirim',
         text: error.message || 'Terjadi kesalahan saat menyimpan data. Silakan coba lagi.',
       });
+      setTurnstileToken('');
       turnstileRef.current?.reset();
     } finally {
       setLoading(false);
