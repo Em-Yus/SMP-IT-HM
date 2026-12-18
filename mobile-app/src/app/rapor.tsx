@@ -1,9 +1,25 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  DeviceEventEmitter,
+  RefreshControl,
+  Modal,
+  TextInput,
+  Switch,
+} from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Picker } from '@react-native-picker/picker';
-import { ChevronLeft, Printer, Search } from 'lucide-react-native';
+import { ChevronLeft, Printer, Search, BookOpen, X, RotateCcw, Users } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
@@ -21,9 +37,20 @@ import {
   groupMapelForRapor,
   fetchAllNilaiForRapor,
 } from '../utils/nilaiHelper';
+import {
+  SampulPrintScope,
+  buildIdentitasData,
+  generateSampulIdentitasHtml,
+  loadIdentitasOverrides,
+  saveIdentitasOverrides,
+  readAllIdentitasOverrides,
+  getStudentOverrideKey,
+} from '../utils/sampulIdentitasHelper';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 export default function RaporGuru() {
+  const insets = useSafeAreaInsets();
+  const bottomSafe = Math.max(insets.bottom, Platform.OS === 'android' ? 24 : 16);
   const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
   const defaultTahun = getDefaultTahunPelajaran();
   const defaultSemester = getDefaultSemester();
@@ -36,8 +63,20 @@ export default function RaporGuru() {
   const [selectedKelasJson, setSelectedKelasJson] = useState('');
   
   const [dataSiswa, setDataSiswa] = useState<any[]>([]);
+  const [lembagaInfo, setLembagaInfo] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isPrinting, setIsPrinting] = useState(false);
+  const [printingLabel, setPrintingLabel] = useState('Menyiapkan PDF Rapor...');
+
+  // Modal Sampul & Identitas
+  const [sampulModalOpen, setSampulModalOpen] = useState(false);
+  const [sampulModalMode, setSampulModalMode] = useState<'single' | 'massal'>('single');
+  const [sampulTargetSiswa, setSampulTargetSiswa] = useState<any>(null);
+  const [sampulScope, setSampulScope] = useState<SampulPrintScope>('both');
+  const [sampulShowFoto, setSampulShowFoto] = useState(true);
+  const [sampulForm, setSampulForm] = useState<Record<string, string>>({});
+  const [massalDiKelas, setMassalDiKelas] = useState('VII');
+  const [massalTanggalDiterima, setMassalTanggalDiterima] = useState('');
 
   useEffect(() => {
     fetchMasterData();
@@ -82,16 +121,22 @@ export default function RaporGuru() {
 
     setIsLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('data_siswa')
-        .select('*')
-        .eq('kelas', kelasObj.nama_kelas)
-        .eq('status_keaktifan', 'Aktif')
-        .order('nama', { ascending: true });
+      const [siswaRes, lembagaRes] = await Promise.all([
+        supabase
+          .from('data_siswa')
+          .select('*')
+          .eq('kelas', kelasObj.nama_kelas)
+          .eq('status_keaktifan', 'Aktif')
+          .order('nama', { ascending: true }),
+        lembagaInfo
+          ? Promise.resolve({ data: lembagaInfo })
+          : supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
+      ]);
 
-      if (error) throw error;
-      setDataSiswa(data || []);
-      if (!data || data.length === 0) {
+      if (siswaRes.error) throw siswaRes.error;
+      setDataSiswa(siswaRes.data || []);
+      if (lembagaRes?.data) setLembagaInfo(lembagaRes.data);
+      if (!siswaRes.data || siswaRes.data.length === 0) {
         Alert.alert('Info', 'Tidak ada siswa aktif di kelas ini.');
       }
     } catch (err: any) {
@@ -559,6 +604,7 @@ export default function RaporGuru() {
   };
 
   const handleCetakRapor = async (siswa: any) => {
+    setPrintingLabel('Menyiapkan PDF Rapor...');
     setIsPrinting(true);
     try {
       const kelasObj = JSON.parse(selectedKelasJson);
@@ -581,6 +627,152 @@ export default function RaporGuru() {
     }
   };
 
+  const ensureLembagaInfo = async () => {
+    if (lembagaInfo) return lembagaInfo;
+    const { data } = await supabase.from('data_lembaga').select('*').limit(1).maybeSingle();
+    if (data) setLembagaInfo(data);
+    return data || null;
+  };
+
+  const openSampulModal = async (mode: 'single' | 'massal', siswa: any = null) => {
+    const lembaga = await ensureLembagaInfo();
+    setSampulModalMode(mode);
+    setSampulTargetSiswa(siswa);
+    setSampulScope('both');
+    setSampulShowFoto(true);
+
+    if (mode === 'single' && siswa) {
+      const saved = await loadIdentitasOverrides(siswa);
+      const merged = buildIdentitasData(siswa, lembaga, saved);
+      setSampulForm({
+        agama: merged.agama,
+        status_keluarga: merged.status_keluarga,
+        anak_ke: merged.anak_ke,
+        alamat_siswa: merged.alamat_siswa,
+        telp_siswa: merged.telp_siswa,
+        sekolah_asal: merged.sekolah_asal,
+        di_kelas: merged.di_kelas,
+        tanggal_diterima: merged.tanggal_diterima,
+        nama_ayah: merged.nama_ayah,
+        nama_ibu: merged.nama_ibu,
+        alamat_ortu: merged.alamat_ortu,
+        telp_ortu: merged.telp_ortu,
+        pekerjaan_ayah: merged.pekerjaan_ayah,
+        pekerjaan_ibu: merged.pekerjaan_ibu,
+        nama_wali: merged.nama_wali,
+        alamat_wali: merged.alamat_wali,
+        telp_wali: merged.telp_wali,
+        pekerjaan_wali: merged.pekerjaan_wali,
+        lokasi_ttd: merged.lokasi_ttd,
+        tanggal_ttd: merged.tanggal_ttd,
+      });
+    } else {
+      const firstDate = dataSiswa.find((s) => s?.tanggal_masuk)?.tanggal_masuk || '';
+      setMassalDiKelas('VII');
+      setMassalTanggalDiterima(firstDate);
+    }
+
+    setSampulModalOpen(true);
+  };
+
+  const handleResetSampulForm = async () => {
+    if (!sampulTargetSiswa) return;
+    await saveIdentitasOverrides(sampulTargetSiswa, {});
+    const fresh = buildIdentitasData(sampulTargetSiswa, lembagaInfo, {});
+    setSampulForm({
+      agama: fresh.agama,
+      status_keluarga: fresh.status_keluarga,
+      anak_ke: fresh.anak_ke,
+      alamat_siswa: fresh.alamat_siswa,
+      telp_siswa: fresh.telp_siswa,
+      sekolah_asal: fresh.sekolah_asal,
+      di_kelas: fresh.di_kelas,
+      tanggal_diterima: fresh.tanggal_diterima,
+      nama_ayah: fresh.nama_ayah,
+      nama_ibu: fresh.nama_ibu,
+      alamat_ortu: fresh.alamat_ortu,
+      telp_ortu: fresh.telp_ortu,
+      pekerjaan_ayah: fresh.pekerjaan_ayah,
+      pekerjaan_ibu: fresh.pekerjaan_ibu,
+      nama_wali: fresh.nama_wali,
+      alamat_wali: fresh.alamat_wali,
+      telp_wali: fresh.telp_wali,
+      pekerjaan_wali: fresh.pekerjaan_wali,
+      lokasi_ttd: fresh.lokasi_ttd,
+      tanggal_ttd: fresh.tanggal_ttd,
+    });
+  };
+
+  const handleSampulFormChange = (field: string, value: string) => {
+    setSampulForm((prev) => {
+      const next = { ...prev, [field]: value };
+      if (field === 'tanggal_diterima' && prev.tanggal_ttd === prev.tanggal_diterima) {
+        next.tanggal_ttd = value;
+      }
+      return next;
+    });
+  };
+
+  const handleCetakSampulPdf = async () => {
+    setSampulModalOpen(false);
+    setPrintingLabel(
+      sampulModalMode === 'massal'
+        ? 'Menyiapkan PDF Massal Sampul & Identitas...'
+        : 'Menyiapkan PDF Sampul & Identitas...'
+    );
+    setIsPrinting(true);
+    try {
+      const lembaga = await ensureLembagaInfo();
+      let items = [];
+      let titleSlug = 'Sampul_Identitas';
+
+      if (sampulModalMode === 'single' && sampulTargetSiswa) {
+        await saveIdentitasOverrides(sampulTargetSiswa, sampulForm);
+        items = [buildIdentitasData(sampulTargetSiswa, lembaga, sampulForm)];
+        titleSlug = `Sampul_Identitas_${String(sampulTargetSiswa.nama || 'Siswa').replace(/\s+/g, '_')}`;
+      } else {
+        const allOverrides = await readAllIdentitasOverrides();
+        items = dataSiswa.map((s) => {
+          const saved = allOverrides[getStudentOverrideKey(s)] || {};
+          return buildIdentitasData(s, lembaga, saved, {
+            defaultDiKelas: massalDiKelas,
+            defaultTanggalDiterima: massalTanggalDiterima,
+          });
+        });
+        const kelasNama = selectedKelasJson ? JSON.parse(selectedKelasJson).nama_kelas : 'Kelas';
+        titleSlug = `Sampul_Identitas_Kelas_${String(kelasNama).replace(/\s+/g, '_')}`;
+      }
+
+      if (items.length === 0) {
+        Alert.alert('Perhatian', 'Tidak ada data siswa untuk dicetak.');
+        return;
+      }
+
+      const htmlContent = generateSampulIdentitasHtml(items, sampulScope, sampulShowFoto);
+      const { uri } = await Print.printToFileAsync({
+        html: htmlContent,
+        width: 595,
+        height: 842,
+        base64: false,
+      });
+
+      await Sharing.shareAsync(uri, {
+        UTI: '.pdf',
+        mimeType: 'application/pdf',
+        dialogTitle: `${titleSlug}.pdf`,
+      });
+    } catch (err: any) {
+      console.error(err);
+      Alert.alert('Error', `Gagal membuat PDF Sampul & Identitas: ${err.message}`);
+    } finally {
+      setIsPrinting(false);
+    }
+  };
+
+  const selectedKelasNama = selectedKelasJson ? JSON.parse(selectedKelasJson).nama_kelas : '';
+  const totalSampulPages =
+    (sampulModalMode === 'massal' ? dataSiswa.length : 1) * (sampulScope === 'both' ? 2 : 1);
+
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.container}>
       <View style={styles.header}>
@@ -588,10 +780,15 @@ export default function RaporGuru() {
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}><ChevronLeft color="#fff" size={24} /></TouchableOpacity>
           <Text style={styles.headerTitle}>Cetak Rapor</Text>
         </View>
-        <Text style={styles.headerSubtitle}>Kelola cetakan Laporan Hasil Belajar.</Text>
+        <Text style={styles.headerSubtitle}>Kelola cetakan Laporan Hasil Belajar, Sampul & Identitas.</Text>
       </View>
 
-      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
+        style={styles.content}
+        contentContainerStyle={{ paddingBottom: bottomSafe + 32 }}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={styles.filterCard}>
           <View style={{ flexDirection: 'row', gap: 12 }}>
             <View style={{ flex: 1 }}>
@@ -630,7 +827,17 @@ export default function RaporGuru() {
 
         {dataSiswa.length > 0 && (
           <View style={styles.listCard}>
-             <Text style={styles.listHeaderTitle}>Daftar Siswa - Kelas {JSON.parse(selectedKelasJson).nama_kelas}</Text>
+             <View style={styles.listHeaderBlock}>
+               <Text style={styles.listHeaderTitle}>Daftar Siswa - Kelas {selectedKelasNama}</Text>
+               <TouchableOpacity
+                 style={styles.btnMassalSampul}
+                 onPress={() => openSampulModal('massal')}
+                 disabled={isPrinting}
+               >
+                 <BookOpen color="#ffffff" size={16} />
+                 <Text style={styles.btnMassalSampulText}>Cetak Massal Sampul & Identitas ({dataSiswa.length})</Text>
+               </TouchableOpacity>
+             </View>
              {dataSiswa.map((siswa, idx) => (
                 <View key={siswa.id} style={styles.studentItem}>
                   <View style={styles.studentInfo}>
@@ -640,22 +847,345 @@ export default function RaporGuru() {
                        <Text style={styles.studentNipd}>{siswa.nipd} / {siswa.nisn}</Text>
                     </View>
                   </View>
-                  <TouchableOpacity style={styles.btnPrint} onPress={() => handleCetakRapor(siswa)} disabled={isPrinting}>
-                     <Printer color="#10b981" size={18} />
-                     <Text style={styles.btnPrintText}>Cetak</Text>
-                  </TouchableOpacity>
+                  <View style={styles.studentActionRow}>
+                    <TouchableOpacity
+                      style={styles.btnSampul}
+                      onPress={() => openSampulModal('single', siswa)}
+                      disabled={isPrinting}
+                    >
+                      <BookOpen color="#1E257F" size={16} />
+                      <Text style={styles.btnSampulText}>Sampul</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.btnPrint} onPress={() => handleCetakRapor(siswa)} disabled={isPrinting}>
+                      <Printer color="#10b981" size={16} />
+                      <Text style={styles.btnPrintText}>Rapor</Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
              ))}
           </View>
         )}
-
-        <View style={{ height: 100 }} />
       </ScrollView>
+
+      {/* Modal Pengaturan & Edit Cepat Sampul & Identitas */}
+      <Modal
+        visible={sampulModalOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setSampulModalOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={styles.modalCard}
+          >
+            <View style={styles.modalHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                <View style={styles.modalIconBox}>
+                  {sampulModalMode === 'massal' ? (
+                    <Users color="#1E257F" size={18} />
+                  ) : (
+                    <BookOpen color="#1E257F" size={18} />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.modalTitle} numberOfLines={1}>
+                    {sampulModalMode === 'massal'
+                      ? `Massal Sampul & Identitas (${selectedKelasNama})`
+                      : `Sampul & Identitas`}
+                  </Text>
+                  <Text style={styles.modalSubtitle} numberOfLines={1}>
+                    {sampulModalMode === 'massal'
+                      ? `${dataSiswa.length} siswa • ${totalSampulPages} hal A4 Portrait`
+                      : `${sampulTargetSiswa?.nama || ''} • ${totalSampulPages} hal A4`}
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                onPress={() => setSampulModalOpen(false)}
+                style={styles.modalCloseBtn}
+              >
+                <X color="#64748b" size={20} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              style={styles.modalBody}
+              contentContainerStyle={{ paddingBottom: 20 }}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Text style={styles.modalSectionLabel}>HALAMAN YANG DICETAK (A4 PORTRAIT)</Text>
+              <View style={styles.scopeRow}>
+                {[
+                  { id: 'both' as SampulPrintScope, label: 'Sampul +\nIdentitas' },
+                  { id: 'sampul' as SampulPrintScope, label: 'Sampul\nSaja' },
+                  { id: 'identitas' as SampulPrintScope, label: 'Identitas\nSaja' },
+                ].map((opt) => {
+                  const active = sampulScope === opt.id;
+                  return (
+                    <TouchableOpacity
+                      key={opt.id}
+                      style={[styles.scopeBtn, active && styles.scopeBtnActive]}
+                      onPress={() => setSampulScope(opt.id)}
+                    >
+                      <Text style={[styles.scopeBtnText, active && styles.scopeBtnTextActive]}>
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <View style={styles.switchRow}>
+                <View style={{ flex: 1, paddingRight: 10 }}>
+                  <Text style={styles.switchTitle}>Tampilkan Foto Siswa 3x4 cm</Text>
+                  <Text style={styles.switchDesc}>
+                    Otomatis pakai foto dari Data Siswa jika ada, atau siluet abu-abu e-Rapor bila kosong.
+                  </Text>
+                </View>
+                <Switch
+                  value={sampulShowFoto}
+                  onValueChange={setSampulShowFoto}
+                  trackColor={{ false: '#cbd5e1', true: '#1E257F' }}
+                  thumbColor="#ffffff"
+                />
+              </View>
+
+              {sampulModalMode === 'single' ? (
+                <View style={styles.editCard}>
+                  <View style={styles.editHeaderRow}>
+                    <Text style={styles.modalSectionLabel}>EDIT CEPAT DATA IDENTITAS</Text>
+                    <TouchableOpacity style={styles.resetDbBtn} onPress={handleResetSampulForm}>
+                      <RotateCcw color="#475569" size={13} />
+                      <Text style={styles.resetDbText}>Reset DB</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={styles.fieldGridRow}>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>5. Agama</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={sampulForm.agama || ''}
+                        onChangeText={(t) => handleSampulFormChange('agama', t)}
+                        placeholder="Islam"
+                      />
+                    </View>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>7. Anak ke</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={sampulForm.anak_ke || ''}
+                        onChangeText={(t) => handleSampulFormChange('anak_ke', t)}
+                        placeholder="Misal: 1"
+                      />
+                    </View>
+                  </View>
+
+                  <Text style={styles.inputLabel}>6. Status dalam Keluarga</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={sampulForm.status_keluarga || ''}
+                    onChangeText={(t) => handleSampulFormChange('status_keluarga', t)}
+                    placeholder="Misal: Anak Kandung"
+                  />
+
+                  <Text style={styles.inputLabel}>8. Alamat Peserta Didik</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={sampulForm.alamat_siswa || ''}
+                    onChangeText={(t) => handleSampulFormChange('alamat_siswa', t)}
+                  />
+
+                  <View style={styles.fieldGridRow}>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>9. Telp Rumah</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={sampulForm.telp_siswa || ''}
+                        onChangeText={(t) => handleSampulFormChange('telp_siswa', t)}
+                      />
+                    </View>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>10. Sekolah Asal</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={sampulForm.sekolah_asal || ''}
+                        onChangeText={(t) => handleSampulFormChange('sekolah_asal', t)}
+                      />
+                    </View>
+                  </View>
+
+                  <View style={styles.fieldGridRow}>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>11. Di Kelas</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={sampulForm.di_kelas || ''}
+                        onChangeText={(t) => handleSampulFormChange('di_kelas', t)}
+                        placeholder="VII"
+                      />
+                    </View>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>11. Pada Tanggal</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={sampulForm.tanggal_diterima || ''}
+                        onChangeText={(t) => handleSampulFormChange('tanggal_diterima', t)}
+                        placeholder="15 Juli 2025"
+                      />
+                    </View>
+                  </View>
+
+                  <View style={styles.fieldGridRow}>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>14a. Pekerjaan Ayah</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={sampulForm.pekerjaan_ayah || ''}
+                        onChangeText={(t) => handleSampulFormChange('pekerjaan_ayah', t)}
+                        placeholder="Wiraswasta"
+                      />
+                    </View>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>14b. Pekerjaan Ibu</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={sampulForm.pekerjaan_ibu || ''}
+                        onChangeText={(t) => handleSampulFormChange('pekerjaan_ibu', t)}
+                        placeholder="Tidak bekerja"
+                      />
+                    </View>
+                  </View>
+
+                  <Text style={styles.inputLabel}>13. Alamat Orang Tua</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={sampulForm.alamat_ortu || ''}
+                    onChangeText={(t) => handleSampulFormChange('alamat_ortu', t)}
+                  />
+
+                  <View style={styles.fieldGridRow}>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>13. Telp Ortu</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={sampulForm.telp_ortu || ''}
+                        onChangeText={(t) => handleSampulFormChange('telp_ortu', t)}
+                      />
+                    </View>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>15. Nama Wali</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={sampulForm.nama_wali || ''}
+                        onChangeText={(t) => handleSampulFormChange('nama_wali', t)}
+                      />
+                    </View>
+                  </View>
+
+                  <Text style={styles.inputLabel}>16. Alamat Wali Peserta Didik</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={sampulForm.alamat_wali || ''}
+                    onChangeText={(t) => handleSampulFormChange('alamat_wali', t)}
+                  />
+
+                  <View style={styles.fieldGridRow}>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>16. Telp Wali</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={sampulForm.telp_wali || ''}
+                        onChangeText={(t) => handleSampulFormChange('telp_wali', t)}
+                      />
+                    </View>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>17. Pekerjaan Wali</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={sampulForm.pekerjaan_wali || ''}
+                        onChangeText={(t) => handleSampulFormChange('pekerjaan_wali', t)}
+                      />
+                    </View>
+                  </View>
+
+                  <View style={styles.fieldGridRow}>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>Lokasi TTD Kepsek</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={sampulForm.lokasi_ttd || ''}
+                        onChangeText={(t) => handleSampulFormChange('lokasi_ttd', t)}
+                        placeholder="Compreng"
+                      />
+                    </View>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>Tanggal TTD Kepsek</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={sampulForm.tanggal_ttd || ''}
+                        onChangeText={(t) => handleSampulFormChange('tanggal_ttd', t)}
+                        placeholder="15 Juli 2025"
+                      />
+                    </View>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.editCard}>
+                  <Text style={styles.modalSectionLabel}>DEFAULT MASSAL SEKELAS</Text>
+                  <Text style={styles.switchDesc}>
+                    Data tiap siswa otomatis diambil dari Data Siswa + hasil edit cepat yang tersimpan. Isi fallback di bawah jika tanggal masuk siswa kosong.
+                  </Text>
+                  <View style={[styles.fieldGridRow, { marginTop: 10 }]}>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>Default Di Kelas</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={massalDiKelas}
+                        onChangeText={setMassalDiKelas}
+                        placeholder="VII"
+                      />
+                    </View>
+                    <View style={styles.fieldHalf}>
+                      <Text style={styles.inputLabel}>Fallback Tanggal</Text>
+                      <TextInput
+                        style={styles.textInput}
+                        value={massalTanggalDiterima}
+                        onChangeText={setMassalTanggalDiterima}
+                        placeholder="15 Juli 2025"
+                      />
+                    </View>
+                  </View>
+                </View>
+              )}
+            </ScrollView>
+
+            <View style={[styles.modalFooter, { paddingBottom: bottomSafe }]}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setSampulModalOpen(false)}
+              >
+                <Text style={styles.modalCancelText}>Batal</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalSubmitBtn}
+                onPress={handleCetakSampulPdf}
+              >
+                <Printer color="#ffffff" size={16} />
+                <Text style={styles.modalSubmitText}>
+                  Cetak PDF ({totalSampulPages} Hal)
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </KeyboardAvoidingView>
+        </View>
+      </Modal>
 
       {isPrinting && (
         <View style={styles.overlay}>
            <ActivityIndicator size="large" color="#ffffff" />
-           <Text style={styles.overlayText}>Menyiapkan PDF Rapor...</Text>
+           <Text style={styles.overlayText}>{printingLabel}</Text>
         </View>
       )}
     </KeyboardAvoidingView>
@@ -663,30 +1193,68 @@ export default function RaporGuru() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f3f4f6' },
-  header: { backgroundColor: '#2a2c87', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-  backBtn: { marginRight: 16 },
-  headerTitle: { fontSize: 22, fontWeight: 'bold', color: '#fff' },
-  headerSubtitle: { color: '#e0e7ff', fontSize: 13 },
+  container: { flex: 1, backgroundColor: '#F8F9FA' },
+  header: { backgroundColor: '#1E257F', paddingTop: 50, paddingBottom: 18, paddingHorizontal: 20 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
+  backBtn: { marginRight: 14 },
+  headerTitle: { fontSize: 20, fontWeight: 'bold', color: '#fff' },
+  headerSubtitle: { color: '#e0e7ff', fontSize: 12 },
   
   content: { flex: 1, padding: 16 },
-  filterCard: { backgroundColor: '#fff', padding: 16, borderRadius: 16, marginBottom: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
+  filterCard: { backgroundColor: '#fff', padding: 16, borderRadius: 16, marginBottom: 16, borderWidth: 1, borderColor: '#E2E8F0', elevation: 2 },
   filterLabel: { fontSize: 12, fontWeight: 'bold', color: '#6b7280', marginBottom: 4 },
   pickerWrapper: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, marginBottom: 12, overflow: 'hidden' },
-  btnFetch: { backgroundColor: '#2a2c87', paddingVertical: 14, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 8, gap: 8 },
+  btnFetch: { backgroundColor: '#1E257F', paddingVertical: 14, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 8, gap: 8 },
   btnFetchText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
 
-  listCard: { backgroundColor: '#fff', borderRadius: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2, padding: 16 },
-  listHeaderTitle: { fontSize: 16, fontWeight: 'bold', color: '#374151', marginBottom: 12, borderBottomWidth: 1, borderBottomColor: '#f3f4f6', paddingBottom: 8 },
-  studentItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
+  listCard: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', elevation: 2, padding: 16 },
+  listHeaderBlock: { marginBottom: 12, borderBottomWidth: 1, borderBottomColor: '#f1f5f9', paddingBottom: 12, gap: 10 },
+  listHeaderTitle: { fontSize: 16, fontWeight: 'bold', color: '#1e293b' },
+  btnMassalSampul: { backgroundColor: '#1E257F', paddingVertical: 10, paddingHorizontal: 14, borderRadius: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  btnMassalSampulText: { color: '#ffffff', fontWeight: '700', fontSize: 13 },
+
+  studentItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f3f4f6', gap: 8 },
   studentInfo: { flexDirection: 'row', alignItems: 'center', flex: 1 },
-  studentIndex: { fontSize: 15, fontWeight: 'bold', color: '#9ca3af', width: 30 },
-  studentName: { fontSize: 15, fontWeight: 'bold', color: '#1f2937' },
-  studentNipd: { fontSize: 12, color: '#6b7280', marginTop: 2 },
-  btnPrint: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ecfdf5', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#a7f3d0', gap: 6 },
-  btnPrintText: { color: '#10b981', fontWeight: 'bold', fontSize: 13 },
+  studentIndex: { fontSize: 14, fontWeight: 'bold', color: '#9ca3af', width: 26 },
+  studentName: { fontSize: 14, fontWeight: 'bold', color: '#1f2937' },
+  studentNipd: { fontSize: 11, color: '#6b7280', marginTop: 2 },
+  studentActionRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  btnSampul: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ECEEFF', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#c7d2fe', gap: 4 },
+  btnSampulText: { color: '#1E257F', fontWeight: 'bold', fontSize: 12 },
+  btnPrint: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ecfdf5', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#a7f3d0', gap: 4 },
+  btnPrintText: { color: '#059669', fontWeight: 'bold', fontSize: 12 },
+
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.6)', justifyContent: 'flex-end' },
+  modalCard: { backgroundColor: '#F8F9FA', borderTopLeftRadius: 22, borderTopRightRadius: 22, maxHeight: '90%', overflow: 'hidden' },
+  modalHeader: { backgroundColor: '#ffffff', paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#E2E8F0', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  modalIconBox: { width: 36, height: 36, borderRadius: 10, backgroundColor: '#ECEEFF', alignItems: 'center', justifyContent: 'center' },
+  modalTitle: { fontSize: 15, fontWeight: 'bold', color: '#1e293b' },
+  modalSubtitle: { fontSize: 12, color: '#64748b', marginTop: 1 },
+  modalCloseBtn: { padding: 6, borderRadius: 8, backgroundColor: '#f1f5f9' },
+  modalBody: { paddingHorizontal: 16, paddingTop: 14 },
+  modalSectionLabel: { fontSize: 11, fontWeight: '800', color: '#64748b', letterSpacing: 0.5, marginBottom: 8 },
+  scopeRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
+  scopeBtn: { flex: 1, paddingVertical: 10, paddingHorizontal: 8, borderRadius: 12, borderWidth: 1, borderColor: '#cbd5e1', backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' },
+  scopeBtnActive: { backgroundColor: '#1E257F', borderColor: '#1E257F' },
+  scopeBtnText: { fontSize: 12, fontWeight: '700', color: '#334155', textAlign: 'center' },
+  scopeBtnTextActive: { color: '#ffffff' },
+  switchRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ffffff', borderRadius: 14, padding: 12, borderWidth: 1, borderColor: '#E2E8F0', marginBottom: 14 },
+  switchTitle: { fontSize: 13, fontWeight: '700', color: '#1e293b' },
+  switchDesc: { fontSize: 11, color: '#64748b', marginTop: 2, lineHeight: 16 },
+  editCard: { backgroundColor: '#ffffff', borderRadius: 14, padding: 14, borderWidth: 1, borderColor: '#E2E8F0' },
+  editHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+  resetDbBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: '#f1f5f9' },
+  resetDbText: { fontSize: 11, fontWeight: '700', color: '#475569' },
+  fieldGridRow: { flexDirection: 'row', gap: 10 },
+  fieldHalf: { flex: 1 },
+  inputLabel: { fontSize: 11, fontWeight: '700', color: '#475569', marginBottom: 4, marginTop: 6 },
+  textInput: { backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, color: '#0f172a' },
+  modalFooter: { backgroundColor: '#ffffff', borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingHorizontal: 16, paddingTop: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  modalCancelBtn: { paddingVertical: 12, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#f1f5f9' },
+  modalCancelText: { fontSize: 13, fontWeight: '700', color: '#475569' },
+  modalSubmitBtn: { flex: 1, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#1E257F', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  modalSubmitText: { fontSize: 13, fontWeight: '700', color: '#ffffff' },
   
   overlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center', zIndex: 999 },
-  overlayText: { color: '#fff', marginTop: 12, fontSize: 16, fontWeight: 'bold' }
+  overlayText: { color: '#fff', marginTop: 12, fontSize: 15, fontWeight: 'bold', textAlign: 'center', paddingHorizontal: 24 }
 });

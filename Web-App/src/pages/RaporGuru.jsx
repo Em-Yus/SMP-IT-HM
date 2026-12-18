@@ -1,8 +1,10 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Award, Printer, Search, FileText, X, Save, RefreshCw } from 'lucide-react';
+import { Award, Printer, Search, RefreshCw, BookOpen } from 'lucide-react';
 import { supabase } from '../services/supabaseClient';
 import Swal from 'sweetalert2';
 import RaporPrintView, { buildRaporPrintStyles } from '../components/RaporPrintView';
+import SampulIdentitasPrintView, { buildSampulIdentitasPrintStyles } from '../components/SampulIdentitasPrintView';
+import SampulIdentitasModal from '../components/SampulIdentitasModal';
 import {
   getDefaultTahunPelajaran,
   getDefaultSemester,
@@ -29,12 +31,22 @@ export default function RaporGuru() {
   const [filterSemester, setFilterSemester] = useState(defaultSemester);
   
   const [dataSiswa, setDataSiswa] = useState([]);
+  const [lembagaInfo, setLembagaInfo] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
 
   // Print state
+  const [printKind, setPrintKind] = useState('rapor'); // 'rapor' | 'sampul'
   const [isPrinting, setIsPrinting] = useState(false);
   const [isPrintingMassal, setIsPrintingMassal] = useState(false);
   const [printDataList, setPrintDataList] = useState([]); // Array to handle massal and single
+
+  // Sampul & Identitas modal/print state
+  const [sampulModal, setSampulModal] = useState({ isOpen: false, mode: 'single', siswa: null });
+  const [sampulPrintPayload, setSampulPrintPayload] = useState({
+    items: [],
+    printScope: 'both',
+    showFotoSiswa: true,
+  });
 
   useEffect(() => {
     const fetchKelas = async () => {
@@ -74,15 +86,21 @@ export default function RaporGuru() {
 
     setIsLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('data_siswa')
-        .select('*')
-        .eq('kelas', selectedKelasObj.nama_kelas)
-        .eq('status_keaktifan', 'Aktif')
-        .order('nama', { ascending: true });
+      const [siswaRes, lembagaRes] = await Promise.all([
+        supabase
+          .from('data_siswa')
+          .select('*')
+          .eq('kelas', selectedKelasObj.nama_kelas)
+          .eq('status_keaktifan', 'Aktif')
+          .order('nama', { ascending: true }),
+        lembagaInfo
+          ? Promise.resolve({ data: lembagaInfo })
+          : supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
+      ]);
 
-      if (error) throw error;
-      setDataSiswa(data || []);
+      if (siswaRes.error) throw siswaRes.error;
+      setDataSiswa(siswaRes.data || []);
+      if (lembagaRes?.data) setLembagaInfo(lembagaRes.data);
     } catch (err) {
       console.error(err);
       Swal.fire('Error', 'Gagal memuat data siswa', 'error');
@@ -265,6 +283,7 @@ export default function RaporGuru() {
         globals.tpData, globals.ekskulData, globals.kokuData, globals.presensiData, globals.catatanData
       );
       
+      setPrintKind('rapor');
       setPrintDataList([pData]);
       
       setTimeout(() => {
@@ -296,6 +315,7 @@ export default function RaporGuru() {
         globals.tpData, globals.ekskulData, globals.kokuData, globals.presensiData, globals.catatanData
       ));
       
+      setPrintKind('rapor');
       setPrintDataList(pDataList);
       
       setTimeout(() => {
@@ -307,6 +327,28 @@ export default function RaporGuru() {
       Swal.fire('Error', 'Gagal memuat data rapor massal', 'error');
       setIsPrintingMassal(false);
     }
+  };
+
+  const handleOpenSampulModal = async (mode, siswa = null) => {
+    if (!lembagaInfo) {
+      try {
+        const { data } = await supabase.from('data_lembaga').select('*').limit(1).maybeSingle();
+        if (data) setLembagaInfo(data);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    setSampulModal({ isOpen: true, mode, siswa });
+  };
+
+  const handleConfirmPrintSampul = ({ items, printScope, showFotoSiswa }) => {
+    if (!items || items.length === 0) return;
+    setPrintKind('sampul');
+    setSampulPrintPayload({ items, printScope, showFotoSiswa });
+    setSampulModal((prev) => ({ ...prev, isOpen: false }));
+    setTimeout(() => {
+      window.print();
+    }, items.length > 5 ? 700 : 350);
   };
 
   return (
@@ -359,16 +401,26 @@ export default function RaporGuru() {
 
         {dataSiswa.length > 0 && (
           <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden mb-6">
-            <div className="p-4 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
+            <div className="p-4 border-b border-gray-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-gray-50/50">
               <h3 className="font-bold text-gray-700">Daftar Siswa - Kelas {selectedKelasObj?.nama_kelas}</h3>
-              <button 
-                onClick={handleCetakMassal} 
-                disabled={isPrintingMassal}
-                className="bg-accent hover:bg-orange-600 text-white px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center justify-center gap-2 shadow-sm w-full md:w-auto"
-              >
-                {isPrintingMassal ? <RefreshCw className="animate-spin" size={16} /> : <Printer size={16} />} 
-                {isPrintingMassal ? 'Menyiapkan Cetak...' : 'Cetak Massal Rapor'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => handleOpenSampulModal('massal')}
+                  className="bg-primary hover:bg-blue-900 text-white px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center justify-center gap-2 shadow-sm flex-1 sm:flex-none"
+                >
+                  <BookOpen size={16} />
+                  Cetak Massal Sampul &amp; Identitas
+                </button>
+                <button 
+                  onClick={handleCetakMassal} 
+                  disabled={isPrintingMassal}
+                  className="bg-accent hover:bg-orange-600 text-white px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center justify-center gap-2 shadow-sm flex-1 sm:flex-none"
+                >
+                  {isPrintingMassal ? <RefreshCw className="animate-spin" size={16} /> : <Printer size={16} />} 
+                  {isPrintingMassal ? 'Menyiapkan Cetak...' : 'Cetak Massal Rapor'}
+                </button>
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left">
@@ -386,14 +438,23 @@ export default function RaporGuru() {
                       <td className="p-4 text-center font-medium">{idx + 1}</td>
                       <td className="p-4 font-bold text-gray-800">{siswa.nama}</td>
                       <td className="p-4 text-gray-500">{siswa.nipd} / {siswa.nisn}</td>
-                      <td className="p-4 text-center flex justify-center gap-2">
-                        <button 
-                          onClick={() => handleCetakRapor(siswa)} 
-                          disabled={isPrinting}
-                          className="bg-green-50 hover:bg-green-100 text-green-700 px-3 py-1.5 rounded-lg text-sm font-semibold transition flex items-center gap-1 border border-green-200"
-                        >
-                          {isPrinting ? <RefreshCw className="animate-spin" size={16} /> : <Printer size={16} />} Cetak
-                        </button>
+                      <td className="p-4 text-center">
+                        <div className="flex flex-wrap justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenSampulModal('single', siswa)}
+                            className="bg-indigo-50 hover:bg-indigo-100 text-primary px-3 py-1.5 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 border border-indigo-200"
+                          >
+                            <BookOpen size={15} /> Sampul &amp; Identitas
+                          </button>
+                          <button 
+                            onClick={() => handleCetakRapor(siswa)} 
+                            disabled={isPrinting}
+                            className="bg-green-50 hover:bg-green-100 text-green-700 px-3 py-1.5 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 border border-green-200"
+                          >
+                            {isPrinting ? <RefreshCw className="animate-spin" size={15} /> : <Printer size={15} />} Cetak Rapor
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -404,14 +465,37 @@ export default function RaporGuru() {
         )}
       </div>
 
+      {/* Modal Pratinjau & Edit Cepat Sampul & Identitas */}
+      <SampulIdentitasModal
+        isOpen={sampulModal.isOpen}
+        onClose={() => setSampulModal((prev) => ({ ...prev, isOpen: false }))}
+        mode={sampulModal.mode}
+        siswa={sampulModal.siswa}
+        siswaList={dataSiswa}
+        kelasObj={selectedKelasObj}
+        lembaga={lembagaInfo}
+        onConfirmPrint={handleConfirmPrintSampul}
+      />
+
       {/* Hidden container for print view, visible only when printing */}
-      {printDataList.length > 0 && (
+      {printKind === 'rapor' && printDataList.length > 0 && (
         <style>{buildRaporPrintStyles(printDataList)}</style>
       )}
+      {printKind === 'sampul' && sampulPrintPayload.items.length > 0 && (
+        <style>{buildSampulIdentitasPrintStyles()}</style>
+      )}
       <div className="hidden print:block bg-white w-full">
-        {printDataList.map((data, idx) => (
-          <RaporPrintView key={idx} data={data} studentIndex={idx} />
-        ))}
+        {printKind === 'rapor' ? (
+          printDataList.map((data, idx) => (
+            <RaporPrintView key={idx} data={data} studentIndex={idx} />
+          ))
+        ) : (
+          <SampulIdentitasPrintView
+            items={sampulPrintPayload.items}
+            printScope={sampulPrintPayload.printScope}
+            showFotoSiswa={sampulPrintPayload.showFotoSiswa}
+          />
+        )}
       </div>
     </>
   );
