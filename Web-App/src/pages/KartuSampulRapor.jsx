@@ -8,9 +8,11 @@ import {
   RefreshCw,
   CreditCard,
   Scissors,
+  X,
 } from 'lucide-react';
 import { supabase } from '../services/supabaseClient';
 import Swal from 'sweetalert2';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
 const CARDS_PER_PAGE = 12; // 2 kolom x 6 baris (ukuran 8,5 x 4 cm pada A4 Portrait)
 
@@ -23,6 +25,8 @@ const chunkArray = (arr, size) => {
 };
 
 export default function KartuSampulRapor() {
+  const stickyHeaderRef = useStickyPageHeader();
+
   const [dataKelas, setDataKelas] = useState([]);
   const [allSiswa, setAllSiswa] = useState([]);
   const [selectedKelas, setSelectedKelas] = useState('');
@@ -30,10 +34,16 @@ export default function KartuSampulRapor() {
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [frameStyle, setFrameStyle] = useState('double'); // 'double' | 'single'
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [isAdminOrAllKelas, setIsAdminOrAllKelas] = useState(false);
 
-  const fetchData = async () => {
-    setIsLoading(true);
+  const fetchData = async ({ silent = false } = {}) => {
+    if (silent) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
+
     try {
       const [kelasRes, siswaRes] = await Promise.all([
         supabase.from('data_kelas').select('*').order('nama_kelas', { ascending: true }),
@@ -58,7 +68,9 @@ export default function KartuSampulRapor() {
         const userObj = JSON.parse(userSession);
         if (userObj?.role === 'admin') canSeeAll = true;
         if (!canSeeAll && userObj?.id) {
-          const waliKelas = kelasList.filter((k) => String(k.wali_kelas_id) === String(userObj.id));
+          const waliKelas = kelasList.filter(
+            (k) => String(k.wali_kelas_id) === String(userObj.id)
+          );
           if (waliKelas.length > 0) {
             kelasList = waliKelas;
           }
@@ -74,32 +86,43 @@ export default function KartuSampulRapor() {
       setDataKelas(kelasList);
       setAllSiswa(siswaList);
 
-      const defaultKelas = kelasList.length > 0 ? kelasList[0].nama_kelas : '';
+      const defaultKelas =
+        selectedKelas && (selectedKelas === 'SEMUA' || allowedKelasNames.has(selectedKelas))
+          ? selectedKelas
+          : kelasList.length > 0
+            ? kelasList[0].nama_kelas
+            : '';
       setSelectedKelas(defaultKelas);
 
-      const initialSiswa = defaultKelas
-        ? siswaList.filter((s) => s.kelas === defaultKelas)
-        : siswaList;
+      const initialSiswa =
+        defaultKelas && defaultKelas !== 'SEMUA'
+          ? siswaList.filter((s) => s.kelas === defaultKelas)
+          : siswaList;
       setSelectedIds(new Set(initialSiswa.map((s) => s.id)));
     } catch (err) {
       console.error(err);
-      Swal.fire('Error', `Gagal memuat data siswa: ${err.message || 'kesalahan jaringan'}`, 'error');
+      Swal.fire({
+        icon: 'error',
+        title: 'Gagal Memuat Data',
+        text: err?.message || 'Gagal memuat data siswa.',
+        confirmButtonColor: '#1E257F',
+      });
     } finally {
       setIsLoading(false);
+      setIsRefreshing(false);
     }
   };
 
   useEffect(() => {
-    fetchData();
+    fetchData({ silent: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Siswa sesuai filter kelas
   const kelasSiswaList = useMemo(() => {
     if (!selectedKelas || selectedKelas === 'SEMUA') return allSiswa;
     return allSiswa.filter((s) => s.kelas === selectedKelas);
   }, [allSiswa, selectedKelas]);
 
-  // Siswa sesuai filter kelas + pencarian (untuk daftar pilih di kiri)
   const visibleSiswaList = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return kelasSiswaList;
@@ -111,7 +134,6 @@ export default function KartuSampulRapor() {
     );
   }, [kelasSiswaList, searchQuery]);
 
-  // Siswa yang akan dicetak (terpilih di dalam filter kelas aktif)
   const selectedSiswaList = useMemo(
     () => kelasSiswaList.filter((s) => selectedIds.has(s.id)),
     [kelasSiswaList, selectedIds]
@@ -159,7 +181,12 @@ export default function KartuSampulRapor() {
 
   const handlePrint = () => {
     if (selectedSiswaList.length === 0) {
-      Swal.fire('Perhatian', 'Pilih minimal 1 siswa terlebih dahulu sebelum mencetak.', 'warning');
+      Swal.fire({
+        icon: 'warning',
+        title: 'Perhatian',
+        text: 'Pilih minimal 1 siswa terlebih dahulu sebelum mencetak.',
+        confirmButtonColor: '#1E257F',
+      });
       return;
     }
     window.print();
@@ -199,193 +226,314 @@ export default function KartuSampulRapor() {
   };
 
   return (
-    <div>
+    <div className="min-h-full bg-bgSoft">
       {/* HEADER & CONTROLS (Hanya tampil di layar) */}
       <div className="no-print">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
-          <div>
-            <h2 className="text-2xl font-bold text-primary flex items-center gap-2">
-              <CreditCard className="text-primary" /> Cetak Kartu Sampul Rapor
-            </h2>
-            <p className="text-gray-500 text-sm mt-1">
-              Cetak label nama sampul rapor berisi Nama, NISN, dan NIPD dengan ukuran presisi{' '}
-              <strong>8,5 &times; 4 cm</strong> (12 kartu / lembar A4).
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
-            <button
-              type="button"
-              onClick={fetchData}
-              disabled={isLoading}
-              className="px-4 py-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 font-semibold text-sm flex items-center gap-2 transition"
-            >
-              <RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} /> Muat Ulang
-            </button>
-            <button
-              type="button"
-              onClick={handlePrint}
-              disabled={isLoading || selectedSiswaList.length === 0}
-              className="flex-1 md:flex-none bg-primary hover:bg-blue-900 disabled:bg-gray-400 text-white px-5 py-2 rounded-lg font-semibold text-sm flex items-center justify-center gap-2 shadow-md transition"
-            >
-              <Printer size={17} /> Cetak Kartu ({selectedSiswaList.length})
-            </button>
-          </div>
-        </div>
+        {/* Sticky Page Header (Standar SMP IT HM 4B) */}
+        <header
+          ref={stickyHeaderRef}
+          className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200"
+        >
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                <CreditCard className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight truncate">
+                  Kartu Sampul Rapor
+                </h2>
+                <p className="text-xs sm:text-sm text-gray-500 mt-0.5 truncate">
+                  Cetak label Nama, NISN, dan NIPD ukuran presisi 8,5 &times; 4 cm (12 kartu/A4)
+                </p>
+              </div>
+            </div>
 
-        {/* FILTER BAR */}
-        <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 mb-6 flex flex-col lg:flex-row gap-4 items-stretch lg:items-end">
-          <div className="w-full lg:w-56">
-            <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Pilih Kelas</label>
-            <select
-              value={selectedKelas}
-              onChange={(e) => handleKelasChange(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary outline-none text-sm font-semibold"
-            >
-              {isAdminOrAllKelas && <option value="SEMUA">Semua Kelas Aktif</option>}
-              {dataKelas.map((k) => (
-                <option key={k.id} value={k.nama_kelas}>
-                  Kelas {k.nama_kelas}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="w-full lg:w-60">
-            <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Gaya Bingkai</label>
-            <select
-              value={frameStyle}
-              onChange={(e) => setFrameStyle(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary outline-none text-sm font-semibold"
-            >
-              <option value="double">Bingkai Garis Ganda (Resmi)</option>
-              <option value="single">Bingkai Garis Tunggal (Minimalis)</option>
-            </select>
-          </div>
-
-          <div className="flex-1">
-            <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Cari Siswa</label>
-            <div className="relative">
-              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nama, NISN, atau NIPD..."
-                className="w-full pl-9 pr-3 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary outline-none text-sm"
-              />
+            <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={() => fetchData({ silent: true })}
+                disabled={isLoading || isRefreshing}
+                aria-busy={isRefreshing}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 text-xs font-bold transition disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-primary' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{isRefreshing ? 'Memuat...' : 'Muat Ulang'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handlePrint}
+                disabled={isLoading || selectedSiswaList.length === 0}
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-bold shadow-sm transition disabled:opacity-50"
+              >
+                <Printer className="w-4 h-4" aria-hidden="true" />
+                <span>Cetak Kartu ({selectedSiswaList.length})</span>
+              </button>
             </div>
           </div>
+        </header>
 
-          <div className="flex items-center gap-2 text-xs font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 px-3.5 py-2.5 rounded-lg shrink-0">
-            <Scissors size={15} className="text-indigo-600 shrink-0" />
-            <span>
-              {selectedSiswaList.length} kartu &bull; {printPages.length} lembar A4 (8,5 &times; 4 cm)
-            </span>
-          </div>
-        </div>
+        <div className="space-y-6 pb-8">
+          {/* KPI Seragam Putih */}
+          <section
+            aria-label="Ringkasan kartu sampul rapor"
+            className="grid grid-cols-1 md:grid-cols-3 gap-4"
+          >
+            <div className="rounded-2xl bg-white border border-gray-200 p-4 sm:p-5 shadow-sm">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+                Kartu Terpilih
+              </p>
+              <p className="mt-1.5 text-2xl font-extrabold text-primary tabular-nums">
+                {isLoading ? '—' : selectedSiswaList.length}
+                {!isLoading && (
+                  <span className="text-xs font-semibold text-gray-500 ml-1">
+                    / {kelasSiswaList.length} siswa
+                  </span>
+                )}
+              </p>
+              <p className="mt-1 text-xs text-gray-600 truncate">
+                {selectedKelas === 'SEMUA'
+                  ? 'Semua Kelas Aktif'
+                  : selectedKelas
+                    ? `Kelas ${selectedKelas}`
+                    : 'Belum ada kelas'}
+              </p>
+            </div>
 
-        {isLoading ? (
-          <div className="bg-white p-12 rounded-xl border border-gray-100 text-center text-gray-500">
-            <RefreshCw size={28} className="animate-spin mx-auto text-primary mb-2" />
-            <p className="text-sm font-medium">Memuat data siswa...</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-            {/* PANEL PILIH SISWA */}
-            <div className="xl:col-span-4 bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-              <div className="p-4 border-b border-gray-100 bg-gray-50/70 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 font-bold text-gray-700 text-sm">
-                  <Users size={16} className="text-primary" />
-                  <span>Pilih Siswa ({selectedSiswaList.length}/{kelasSiswaList.length})</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleSelectAllVisible}
-                    className="px-2.5 py-1 rounded-md text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition"
-                  >
-                    Pilih Semua
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleClearAllVisible}
-                    className="px-2.5 py-1 rounded-md text-xs font-semibold bg-gray-100 text-gray-600 hover:bg-gray-200 transition"
-                  >
-                    Kosongkan
-                  </button>
-                </div>
+            <div className="rounded-2xl bg-white border border-gray-200 p-4 sm:p-5 shadow-sm">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+                Estimasi Lembar A4
+              </p>
+              <p className="mt-1.5 text-2xl font-extrabold text-gray-900 tabular-nums">
+                {isLoading ? '—' : `${printPages.length} Lembar`}
+              </p>
+              <p className="mt-1 text-xs text-gray-600">Tata letak 2 kolom &times; 6 baris (12/hal)</p>
+            </div>
+
+            <div className="rounded-2xl bg-white border border-gray-200 p-4 sm:p-5 shadow-sm">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+                Ukuran &amp; Bingkai
+              </p>
+              <p className="mt-1.5 text-lg sm:text-xl font-extrabold text-emerald-700 tabular-nums">
+                8,5 &times; 4 cm
+              </p>
+              <p className="mt-1 text-xs text-gray-600">
+                {frameStyle === 'double'
+                  ? 'Bingkai Garis Ganda (Resmi)'
+                  : 'Bingkai Garis Tunggal (Minimalis)'}
+              </p>
+            </div>
+          </section>
+
+          {/* FILTER BAR */}
+          <section
+            aria-label="Filter kartu sampul rapor"
+            className="rounded-2xl bg-white border border-gray-200 p-4 sm:p-5 shadow-sm"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
+              <div className="lg:col-span-3">
+                <label
+                  htmlFor="ksr-filter-kelas"
+                  className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1.5"
+                >
+                  Pilih Kelas
+                </label>
+                <select
+                  id="ksr-filter-kelas"
+                  value={selectedKelas}
+                  onChange={(e) => handleKelasChange(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 bg-gray-50 focus:bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary text-xs sm:text-sm font-semibold text-gray-900"
+                >
+                  {isAdminOrAllKelas && <option value="SEMUA">Semua Kelas Aktif</option>}
+                  {dataKelas.map((k) => (
+                    <option key={k.id} value={k.nama_kelas}>
+                      Kelas {k.nama_kelas}
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              <div className="max-h-[540px] overflow-y-auto divide-y divide-gray-100 scrollbar-custom">
-                {visibleSiswaList.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-gray-400">
-                    Tidak ada siswa yang sesuai filter.
+              <div className="lg:col-span-4">
+                <label
+                  htmlFor="ksr-filter-bingkai"
+                  className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1.5"
+                >
+                  Gaya Bingkai
+                </label>
+                <select
+                  id="ksr-filter-bingkai"
+                  value={frameStyle}
+                  onChange={(e) => setFrameStyle(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 bg-gray-50 focus:bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary text-xs sm:text-sm font-semibold text-gray-900"
+                >
+                  <option value="double">Bingkai Garis Ganda (Resmi)</option>
+                  <option value="single">Bingkai Garis Tunggal (Minimalis)</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-5">
+                <label
+                  htmlFor="ksr-search-siswa"
+                  className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1.5"
+                >
+                  Cari Siswa
+                </label>
+                <search className="relative">
+                  <Search
+                    className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="ksr-search-siswa"
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari nama, NISN, atau NIPD..."
+                    className="w-full min-h-[42px] pl-9 pr-8 py-2 bg-gray-50 focus:bg-white border border-gray-200 rounded-xl text-xs sm:text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Hapus pencarian"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </search>
+              </div>
+            </div>
+          </section>
+
+          {isLoading ? (
+            <div
+              className="grid grid-cols-1 xl:grid-cols-12 gap-6"
+              aria-busy="true"
+              aria-label="Memuat data siswa"
+            >
+              <div className="xl:col-span-4 rounded-2xl bg-white border border-gray-200 p-4 space-y-3">
+                {[1, 2, 3, 4, 5, 6].map((i) => (
+                  <div key={i} className="h-12 rounded-xl bg-gray-100 animate-pulse" />
+                ))}
+              </div>
+              <div className="xl:col-span-8 rounded-2xl bg-white border border-gray-200 p-6">
+                <div className="h-[420px] rounded-xl bg-gray-100 animate-pulse" />
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              {/* PANEL PILIH SISWA */}
+              <section
+                aria-label="Daftar pilihan siswa"
+                className="xl:col-span-4 bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden"
+              >
+                <div className="px-4 py-3.5 border-b border-gray-100 bg-bgSoft/70 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-bold text-gray-800 text-sm">
+                    <Users className="w-4 h-4 text-primary" aria-hidden="true" />
+                    <span className="tabular-nums">
+                      Pilih Siswa ({selectedSiswaList.length}/{kelasSiswaList.length})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleSelectAllVisible}
+                      className="px-2.5 py-1 rounded-lg text-xs font-bold bg-primaryContainer text-primary hover:bg-primaryContainer/80 transition"
+                    >
+                      Pilih Semua
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearAllVisible}
+                      className="px-2.5 py-1 rounded-lg text-xs font-bold bg-gray-100 text-gray-600 hover:bg-gray-200 transition"
+                    >
+                      Kosongkan
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-[560px] overflow-y-auto divide-y divide-gray-100">
+                  {visibleSiswaList.length === 0 ? (
+                    <div className="p-8 text-center text-xs sm:text-sm text-gray-500">
+                      Tidak ada siswa yang sesuai filter.
+                    </div>
+                  ) : (
+                    visibleSiswaList.map((s) => {
+                      const checked = selectedIds.has(s.id);
+                      return (
+                        <button
+                          type="button"
+                          key={s.id}
+                          onClick={() => toggleStudent(s.id)}
+                          className={`w-full text-left px-4 py-2.5 flex items-center gap-3 transition hover:bg-primaryContainer/30 ${
+                            checked ? 'bg-primaryContainer/20' : 'bg-white'
+                          }`}
+                        >
+                          {checked ? (
+                            <CheckSquare className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Square className="w-4 h-4 text-gray-300 shrink-0" aria-hidden="true" />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-bold text-gray-900 truncate">{s.nama}</div>
+                            <div className="text-[11px] text-gray-500 tabular-nums">
+                              NISN: {s.nisn || '-'} &bull; NIPD: {s.nipd || '-'}
+                            </div>
+                          </div>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 shrink-0">
+                            {s.kelas}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </section>
+
+              {/* PREVIEW LEMBAR CETAK A4 */}
+              <section
+                aria-label="Pratinjau lembar cetak A4"
+                className="xl:col-span-8 bg-gray-100 rounded-2xl border border-gray-200 p-4 sm:p-6 overflow-x-auto"
+              >
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600">
+                  <span className="font-bold text-gray-800 flex items-center gap-1.5">
+                    <Scissors className="w-4 h-4 text-primary" aria-hidden="true" />
+                    <span>Pratinjau Lembar Cetak A4 (Skala Asli 8,5 &times; 4 cm per Kartu)</span>
+                  </span>
+                  <span>
+                    Tips cetak: skala browser = <strong>100% (Default)</strong> &amp; kertas{' '}
+                    <strong>A4</strong>.
+                  </span>
+                </div>
+
+                {printPages.length === 0 ? (
+                  <div className="bg-white rounded-xl p-12 text-center text-gray-500 border border-dashed border-gray-300 text-sm">
+                    Pilih minimal 1 siswa di panel sebelah kiri untuk menampilkan pratinjau kartu.
                   </div>
                 ) : (
-                  visibleSiswaList.map((s) => {
-                    const checked = selectedIds.has(s.id);
-                    return (
-                      <button
-                        type="button"
-                        key={s.id}
-                        onClick={() => toggleStudent(s.id)}
-                        className={`w-full text-left px-4 py-2.5 flex items-center gap-3 transition hover:bg-indigo-50/40 ${
-                          checked ? 'bg-indigo-50/30' : 'bg-white'
-                        }`}
-                      >
-                        {checked ? (
-                          <CheckSquare size={18} className="text-primary shrink-0" />
-                        ) : (
-                          <Square size={18} className="text-gray-300 shrink-0" />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-bold text-gray-800 truncate">{s.nama}</div>
-                          <div className="text-[11px] text-gray-500">
-                            NISN: {s.nisn || '-'} &bull; NIPD: {s.nipd || '-'}
+                  <div className="flex flex-col items-center gap-6">
+                    {printPages.map((pageCards, pIdx) => (
+                      <div key={`prev-page-${pIdx}`} className="w-full flex flex-col items-center">
+                        <div className="text-[11px] font-bold text-gray-600 mb-1.5 tabular-nums">
+                          Lembar {pIdx + 1} dari {printPages.length} ({pageCards.length} kartu)
+                        </div>
+                        <div className="sampul-a4-sheet shadow-lg border border-gray-300">
+                          <div className="sampul-card-grid">
+                            {pageCards.map((siswa) => renderCard(siswa))}
                           </div>
                         </div>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-gray-100 text-gray-600 shrink-0">
-                          {s.kelas}
-                        </span>
-                      </button>
-                    );
-                  })
+                      </div>
+                    ))}
+                  </div>
                 )}
-              </div>
+              </section>
             </div>
-
-            {/* PREVIEW LEMBAR CETAK A4 */}
-            <div className="xl:col-span-8 bg-gray-100 rounded-xl border border-gray-200 p-4 sm:p-6 overflow-x-auto">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600">
-                <span className="font-bold text-gray-700">
-                  Pratinjau Lembar Cetak A4 (Skala Asli 8,5 &times; 4 cm per Kartu)
-                </span>
-                <span>Tips cetak: pastikan skala cetak di browser = <strong>100% (Default)</strong> &amp; ukuran kertas <strong>A4</strong>.</span>
-              </div>
-
-              {printPages.length === 0 ? (
-                <div className="bg-white rounded-xl p-12 text-center text-gray-400 border border-dashed border-gray-300">
-                  Pilih minimal 1 siswa di panel sebelah kiri untuk menampilkan pratinjau kartu.
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-6">
-                  {printPages.map((pageCards, pIdx) => (
-                    <div key={`prev-page-${pIdx}`} className="w-full flex flex-col items-center">
-                      <div className="text-[11px] font-semibold text-gray-500 mb-1.5">
-                        Lembar {pIdx + 1} dari {printPages.length} ({pageCards.length} kartu)
-                      </div>
-                      <div className="sampul-a4-sheet shadow-lg border border-gray-300">
-                        <div className="sampul-card-grid">
-                          {pageCards.map((siswa) => renderCard(siswa))}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* AREA CETAK KHUSUS PRINT */}

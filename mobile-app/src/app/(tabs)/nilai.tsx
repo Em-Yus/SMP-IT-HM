@@ -1,23 +1,29 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
+  FlatList,
   ScrollView,
-  ActivityIndicator,
   TouchableOpacity,
+  TextInput,
   DeviceEventEmitter,
   ToastAndroid,
   Platform,
   RefreshControl,
+  StatusBar,
+  Animated,
 } from 'react-native';
-import { supabase } from '../../../services/supabaseClient';
-import { BookOpen, FileText, ChevronLeft } from 'lucide-react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import * as Animatable from 'react-native-animatable';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Picker } from '@react-native-picker/picker';
+import { BookOpen, FileText, ChevronLeft, RefreshCw, Search, X } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { supabase } from '../../../services/supabaseClient';
 import {
+  getDefaultTahunPelajaran,
+  getDefaultSemester,
+  getDaftarTahunPelajaran,
   getDisplayJenisNilai,
   fetchStudentMergedNilai,
   groupStudentNilaiByMapel,
@@ -26,6 +32,13 @@ import {
 import { resolveFreshSiswaSession } from '../../utils/resolveFreshSiswaSession';
 import { autoFinalizeExpiredCbtSessions } from '../../services/cbt/cbtAutoFinalizeService';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
+import { useKeyboardInset } from '../../hooks/useKeyboardInset';
+
+const GOLDEN = {
+  text: { xs: 10, sm: 13, base: 16, md: 20, lg: 26 },
+  space: { '2xs': 4, xs: 6, sm: 10, md: 16, lg: 26, xl: 42 },
+  radius: { sm: 6, md: 10, lg: 16, xl: 26, pill: 9999 },
+} as const;
 
 const JENIS_ORDER_MAP: Record<string, number> = {
   'Tugas 1': 1,
@@ -48,18 +61,60 @@ const JENIS_ORDER_MAP: Record<string, number> = {
   Praktek: 8,
 };
 
+const SORT_OPTIONS = [
+  { id: 'pelajaran', label: 'Pelajaran' },
+  { id: 'jenis', label: 'Jenis' },
+  { id: 'tertinggi', label: 'Tertinggi' },
+  { id: 'terendah', label: 'Terendah' },
+] as const;
+
+function getPredikatBadge(score: number) {
+  if (score >= 90) return { huruf: 'A', bg: '#ECFDF5', color: '#047857', border: '#A7F3D0' };
+  if (score >= 80) return { huruf: 'B', bg: '#EFF6FF', color: '#1D4ED8', border: '#BFDBFE' };
+  if (score >= 70) return { huruf: 'C', bg: '#FFFBEB', color: '#B45309', border: '#FDE68A' };
+  return { huruf: 'D', bg: '#FEF2F2', color: '#B91C1C', border: '#FECACA' };
+}
+
 export default function NilaiScreen() {
   const insets = useSafeAreaInsets();
+  const { keyboardHeight } = useKeyboardInset();
+  const skeletonAnim = useRef(new Animated.Value(0.45)).current;
+  const bottomSafe = Math.max(insets.bottom, Platform.OS === 'android' ? 24 : 16);
+
+  const defaultTahun = getDefaultTahunPelajaran();
+  const defaultSemester = getDefaultSemester();
+  const baseTahunOptions = useMemo(() => getDaftarTahunPelajaran(2023), []);
+
   const [loading, setLoading] = useState(true);
   const [nilaiData, setNilaiData] = useState<StudentMergedNilaiRow[]>([]);
   const [mapelDict, setMapelDict] = useState<Record<string, { nama: string; urutan: number }>>({});
   const [studentInfo, setStudentInfo] = useState<{ kelas?: string; tingkat?: any }>({});
-  const [sortOrder, setSortOrder] = useState('pelajaran');
-  const [filterSemester, setFilterSemester] = useState<'Semua' | 'Ganjil' | 'Genap'>('Semua');
+  const [extraTahun, setExtraTahun] = useState<string[]>([]);
+
+  const [filterTahun, setFilterTahun] = useState<string>(defaultTahun);
+  const [filterSemester, setFilterSemester] = useState<string>(defaultSemester);
+  const [sortOrder, setSortOrder] = useState<string>('pelajaran');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const availableTahun = useMemo(() => {
+    const merged = new Set([...baseTahunOptions, ...extraTahun]);
+    return Array.from(merged).sort((a, b) => b.localeCompare(a));
+  }, [baseTahunOptions, extraTahun]);
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(skeletonAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
+        Animated.timing(skeletonAnim, { toValue: 0.45, duration: 700, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [skeletonAnim]);
 
   const fetchNilai = useCallback(async () => {
+    setLoading(true);
     try {
-      const AsyncStorage = require('@react-native-async-storage/async-storage').default;
       const localUserStr = await AsyncStorage.getItem('user_siswa');
       const {
         data: { session },
@@ -79,7 +134,6 @@ export default function NilaiScreen() {
 
       if (!user) {
         setNilaiData([]);
-        setLoading(false);
         return;
       }
 
@@ -94,11 +148,18 @@ export default function NilaiScreen() {
       const [mergedRes, mapelRes] = await Promise.all([
         fetchStudentMergedNilai(supabase, {
           siswa: activeUser,
-          filterTahun: 'Semua',
-          filterSemester: 'Semua',
+          filterTahun,
+          filterSemester,
         }),
-        supabase.from('data_mapel').select('id, nama_mapel, urutan').order('urutan', { ascending: true }),
+        supabase
+          .from('data_mapel')
+          .select('id, nama_mapel, urutan')
+          .order('urutan', { ascending: true }),
       ]);
+
+      if (mergedRes.availableTahun && mergedRes.availableTahun.length > 0) {
+        setExtraTahun((prev) => Array.from(new Set([...prev, ...mergedRes.availableTahun])));
+      }
 
       const nextMapelDict: Record<string, { nama: string; urutan: number }> = {};
       (mapelRes.data || []).forEach((m: any) => {
@@ -121,13 +182,15 @@ export default function NilaiScreen() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [filterTahun, filterSemester]);
 
   const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh(fetchNilai);
 
   useEffect(() => {
     fetchNilai();
+  }, [fetchNilai]);
 
+  useEffect(() => {
     const listener = DeviceEventEmitter.addListener('globalRefresh', () => {
       if (Platform.OS === 'android') {
         ToastAndroid.show('Memperbarui data...', ToastAndroid.SHORT);
@@ -138,18 +201,19 @@ export default function NilaiScreen() {
     return () => listener.remove();
   }, [fetchNilai]);
 
-  const filteredBySemester = useMemo(() => {
-    if (filterSemester === 'Semua') return nilaiData;
-    const target = filterSemester.toLowerCase();
-    return nilaiData.filter((item) => String(item.semester || '').trim().toLowerCase() === target);
-  }, [nilaiData, filterSemester]);
+  const searchedNilai = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return nilaiData;
+    return nilaiData.filter((item) => String(item.nama_mapel || '').toLowerCase().includes(q));
+  }, [nilaiData, searchQuery]);
 
-  const summary = useMemo(() => {
-    return groupStudentNilaiByMapel(filteredBySemester, mapelDict);
-  }, [filteredBySemester, mapelDict]);
+  const summary = useMemo(
+    () => groupStudentNilaiByMapel(searchedNilai, mapelDict),
+    [searchedNilai, mapelDict]
+  );
 
   const sortedNilai = useMemo(() => {
-    return [...filteredBySemester].sort((a, b) => {
+    return [...searchedNilai].sort((a, b) => {
       const urutanA = a.urutan_mapel ?? 999;
       const urutanB = b.urutan_mapel ?? 999;
       const jenisA = JENIS_ORDER_MAP[a.jenis_nilai] || 99;
@@ -173,76 +237,179 @@ export default function NilaiScreen() {
       }
       return 0;
     });
-  }, [filteredBySemester, sortOrder]);
+  }, [searchedNilai, sortOrder]);
 
-  const filterOptions = [
-    { id: 'pelajaran', label: 'Pelajaran' },
-    { id: 'jenis', label: 'Jenis Penilaian' },
-    { id: 'tertinggi', label: 'Tertinggi' },
-    { id: 'terendah', label: 'Terendah' },
-  ];
+  const avgNum = summary.countMapelWithScores > 0 ? Number(summary.rataRataKeseluruhan) : null;
+  const avgPredikat = avgNum !== null && !Number.isNaN(avgNum) ? getPredikatBadge(avgNum) : null;
 
-  const semesterOptions: Array<'Semua' | 'Ganjil' | 'Genap'> = ['Semua', 'Ganjil', 'Genap'];
+  const renderListHeader = () => (
+    <View style={styles.topStack}>
+      {/* KPI Seragam Putih */}
+      <View style={styles.kpiRow}>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>RATA-RATA</Text>
+          <View style={styles.kpiValueRow}>
+            <Text style={[styles.kpiValue, { color: '#1E257F' }]}>
+              {loading ? '—' : avgNum !== null ? summary.rataRataKeseluruhan : '-'}
+            </Text>
+            {!loading && avgPredikat && (
+              <View
+                style={[
+                  styles.predikatPill,
+                  { backgroundColor: avgPredikat.bg, borderColor: avgPredikat.border },
+                ]}
+              >
+                <Text style={[styles.predikatPillText, { color: avgPredikat.color }]}>
+                  {avgPredikat.huruf}
+                </Text>
+              </View>
+            )}
+          </View>
+          <Text style={styles.kpiSub} numberOfLines={1}>
+            {filterSemester === 'Semua' ? 'Semua Semester' : `Semester ${filterSemester}`}
+          </Text>
+        </View>
 
-  return (
-    <View style={styles.container}>
-      {/* Header */}
-      <View style={[styles.header, { paddingTop: Math.max(insets.top + 12, 48) }]}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
-          <ChevronLeft size={24} color="#1f2937" />
-        </TouchableOpacity>
-        <View style={styles.headerTextContainer}>
-          <Text style={styles.headerTitle}>Nilai Akademik</Text>
-          <Text style={styles.headerSubtitle}>Pantau pencapaian belajar kamu</Text>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>MAPEL DINILAI</Text>
+          <Text style={styles.kpiValue}>
+            {loading ? '—' : summary.countMapelWithScores}
+          </Text>
+          <Text style={styles.kpiSub} numberOfLines={1}>
+            {sortedNilai.length} catatan nilai
+          </Text>
         </View>
       </View>
 
-      {/* Filter Row */}
-      {!loading && nilaiData.length > 0 && (
-        <View style={styles.filterContainer}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.filterScroll}
-          >
-            {semesterOptions.map((sem) => (
-              <TouchableOpacity
-                key={`sem-${sem}`}
-                style={[styles.semesterChip, filterSemester === sem && styles.semesterChipActive]}
-                onPress={() => setFilterSemester(sem)}
+      {/* Filter & Pencarian */}
+      <View style={styles.filterCard}>
+        <View style={styles.twoColRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.fieldLabel}>TAHUN PELAJARAN</Text>
+            <View style={styles.pickerWrap}>
+              <Picker
+                selectedValue={filterTahun}
+                onValueChange={(v) => setFilterTahun(String(v))}
               >
-                <Text
-                  style={[
-                    styles.semesterChipText,
-                    filterSemester === sem && styles.semesterChipTextActive,
-                  ]}
-                >
-                  {sem === 'Semua' ? 'Semua Sem.' : `Sem. ${sem}`}
-                </Text>
-              </TouchableOpacity>
-            ))}
-            <View style={styles.filterDivider} />
-            {filterOptions.map((opt) => (
+                <Picker.Item label="Semua Tahun" value="Semua" />
+                {availableTahun.map((tp) => (
+                  <Picker.Item key={tp} label={tp} value={tp} />
+                ))}
+              </Picker>
+            </View>
+          </View>
+
+          <View style={{ flex: 1 }}>
+            <Text style={styles.fieldLabel}>SEMESTER</Text>
+            <View style={styles.pickerWrap}>
+              <Picker
+                selectedValue={filterSemester}
+                onValueChange={(v) => setFilterSemester(String(v))}
+              >
+                <Picker.Item label="Semua" value="Semua" />
+                <Picker.Item label="Ganjil" value="Ganjil" />
+                <Picker.Item label="Genap" value="Genap" />
+              </Picker>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.searchWrap}>
+          <Search size={16} color="#64748B" />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Cari mata pelajaran..."
+            placeholderTextColor="#94A3B8"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            returnKeyType="search"
+          />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
+              <X size={16} color="#64748B" />
+            </TouchableOpacity>
+          )}
+        </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.sortRow}
+        >
+          {SORT_OPTIONS.map((opt) => {
+            const active = sortOrder === opt.id;
+            return (
               <TouchableOpacity
                 key={opt.id}
-                style={[styles.filterChip, sortOrder === opt.id && styles.filterChipActive]}
+                style={[styles.sortChip, active && styles.sortChipActive]}
                 onPress={() => setSortOrder(opt.id)}
+                activeOpacity={0.8}
               >
-                <Text
-                  style={[
-                    styles.filterChipText,
-                    sortOrder === opt.id && styles.filterChipTextActive,
-                  ]}
-                >
+                <Text style={[styles.sortChipText, active && styles.sortChipTextActive]}>
                   {opt.label}
                 </Text>
               </TouchableOpacity>
-            ))}
-          </ScrollView>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {loading && (
+        <View style={styles.skeletonStack}>
+          {[1, 2, 3, 4].map((idx) => (
+            <Animated.View key={idx} style={[styles.skeletonCard, { opacity: skeletonAnim }]} />
+          ))}
         </View>
       )}
+    </View>
+  );
 
-      <ScrollView
+  return (
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor="#1E257F" />
+
+      {/* Fixed Solid #1E257F Header dengan Safe Area Dinamis */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 10, 44) }]}>
+        <TouchableOpacity
+          style={styles.headerBtn}
+          onPress={() => router.back()}
+          hitSlop={8}
+          activeOpacity={0.75}
+          accessibilityLabel="Kembali"
+        >
+          <ChevronLeft size={24} color="#FFFFFF" />
+        </TouchableOpacity>
+
+        <View style={styles.headerTextWrap}>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            Nilai Akademik
+          </Text>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>
+            Pantau nilai harian, PSTS, ujian akhir &amp; praktik
+          </Text>
+        </View>
+
+        <TouchableOpacity
+          style={[styles.headerBtn, loading && { opacity: 0.5 }]}
+          onPress={fetchNilai}
+          disabled={loading}
+          activeOpacity={0.75}
+          accessibilityLabel="Muat ulang nilai"
+        >
+          <RefreshCw size={18} color="#FFFFFF" />
+        </TouchableOpacity>
+      </View>
+
+      <FlatList
+        data={loading ? [] : sortedNilai}
+        keyExtractor={(item, idx) => `nilai-${item.id || idx}`}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: bottomSafe + 28 + keyboardHeight },
+        ]}
+        ListHeaderComponent={renderListHeader()}
         refreshControl={
           <RefreshControl
             refreshing={pullRefreshing}
@@ -251,350 +418,236 @@ export default function NilaiScreen() {
             tintColor="#1E257F"
           />
         }
-        contentContainerStyle={[
-          styles.contentContainer,
-          { paddingBottom: Math.max(insets.bottom + 90, 100) },
-        ]}
-        showsVerticalScrollIndicator={false}
-      >
-        {loading ? (
-          <View style={styles.centerBox}>
-            <ActivityIndicator size="large" color="#2a2c87" />
-          </View>
-        ) : sortedNilai.length === 0 ? (
-          <Animatable.View animation="fadeIn" style={styles.emptyBox}>
-            <LinearGradient colors={['#daffcc', '#e5e7eb']} style={styles.emptyIconBg}>
-              <FileText size={48} color="#9ca3af" />
-            </LinearGradient>
-            <Text style={styles.emptyTitle}>Belum Ada Nilai</Text>
-            <Text style={styles.emptyText}>
-              Data nilai harian maupun hasil ujian CBT kamu belum tersedia untuk filter ini.
-            </Text>
-            <TouchableOpacity
-              style={styles.refreshBtn}
-              onPress={() => {
-                setLoading(true);
-                fetchNilai();
-              }}
-            >
-              <Text style={styles.refreshBtnText}>Segarkan Data</Text>
-            </TouchableOpacity>
-          </Animatable.View>
-        ) : (
-          <>
-            {/* Ringkasan Rata-rata */}
-            <LinearGradient colors={['#1E257F', '#2a349c']} style={styles.summaryCard}>
-              <View>
-                <Text style={styles.summaryLabel}>
-                  {filterSemester === 'Semua'
-                    ? 'RATA-RATA NILAI AKADEMIK'
-                    : `RATA-RATA SEMESTER ${filterSemester.toUpperCase()}`}
+        ListEmptyComponent={
+          !loading ? (
+            <View style={styles.emptyBox}>
+              <FileText size={38} color="#CBD5E1" />
+              <Text style={styles.emptyTitle}>Belum Ada Nilai</Text>
+              <Text style={styles.emptyText}>
+                Data nilai harian maupun hasil ujian CBT kamu belum tersedia untuk filter ini.
+              </Text>
+            </View>
+          ) : null
+        }
+        renderItem={({ item }) => {
+          const scoreVal =
+            item.nilai_siswa !== null && item.nilai_siswa !== undefined
+              ? Number(item.nilai_siswa)
+              : null;
+          const badge = scoreVal !== null && !Number.isNaN(scoreVal) ? getPredikatBadge(scoreVal) : null;
+          return (
+            <View style={styles.card}>
+              <View style={styles.cardIcon}>
+                <BookOpen size={18} color="#1E257F" />
+              </View>
+              <View style={styles.cardContent}>
+                <Text style={styles.mapelText} numberOfLines={2}>
+                  {item.nama_mapel}
                 </Text>
-                <Text style={styles.summarySubtext}>
-                  Dari {summary.countMapelWithScores} mata pelajaran yang dinilai
+                <View style={styles.metaRow}>
+                  <Text style={styles.jenisText} numberOfLines={1}>
+                    {getDisplayJenisNilai(
+                      item.jenis_nilai,
+                      item.semester,
+                      studentInfo.tingkat,
+                      studentInfo.kelas
+                    )}
+                    {item.semester ? ` • ${item.semester}` : ''}
+                    {item.tahun_ajaran ? ` ${item.tahun_ajaran}` : ''}
+                  </Text>
+                  {item.source === 'cbt' && (
+                    <View style={styles.cbtBadge}>
+                      <Text style={styles.cbtBadgeText}>CBT</Text>
+                    </View>
+                  )}
+                </View>
+              </View>
+              <View
+                style={[
+                  styles.nilaiBadge,
+                  badge
+                    ? { backgroundColor: badge.bg, borderColor: badge.border }
+                    : undefined,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.nilaiText,
+                    badge ? { color: badge.color } : undefined,
+                  ]}
+                >
+                  {scoreVal !== null ? String(scoreVal) : '-'}
                 </Text>
               </View>
-              <Text style={styles.summaryValue}>{summary.rataRataKeseluruhan}</Text>
-            </LinearGradient>
-
-            {sortedNilai.map((item, idx) => (
-              <Animatable.View
-                key={`nilai-${item.id || idx}`}
-                animation="fadeInUp"
-                delay={Math.min(idx * 30, 300)}
-                duration={350}
-              >
-                <View style={styles.card}>
-                  <View style={styles.cardIcon}>
-                    <BookOpen size={20} color="#2a2c87" />
-                  </View>
-                  <View style={styles.cardContent}>
-                    <View style={styles.mapelRow}>
-                      <Text style={styles.mapelText} numberOfLines={2}>
-                        {item.nama_mapel}
-                      </Text>
-                    </View>
-                    <View style={styles.metaRow}>
-                      <Text style={styles.jenisText}>
-                        {getDisplayJenisNilai(
-                          item.jenis_nilai,
-                          item.semester,
-                          studentInfo.tingkat,
-                          studentInfo.kelas
-                        )}
-                        {item.semester ? ` • ${item.semester}` : ''}
-                        {item.tahun_ajaran ? ` ${item.tahun_ajaran}` : ''}
-                      </Text>
-                      {item.source === 'cbt' && (
-                        <View style={styles.cbtBadge}>
-                          <Text style={styles.cbtBadgeText}>CBT</Text>
-                        </View>
-                      )}
-                    </View>
-                  </View>
-                  <View style={styles.nilaiBadge}>
-                    <Text style={styles.nilaiText}>
-                      {item.nilai_siswa !== null && item.nilai_siswa !== undefined
-                        ? String(item.nilai_siswa)
-                        : '-'}
-                    </Text>
-                  </View>
-                </View>
-              </Animatable.View>
-            ))}
-          </>
-        )}
-      </ScrollView>
+            </View>
+          );
+        }}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#daffcc',
-  },
+  container: { flex: 1, backgroundColor: '#F8F9FA' },
   header: {
+    backgroundColor: '#1E257F',
+    paddingBottom: 14,
+    paddingHorizontal: GOLDEN.space.md,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: 48,
-    paddingHorizontal: 20,
-    paddingBottom: 20,
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#daffcc',
+    gap: GOLDEN.space.sm,
   },
-  backBtn: {
-    padding: 8,
-    marginRight: 12,
-    marginLeft: -8,
-    backgroundColor: '#daffcc',
-    borderRadius: 12,
-  },
-  headerTextContainer: {
-    flex: 1,
-  },
-  headerTitle: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    color: '#111827',
-  },
-  headerSubtitle: {
-    fontSize: 14,
-    color: '#6b7280',
-    marginTop: 2,
-  },
-  contentContainer: {
-    padding: 20,
-    paddingTop: 12,
-  },
-  filterContainer: {
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#daffcc',
-  },
-  filterScroll: {
-    paddingHorizontal: 20,
-    paddingVertical: 12,
+  headerBtn: {
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  filterDivider: {
-    width: 1,
-    height: 22,
-    backgroundColor: '#e5e7eb',
-    marginHorizontal: 8,
-  },
-  semesterChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: '#f3f4f6',
+  headerTextWrap: { flex: 1 },
+  headerTitle: { fontSize: 18, fontWeight: '700', color: '#FFFFFF' },
+  headerSubtitle: { fontSize: 12, color: '#E0E7FF', marginTop: 2 },
+
+  listContent: { padding: GOLDEN.space.md, gap: 10 },
+  topStack: { gap: 12, marginBottom: 4 },
+
+  kpiRow: { flexDirection: 'row', gap: GOLDEN.space.sm },
+  kpiCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
     borderWidth: 1,
-    borderColor: '#e5e7eb',
-    marginRight: 8,
+    borderColor: '#E2E8F0',
+    padding: 13,
   },
-  semesterChipActive: {
+  kpiLabel: { fontSize: GOLDEN.text.xs, fontWeight: '700', color: '#64748B', letterSpacing: 0.5 },
+  kpiValueRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+  kpiValue: {
+    fontSize: GOLDEN.text.md,
+    fontWeight: '800',
+    color: '#1A1818',
+    fontVariant: ['tabular-nums'],
+  },
+  kpiSub: { fontSize: 11.5, color: '#64748B', marginTop: 2 },
+  predikatPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  predikatPillText: { fontSize: 11, fontWeight: '800' },
+
+  filterCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.md,
+    gap: 10,
+  },
+  twoColRow: { flexDirection: 'row', gap: 10 },
+  fieldLabel: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#64748B',
+    marginBottom: 4,
+    letterSpacing: 0.4,
+  },
+  pickerWrap: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
+    overflow: 'hidden',
+  },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
+    paddingHorizontal: 12,
+    minHeight: 42,
+  },
+  searchInput: { flex: 1, paddingVertical: 8, fontSize: 13, color: '#0F172A' },
+  sortRow: { gap: 8, paddingTop: 2 },
+  sortChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: GOLDEN.radius.pill,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  sortChipActive: {
     backgroundColor: '#1E257F',
     borderColor: '#1E257F',
   },
-  semesterChipText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#4b5563',
-  },
-  semesterChipTextActive: {
-    color: '#fff',
-  },
-  filterChip: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: '#daffcc',
-    borderWidth: 1,
-    borderColor: '#e5e7eb',
-    marginRight: 8,
-  },
-  filterChipActive: {
-    backgroundColor: '#2a2c87',
-    borderColor: '#2a2c87',
-  },
-  filterChipText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#6b7280',
-  },
-  filterChipTextActive: {
-    color: '#fff',
-  },
-  summaryCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 18,
-    borderRadius: 18,
-    marginBottom: 14,
-    elevation: 3,
-    shadowColor: '#1E257F',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.18,
-    shadowRadius: 6,
-  },
-  summaryLabel: {
-    color: 'rgba(255,255,255,0.85)',
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.6,
-  },
-  summarySubtext: {
-    color: 'rgba(255,255,255,0.8)',
-    fontSize: 12,
-    marginTop: 4,
-  },
-  summaryValue: {
-    color: '#fff',
-    fontSize: 34,
-    fontWeight: '900',
-  },
-  centerBox: {
-    marginTop: 100,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  sortChipText: { fontSize: 12, fontWeight: '700', color: '#475569' },
+  sortChipTextActive: { color: '#FFFFFF' },
+
+  skeletonStack: { gap: 10 },
+  skeletonCard: { height: 74, borderRadius: GOLDEN.radius.lg, backgroundColor: '#E2E8F0' },
+
   emptyBox: {
-    backgroundColor: '#fff',
-    padding: 30,
-    borderRadius: 24,
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 28,
     alignItems: 'center',
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    marginTop: 20,
   },
-  emptyIconBg: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 20,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#1f2937',
-    marginBottom: 8,
-  },
-  emptyText: {
-    color: '#6b7280',
-    fontSize: 14,
-    textAlign: 'center',
-    lineHeight: 22,
-    marginBottom: 24,
-    paddingHorizontal: 10,
-  },
-  refreshBtn: {
-    backgroundColor: '#daffcc',
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: 12,
-  },
-  refreshBtnText: {
-    color: '#85c226',
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
+  emptyTitle: { fontSize: 15, fontWeight: '700', color: '#1E293B', marginTop: 10 },
+  emptyText: { fontSize: 12.5, color: '#64748B', textAlign: 'center', marginTop: 4 },
+
   card: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fff',
-    padding: 16,
-    borderRadius: 16,
-    marginBottom: 12,
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 13,
+    gap: 12,
   },
   cardIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 12,
-    backgroundColor: '#eef2ff',
+    width: 38,
+    height: 38,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#ECEEFF',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 14,
   },
-  cardContent: {
-    flex: 1,
-    paddingRight: 10,
-  },
-  mapelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  mapelText: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#1f2937',
-    marginBottom: 4,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  jenisText: {
-    fontSize: 13,
-    color: '#6b7280',
-  },
+  cardContent: { flex: 1, gap: 3 },
+  mapelText: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  jenisText: { fontSize: 11.5, color: '#64748B' },
   cbtBadge: {
-    backgroundColor: '#eef2ff',
+    backgroundColor: '#EEF2FF',
     borderWidth: 1,
-    borderColor: '#c7d2fe',
+    borderColor: '#C7D2FE',
     paddingHorizontal: 6,
     paddingVertical: 1,
-    borderRadius: 6,
+    borderRadius: 5,
   },
-  cbtBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#3730a3',
-  },
+  cbtBadgeText: { fontSize: 10, fontWeight: '800', color: '#4338CA' },
   nilaiBadge: {
-    backgroundColor: '#2a2c87',
-    minWidth: 52,
-    alignItems: 'center',
-    paddingHorizontal: 14,
+    minWidth: 46,
+    paddingHorizontal: 10,
     paddingVertical: 8,
-    borderRadius: 12,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
   },
   nilaiText: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 16,
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F172A',
+    fontVariant: ['tabular-nums'],
   },
 });

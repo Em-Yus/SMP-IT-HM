@@ -73,14 +73,14 @@ function RoleSectionCard({
   );
 
   return (
-    <View style={[styles.sectionCard, { borderLeftColor: accentColor }]}>
+    <View style={styles.sectionCard}>
       <TouchableOpacity
         style={styles.sectionHeader}
         onPress={() => setIsOpen((prev) => !prev)}
-        activeOpacity={0.75}
+        activeOpacity={0.8}
       >
-        <View style={[styles.sectionIconBox, { backgroundColor: accentBg }]}>
-          <Icon size={18} color={accentColor} />
+        <View style={[styles.sectionIconBox, { backgroundColor: '#ECEEFF' }]}>
+          <Icon size={18} color="#1E257F" />
         </View>
         <View style={{ flex: 1 }}>
           <View style={styles.sectionTitleRow}>
@@ -88,8 +88,17 @@ function RoleSectionCard({
               {title}
             </Text>
             {badgeText && (
-              <View style={[styles.roleTag, { backgroundColor: accentBg }]}>
-                <Text style={[styles.roleTagText, { color: accentColor }]}>{badgeText}</Text>
+              <View
+                style={[
+                  styles.roleTag,
+                  badgeText === 'Utama'
+                    ? { backgroundColor: '#84D43F' }
+                    : { backgroundColor: '#ECEEFF' },
+                ]}
+              >
+                <Text style={[styles.roleTagText, { color: '#1E257F' }]}>
+                  {badgeText}
+                </Text>
               </View>
             )}
           </View>
@@ -99,7 +108,9 @@ function RoleSectionCard({
             </Text>
           )}
         </View>
-        {isOpen ? <ChevronUp size={18} color="#64748b" /> : <ChevronDown size={18} color="#64748b" />}
+        <View style={styles.chevronBtn}>
+          {isOpen ? <ChevronUp size={18} color="#475569" /> : <ChevronDown size={18} color="#475569" />}
+        </View>
       </TouchableOpacity>
 
       {isOpen && (
@@ -113,7 +124,7 @@ function RoleSectionCard({
                   key={sc.to}
                   style={styles.shortcutBtn}
                   onPress={() => onNavigate(WEB_TO_MOBILE_ROUTE[sc.to])}
-                  activeOpacity={0.75}
+                  activeOpacity={0.8}
                 >
                   <Text style={styles.shortcutText}>{sc.label}</Text>
                   <ArrowUpRight size={12} color="#1E257F" />
@@ -127,12 +138,18 @@ function RoleSectionCard({
   );
 }
 
+function resolveSemanticValueColor(rawColor: string): { value: string; dot: string } {
+  const c = (rawColor || '').toLowerCase();
+  if (c === '#047857' || c === '#0f766e') return { value: '#047857', dot: '#059669' };
+  if (c === '#b45309' || c === '#92400e') return { value: '#92400E', dot: '#D97706' };
+  if (c === '#be123c' || c === '#b91c1c') return { value: '#B91C1C', dot: '#DC2626' };
+  return { value: '#1E257F', dot: '#1E257F' };
+}
+
 function MetricBox({
   label,
   value,
   subtext,
-  bg = '#eef2ff',
-  border = '#c7d2fe',
   textColor = '#1E257F',
   onPress,
 }: {
@@ -145,19 +162,23 @@ function MetricBox({
   onPress?: () => void;
 }) {
   const Wrapper: any = onPress ? TouchableOpacity : View;
+  const sem = resolveSemanticValueColor(textColor);
   return (
     <Wrapper
-      style={[styles.metricBox, { backgroundColor: bg, borderColor: border }]}
+      style={styles.metricBox}
       onPress={onPress}
-      activeOpacity={0.75}
+      activeOpacity={0.8}
     >
       <View style={styles.metricTopRow}>
-        <Text style={[styles.metricLabel, { color: textColor }]} numberOfLines={1}>
-          {label}
-        </Text>
-        {onPress && <ArrowUpRight size={12} color={textColor} />}
+        <View style={styles.metricLabelWrap}>
+          <View style={[styles.metricDot, { backgroundColor: sem.dot }]} />
+          <Text style={styles.metricLabel} numberOfLines={1}>
+            {label}
+          </Text>
+        </View>
+        {onPress && <ArrowUpRight size={13} color="#1E257F" />}
       </View>
-      <Text style={[styles.metricValue, { color: textColor }]} numberOfLines={1} adjustsFontSizeToFit>
+      <Text style={[styles.metricValue, { color: sem.value }]} numberOfLines={1} adjustsFontSizeToFit>
         {value}
       </Text>
       {subtext ? (
@@ -1217,32 +1238,31 @@ export default function RoleDashboardSections({
 
 const styles = StyleSheet.create({
   sectionCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderLeftWidth: 4,
+    borderColor: '#E2E8F0',
     overflow: 'hidden',
     elevation: 2,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
   },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
     paddingVertical: 13,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#F8F9FA',
     borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    borderBottomColor: '#E2E8F0',
     gap: 10,
   },
   sectionIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: 38,
+    height: 38,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1254,23 +1274,33 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 15,
-    fontWeight: 'bold',
-    color: '#1e293b',
+    fontWeight: '700',
+    color: '#1A1818',
   },
   roleTag: {
-    paddingHorizontal: 7,
+    paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 99,
   },
   roleTagText: {
-    fontSize: 9,
-    fontWeight: 'bold',
+    fontSize: 10,
+    fontWeight: '700',
     textTransform: 'uppercase',
   },
   sectionSubtitle: {
     fontSize: 11,
-    color: '#64748b',
+    color: '#475569',
     marginTop: 2,
+  },
+  chevronBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sectionBody: {
     padding: 14,
@@ -1284,9 +1314,11 @@ const styles = StyleSheet.create({
   metricBox: {
     width: '48.5%',
     flexGrow: 1,
-    padding: 11,
+    padding: 12,
     borderRadius: 12,
     borderWidth: 1,
+    backgroundColor: '#FFFFFF',
+    borderColor: '#E2E8F0',
   },
   metricTopRow: {
     flexDirection: 'row',
@@ -1294,20 +1326,32 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 4,
   },
+  metricLabelWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flex: 1,
+  },
+  metricDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
   metricLabel: {
     fontSize: 10,
     fontWeight: '700',
+    color: '#475569',
     textTransform: 'uppercase',
     flex: 1,
   },
   metricValue: {
     fontSize: 18,
-    fontWeight: 'bold',
-    marginTop: 4,
+    fontWeight: '700',
+    marginTop: 6,
   },
   metricSub: {
-    fontSize: 10.5,
-    color: '#64748b',
+    fontSize: 11,
+    color: '#475569',
     marginTop: 3,
   },
   highlightBox: {
@@ -1450,22 +1494,22 @@ const styles = StyleSheet.create({
   tableHeadRow: {
     flexDirection: 'row',
     paddingHorizontal: 12,
-    paddingVertical: 7,
-    backgroundColor: '#ffffff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#f1f5f9',
+    paddingVertical: 9,
+    backgroundColor: '#1E257F',
   },
   th: {
     fontSize: 11,
-    fontWeight: 'bold',
-    color: '#64748b',
+    fontWeight: '700',
+    color: '#FFFFFF',
+    textTransform: 'uppercase',
   },
   tableRow: {
     flexDirection: 'row',
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#f8fafc',
+    borderBottomColor: '#F1F5F9',
   },
   td: {
     fontSize: 12,
@@ -1473,10 +1517,10 @@ const styles = StyleSheet.create({
   tableFootRow: {
     flexDirection: 'row',
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: '#eef2ff',
+    paddingVertical: 9,
+    backgroundColor: '#ECEEFF',
     borderTopWidth: 1,
-    borderTopColor: '#c7d2fe',
+    borderTopColor: '#C7D2FE',
   },
   tf: {
     fontSize: 12,
@@ -1526,28 +1570,27 @@ const styles = StyleSheet.create({
   },
   emptySmallText: {
     fontSize: 12,
-    color: '#94a3b8',
-    fontStyle: 'italic',
+    color: '#475569',
     paddingVertical: 4,
   },
   shortcutRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
-    paddingTop: 4,
+    gap: 8,
+    paddingTop: 8,
     borderTopWidth: 1,
-    borderTopColor: '#f1f5f9',
+    borderTopColor: '#F1F5F9',
   },
   shortcutBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#eef2ff',
+    backgroundColor: '#ECEEFF',
     borderWidth: 1,
-    borderColor: '#c7d2fe',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 99,
+    borderColor: '#C7D2FE',
+    paddingHorizontal: 12,
+    minHeight: 36,
+    borderRadius: 10,
   },
   shortcutText: {
     fontSize: 11,

@@ -14,30 +14,9 @@ export const menusConfig = [
     ]
   },
   {
-    group: "Master Data",
-    items: [
-      { to: "/data-lembaga", label: "Identitas Lembaga" },
-      { to: "/data-siswa", label: "Data Siswa Aktif" },
-      { to: "/data-periodik-siswa", label: "Data Periodik Siswa" },
-      { to: "/siswa-nonaktif", label: "Siswa Nonaktif" },
-      { to: "/data-pegawai", label: "Data Pegawai" },
-      { to: "/pegawai-nonaktif", label: "Pegawai Nonaktif" },
-      { to: "/data-jabatan", label: "Data Jabatan" },
-      { to: "/data-kelas", label: "Data Kelas" },
-      { to: "/data-ruang", label: "Data Ruang" },
-      { to: "/master-jam", label: "Master Jam Pelajaran" },
-      { to: "/master-jam-presensi", label: "Master Jam Presensi Siswa" },
-      { to: "/master-jam-guru", label: "Master Jam Kerja Guru" },
-      { to: "/mata-pelajaran", label: "Mata Pelajaran" },
-      { to: "/data-surat", label: "Data Surat" }
-    ]
-  },
-  {
-    group: "Akademik & Presensi",
+    group: "Akademik & Pembelajaran",
     items: [
       { to: "/jadwal-guru", label: "Jadwal Mengajar" },
-      { to: "/presensi-guru", label: "Presensi Pegawai" },
-      { to: "/qr-presensi-guru", label: "Cetak QR Absensi Guru" },
       { to: "/presensi-siswa", label: "Presensi Siswa" },
       { to: "/tujuan-pembelajaran", label: "Tujuan Pembelajaran" },
       { to: "/kelas-mengaji", label: "Kelas Mengaji" },
@@ -46,6 +25,43 @@ export const menusConfig = [
       { to: "/catatan-wali", label: "Catatan Wali Kelas" },
       { to: "/rapor-guru", label: "Cetak Rapor" },
       { to: "/kartu-sampul-rapor", label: "Kartu Sampul Rapor" }
+    ]
+  },
+  {
+    group: "Ujian CBT & Asesmen",
+    items: [
+      { to: "/ujian/tata-tertib", label: "SOP" },
+      { to: "/ujian/jadwal", label: "Jadwal Ujian" },
+      { to: "/ujian/soal", label: "Paket Soal" },
+      { to: "/ujian/awasi", label: "Awasi Ujian" },
+      { to: "/ujian/nilai", label: "Nilai Hasil Ujian" },
+      { to: "/ujian/remedial", label: "Daftar Remedial" }
+    ]
+  },
+  {
+    group: "Kepegawaian & Presensi",
+    items: [
+      { to: "/presensi-guru", label: "Presensi Pegawai" },
+      { to: "/qr-presensi-guru", label: "Cetak QR Absensi Guru" },
+      { to: "/master-jam-guru", label: "Master Jam Kerja Guru" },
+      { to: "/data-pegawai", label: "Data Pegawai" },
+      { to: "/pegawai-nonaktif", label: "Pegawai Nonaktif" },
+      { to: "/data-jabatan", label: "Data Jabatan" }
+    ]
+  },
+  {
+    group: "Kesiswaan & SPMB",
+    items: [
+      { to: "/data-siswa", label: "Data Siswa Aktif" },
+      { to: "/verval-daposis", label: "VerVal Dapodik Siswa" },
+      { to: "/data-periodik-siswa", label: "Data Periodik Siswa" },
+      { to: "/siswa-nonaktif", label: "Siswa Nonaktif" },
+      { to: "/kartu-siswa", label: "Cetak Kartu Siswa" },
+      { to: "/prestasi", label: "Prestasi Siswa" },
+      { to: "/ekstrakurikuler", label: "Ekstrakurikuler" },
+      { to: "/kokurikuler", label: "Kokurikuler" },
+      { to: "/admin/pendaftaran-spmb", label: "Pendaftaran SPMB" },
+      { to: "/verifikasi-ppdb", label: "Verifikasi PPDB" }
     ]
   },
   {
@@ -61,30 +77,21 @@ export const menusConfig = [
     ]
   },
   {
-    group: "Administrasi & Kesiswaan",
+    group: "Master Data & Surat",
     items: [
+      { to: "/data-lembaga", label: "Identitas Lembaga" },
+      { to: "/data-kelas", label: "Data Kelas" },
+      { to: "/data-ruang", label: "Data Ruang" },
+      { to: "/mata-pelajaran", label: "Mata Pelajaran" },
+      { to: "/master-jam", label: "Master Jam Pelajaran" },
+      { to: "/master-jam-presensi", label: "Master Jam Presensi Siswa" },
+      { to: "/data-surat", label: "Data Surat" },
       { to: "/surat-kepsek", label: "Surat Kepsek" },
-      { to: "/surat-kesiswaan", label: "Surat Kesiswaan" },
-      { to: "/kartu-siswa", label: "Cetak Kartu Siswa" },
-      { to: "/admin/pendaftaran-spmb", label: "Pendaftaran SPMB" },
-      { to: "/verifikasi-ppdb", label: "Verifikasi PPDB" },
-      { to: "/prestasi", label: "Prestasi Siswa" },
-      { to: "/ekstrakurikuler", label: "Ekstrakurikuler" },
-      { to: "/kokurikuler", label: "Kokurikuler" }
+      { to: "/surat-kesiswaan", label: "Surat Kesiswaan" }
     ]
   },
   {
-    group: "Ujian",
-    items: [
-      { to: "/ujian/jadwal", label: "Jadwal Ujian" },
-      { to: "/ujian/tata-tertib", label: "Tata Tertib Ujian" },
-      { to: "/ujian/soal", label: "Soal Ujian" },
-      { to: "/ujian/awasi", label: "Awasi Ujian" },
-      { to: "/ujian/nilai", label: "Nilai Hasil Ujian" }
-    ]
-  },
-  {
-    group: "Portal CMS",
+    group: "Portal & Pengaturan",
     items: [
       { to: "/cms-beranda", label: "Pengaturan Beranda" },
       { to: "/cms-galeri", label: "Galeri Website" },

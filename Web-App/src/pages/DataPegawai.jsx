@@ -602,6 +602,10 @@ export default function DataPegawai() {
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white"
                   >
                     <option value="">-- Pilih Jabatan --</option>
+                    {jabatanForm.jabatan_utama &&
+                      !dataJabatanList.some((j) => j.nama_jabatan === jabatanForm.jabatan_utama) && (
+                        <option value={jabatanForm.jabatan_utama}>{jabatanForm.jabatan_utama}</option>
+                      )}
                     {dataJabatanList.map(j => (
                       <option key={j.id} value={j.nama_jabatan}>{j.nama_jabatan}</option>
                     ))}
@@ -615,6 +619,10 @@ export default function DataPegawai() {
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white"
                   >
                     <option value="">-- Kosong --</option>
+                    {jabatanForm.jabatan_lain_1 &&
+                      !dataJabatanList.some((j) => j.nama_jabatan === jabatanForm.jabatan_lain_1) && (
+                        <option value={jabatanForm.jabatan_lain_1}>{jabatanForm.jabatan_lain_1}</option>
+                      )}
                     {dataJabatanList.map(j => (
                       <option key={j.id} value={j.nama_jabatan}>{j.nama_jabatan}</option>
                     ))}
@@ -628,6 +636,10 @@ export default function DataPegawai() {
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white"
                   >
                     <option value="">-- Kosong --</option>
+                    {jabatanForm.jabatan_lain_2 &&
+                      !dataJabatanList.some((j) => j.nama_jabatan === jabatanForm.jabatan_lain_2) && (
+                        <option value={jabatanForm.jabatan_lain_2}>{jabatanForm.jabatan_lain_2}</option>
+                      )}
                     {dataJabatanList.map(j => (
                       <option key={j.id} value={j.nama_jabatan}>{j.nama_jabatan}</option>
                     ))}
@@ -641,6 +653,10 @@ export default function DataPegawai() {
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white"
                   >
                     <option value="">-- Kosong --</option>
+                    {jabatanForm.jabatan_lain_3 &&
+                      !dataJabatanList.some((j) => j.nama_jabatan === jabatanForm.jabatan_lain_3) && (
+                        <option value={jabatanForm.jabatan_lain_3}>{jabatanForm.jabatan_lain_3}</option>
+                      )}
                     {dataJabatanList.map(j => (
                       <option key={j.id} value={j.nama_jabatan}>{j.nama_jabatan}</option>
                     ))}

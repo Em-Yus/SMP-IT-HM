@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -8,12 +8,13 @@ import {
   DeviceEventEmitter,
   ToastAndroid,
   TouchableOpacity,
-  ActivityIndicator,
   RefreshControl,
   Modal,
+  StatusBar,
+  Animated,
+  Pressable,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Picker } from '@react-native-picker/picker';
@@ -29,6 +30,7 @@ import {
   SlidersHorizontal,
   Briefcase,
   X,
+  RotateCcw,
 } from 'lucide-react-native';
 import {
   getDefaultTahunPelajaran,
@@ -36,10 +38,66 @@ import {
   getDaftarTahunPelajaran,
   fetchRoleDashboardBundle,
   canAccessRoute,
-  WEB_TO_MOBILE_ROUTE,
 } from '../../utils/dashboardHelper';
 import RoleDashboardSections from '../../components/dashboard/RoleDashboardSections';
 import { getSapaanPegawai } from '../../utils/sapaanHelper';
+
+function DashboardGuruSkeleton() {
+  const pulse = useRef(new Animated.Value(0.45)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 700, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0.45, duration: 700, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse]);
+
+  return (
+    <View style={{ gap: 14 }}>
+      {/* Skeleton Kartu Identitas & Periode */}
+      <View style={styles.card}>
+        <Animated.View style={[styles.skelLine, { width: '58%', height: 20, opacity: pulse }]} />
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Animated.View style={[styles.skelPill, { width: 108, opacity: pulse }]} />
+          <Animated.View style={[styles.skelPill, { width: 88, opacity: pulse }]} />
+        </View>
+        <Animated.View style={[styles.skelBlock, { height: 44, opacity: pulse }]} />
+      </View>
+
+      {/* Skeleton Presensi Saya */}
+      <View style={styles.card}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Animated.View style={[styles.skelLine, { width: '48%', height: 15, opacity: pulse }]} />
+          <Animated.View style={[styles.skelPill, { width: 84, opacity: pulse }]} />
+        </View>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Animated.View style={[styles.skelBlock, { flex: 1, height: 68, opacity: pulse }]} />
+          <Animated.View style={[styles.skelBlock, { flex: 1, height: 68, opacity: pulse }]} />
+        </View>
+      </View>
+
+      {/* Skeleton Pengumuman */}
+      <View style={styles.card}>
+        <Animated.View style={[styles.skelLine, { width: '45%', height: 15, opacity: pulse }]} />
+        <Animated.View style={[styles.skelBlock, { height: 56, opacity: pulse }]} />
+        <Animated.View style={[styles.skelBlock, { height: 56, opacity: pulse }]} />
+      </View>
+
+      {/* Skeleton Widget Jabatan */}
+      <View style={styles.card}>
+        <Animated.View style={[styles.skelLine, { width: '52%', height: 16, opacity: pulse }]} />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <Animated.View style={[styles.skelBlock, { width: '48%', height: 74, opacity: pulse }]} />
+          <Animated.View style={[styles.skelBlock, { width: '48%', height: 74, opacity: pulse }]} />
+        </View>
+      </View>
+    </View>
+  );
+}
 
 export default function DashboardGuru() {
   const insets = useSafeAreaInsets();
@@ -54,6 +112,7 @@ export default function DashboardGuru() {
   const [bundle, setBundle] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const checkUnreadNotif = useCallback(async () => {
     try {
@@ -81,6 +140,7 @@ export default function DashboardGuru() {
       const u = targetUser || userData;
       if (!u?.id) return;
       if (!silent) setIsLoading(true);
+      setErrorMsg('');
       try {
         const data = await fetchRoleDashboardBundle(supabase, {
           user: u,
@@ -90,6 +150,7 @@ export default function DashboardGuru() {
         setBundle(data);
       } catch (err) {
         console.error('Gagal memuat Beranda Guru:', err);
+        setErrorMsg('Gagal memuat ringkasan dashboard. Tarik ke bawah atau coba lagi.');
       } finally {
         setIsLoading(false);
         setRefreshing(false);
@@ -170,245 +231,335 @@ export default function DashboardGuru() {
   const myPresensi = bundle?.myPresensiToday || null;
   const pengumuman = bundle?.pengumuman || [];
   const allowedPermissions = bundle?.allowedPermissions || [];
+  const todayLabel = `${getGreeting()} · ${bundle?.todayDayName || 'Hari Ini'}, ${formatDate(new Date().toISOString())}`;
 
   return (
     <View style={styles.container}>
-      <LinearGradient
-        colors={['#1E257F', '#2d37a8']}
-        style={[styles.header, { paddingTop: Math.max(insets.top, 20) + 14 }]}
-      >
-        <View style={styles.headerTopRow}>
-          <View style={{ flex: 1, paddingRight: 12 }}>
-            <Text style={styles.welcomeText}>{getGreeting()},</Text>
-            <Text style={styles.nameText} numberOfLines={1}>
-              {userData?.nama || 'Guru / Pegawai'}
+      <StatusBar barStyle="light-content" backgroundColor="#1E257F" />
+
+      {/* FIXED SOLID HEADER (Standar SKILL.md 4B: Solid #1E257F, Tepi Bawah Lurus, Dinamis Safe Area) */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 10, 44) }]}>
+        <View style={styles.headerRow}>
+          <View style={styles.headerTextWrap}>
+            <Text style={styles.headerTitle} numberOfLines={1}>
+              Dashboard Pegawai
+            </Text>
+            <Text style={styles.headerSubtitle} numberOfLines={1}>
+              {todayLabel}
             </Text>
           </View>
+
           <TouchableOpacity
             style={styles.bellButton}
             onPress={() => router.push('/pengumuman' as any)}
             activeOpacity={0.8}
+            hitSlop={8}
+            accessibilityLabel="Buka pengumuman sekolah"
           >
-            <Bell size={20} color="#ffffff" />
+            <Bell size={20} color="#FFFFFF" />
             {hasUnreadNotif && <View style={styles.bellBadgeDot} />}
           </TouchableOpacity>
         </View>
+      </View>
 
-        {/* Badge Seluruh Jabatan */}
-        <View style={styles.rolesWrap}>
-          {orderedRoles.length > 0 ? (
-            orderedRoles.map((r: any, idx: number) => (
-              <View
-                key={`${r.key}-${idx}`}
-                style={[styles.roleBadge, r.isPrimary && styles.roleBadgePrimary]}
-              >
-                <Text style={[styles.roleText, r.isPrimary && styles.roleTextPrimary]}>
-                  {r.label}
-                </Text>
-              </View>
-            ))
-          ) : (
-            <View style={styles.roleBadge}>
-              <Text style={styles.roleText}>
-                {isLoading ? 'Memuat jabatan...' : 'Pegawai / Guru'}
-              </Text>
-            </View>
-          )}
-        </View>
-
-        {/* Pill Filter Periode Ringkas */}
-        <TouchableOpacity
-          style={styles.periodPill}
-          onPress={() => setIsPeriodModalOpen(true)}
-          activeOpacity={0.85}
-        >
-          <SlidersHorizontal size={13} color="#1E257F" />
-          <Text style={styles.periodPillText}>
-            TP {filterTahun} • Semester {filterSemester}
-          </Text>
-          <Text style={styles.periodPillChange}>Ubah</Text>
-        </TouchableOpacity>
-      </LinearGradient>
-
+      {/* BODY SCROLLABLE */}
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 16) + 84 },
+        ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onPullRefresh} colors={['#1E257F']} />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onPullRefresh}
+            colors={['#1E257F']}
+            tintColor="#1E257F"
+          />
         }
       >
-        {/* 1. STATUS PRESENSI SAYA HARI INI */}
-        <View style={styles.commonCard}>
-          <View style={styles.commonHeaderRow}>
-            <View style={styles.commonTitleLeft}>
-              <Clock size={17} color="#1E257F" />
-              <Text style={styles.commonCardTitle}>Presensi Saya Hari Ini</Text>
+        {/* ERROR STATE */}
+        {errorMsg ? (
+          <View style={styles.errorCard}>
+            <View style={styles.errorTextRow}>
+              <AlertCircle size={18} color="#B91C1C" />
+              <Text style={styles.errorText}>{errorMsg}</Text>
             </View>
-            <View
-              style={[
-                styles.statusPill,
-                myPresensi ? styles.statusPillOk : styles.statusPillWarn,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.statusPillText,
-                  myPresensi ? { color: '#047857' } : { color: '#b45309' },
-                ]}
-              >
-                {myPresensi ? myPresensi.status || 'Tercatat' : 'Belum Presensi'}
-              </Text>
-            </View>
-          </View>
-
-          {myPresensi ? (
-            <View style={styles.presensiGrid}>
-              <View style={[styles.presensiBox, { backgroundColor: '#ecfdf5', borderColor: '#a7f3d0' }]}>
-                <View style={styles.presensiLabelRow}>
-                  <CheckCircle2 size={13} color="#047857" />
-                  <Text style={[styles.presensiLabel, { color: '#047857' }]}>Jam Datang</Text>
-                </View>
-                <Text style={[styles.presensiTime, { color: '#065f46' }]}>
-                  {myPresensi.waktu_datang ? String(myPresensi.waktu_datang).slice(0, 5) : '-'}
-                </Text>
-              </View>
-              <View style={[styles.presensiBox, { backgroundColor: '#eff6ff', borderColor: '#bfdbfe' }]}>
-                <View style={styles.presensiLabelRow}>
-                  <Calendar size={13} color="#1d4ed8" />
-                  <Text style={[styles.presensiLabel, { color: '#1d4ed8' }]}>Jam Pulang</Text>
-                </View>
-                <Text style={[styles.presensiTime, { color: '#1e3a8a' }]}>
-                  {myPresensi.waktu_pulang ? String(myPresensi.waktu_pulang).slice(0, 5) : 'Belum'}
-                </Text>
-              </View>
-            </View>
-          ) : (
-            <View style={styles.presensiWarnBox}>
-              <AlertCircle size={16} color="#d97706" />
-              <Text style={styles.presensiWarnText}>
-                {getSapaanPegawai()} belum tercatat melakukan presensi pegawai hari ini.
-              </Text>
-            </View>
-          )}
-
-          {canAccessRoute(allowedPermissions, '/presensi-guru') && (
             <TouchableOpacity
-              style={styles.commonActionBtn}
-              onPress={() => router.push('/(guru-tabs)/presensi' as any)}
+              style={styles.retryBtn}
+              onPress={() => loadDashboard(userData)}
               activeOpacity={0.8}
             >
-              <Text style={styles.commonActionBtnText}>Buka Presensi Pegawai</Text>
-              <ArrowUpRight size={14} color="#1E257F" />
+              <RotateCcw size={13} color="#FFFFFF" />
+              <Text style={styles.retryBtnText}>Coba Lagi</Text>
             </TouchableOpacity>
-          )}
-        </View>
-
-        {/* 2. PENGUMUMAN SEKOLAH TERBARU (3 ITEM) */}
-        <View style={styles.commonCard}>
-          <View style={styles.commonHeaderRow}>
-            <View style={styles.commonTitleLeft}>
-              <Megaphone size={17} color="#1E257F" />
-              <Text style={styles.commonCardTitle}>Pengumuman Sekolah</Text>
-            </View>
-            {canAccessRoute(allowedPermissions, '/cms-pengumuman') && (
-              <TouchableOpacity
-                onPress={() => router.push('/pengumuman' as any)}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}
-              >
-                <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#1E257F' }}>Kelola</Text>
-                <ArrowUpRight size={13} color="#1E257F" />
-              </TouchableOpacity>
-            )}
           </View>
+        ) : null}
 
-          {pengumuman.length === 0 ? (
-            <Text style={styles.emptyPengumuman}>Belum ada pengumuman aktif untuk guru.</Text>
-          ) : (
-            <View style={{ gap: 8 }}>
-              {pengumuman.map((item: any) => (
-                <View key={item.id} style={styles.pengumumanItem}>
-                  <View style={styles.pengumumanTopRow}>
-                    <Text style={styles.pengumumanTitle} numberOfLines={1}>
-                      {item.judul}
-                    </Text>
-                    <Text style={styles.pengumumanDate}>{formatDate(item.created_at)}</Text>
+        {isLoading && !bundle ? (
+          <DashboardGuruSkeleton />
+        ) : (
+          <>
+            {/* KARTU IDENTITAS PEGAWAI & FILTER PERIODE (Di dalam Body, bukan Header) */}
+            <View style={styles.identityCard}>
+              <Text style={styles.identityCaption}>Identitas &amp; Periode Aktif</Text>
+              <Text style={styles.identityName} numberOfLines={2}>
+                {userData?.nama || 'Guru / Pegawai'}
+              </Text>
+
+              <View style={styles.rolesWrap}>
+                {orderedRoles.length > 0 ? (
+                  orderedRoles.map((r: any, idx: number) => (
+                    <View
+                      key={`${r.key}-${idx}`}
+                      style={[styles.roleBadge, r.isPrimary && styles.roleBadgePrimary]}
+                    >
+                      <Text style={[styles.roleText, r.isPrimary && styles.roleTextPrimary]}>
+                        {r.label}
+                      </Text>
+                    </View>
+                  ))
+                ) : (
+                  <View style={styles.roleBadge}>
+                    <Text style={styles.roleText}>Belum ada jabatan ditetapkan</Text>
                   </View>
-                  <Text style={styles.pengumumanBody} numberOfLines={2}>
-                    {item.isi}
+                )}
+              </View>
+
+              <TouchableOpacity
+                style={styles.periodSelector}
+                onPress={() => setIsPeriodModalOpen(true)}
+                activeOpacity={0.8}
+              >
+                <SlidersHorizontal size={15} color="#1E257F" />
+                <Text style={styles.periodSelectorText} numberOfLines={1}>
+                  TP {filterTahun} · Semester {filterSemester}
+                </Text>
+                <View style={styles.periodChangePill}>
+                  <Text style={styles.periodChangeText}>Ubah</Text>
+                </View>
+              </TouchableOpacity>
+            </View>
+
+            {/* 1. STATUS PRESENSI SAYA HARI INI */}
+            <View style={styles.card}>
+              <View style={styles.cardHeaderRow}>
+                <View style={styles.cardTitleLeft}>
+                  <Clock size={17} color="#1E257F" />
+                  <Text style={styles.cardTitle}>Presensi Saya Hari Ini</Text>
+                </View>
+                <View
+                  style={[
+                    styles.statusPill,
+                    myPresensi ? styles.statusPillOk : styles.statusPillWarn,
+                  ]}
+                >
+                  {myPresensi ? (
+                    <CheckCircle2 size={12} color="#047857" />
+                  ) : (
+                    <AlertCircle size={12} color="#92400E" />
+                  )}
+                  <Text
+                    style={[
+                      styles.statusPillText,
+                      myPresensi ? { color: '#047857' } : { color: '#92400E' },
+                    ]}
+                  >
+                    {myPresensi ? myPresensi.status || 'Tercatat' : 'Belum Presensi'}
                   </Text>
                 </View>
-              ))}
+              </View>
+
+              {myPresensi ? (
+                <View style={styles.presensiGrid}>
+                  <View style={[styles.presensiBox, { backgroundColor: '#F8F9FA', borderColor: '#E2E8F0' }]}>
+                    <View style={styles.presensiLabelRow}>
+                      <CheckCircle2 size={13} color="#047857" />
+                      <Text style={[styles.presensiLabel, { color: '#475569' }]}>Jam Datang</Text>
+                    </View>
+                    <Text style={[styles.presensiTime, { color: '#047857' }]}>
+                      {myPresensi.waktu_datang ? String(myPresensi.waktu_datang).slice(0, 5) : '-'}
+                    </Text>
+                  </View>
+                  <View style={[styles.presensiBox, { backgroundColor: '#F8F9FA', borderColor: '#E2E8F0' }]}>
+                    <View style={styles.presensiLabelRow}>
+                      <Calendar size={13} color="#1E257F" />
+                      <Text style={[styles.presensiLabel, { color: '#475569' }]}>Jam Pulang</Text>
+                    </View>
+                    <Text style={[styles.presensiTime, { color: '#1E257F' }]}>
+                      {myPresensi.waktu_pulang ? String(myPresensi.waktu_pulang).slice(0, 5) : 'Belum'}
+                    </Text>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.presensiWarnBox}>
+                  <AlertCircle size={16} color="#92400E" />
+                  <Text style={styles.presensiWarnText}>
+                    {getSapaanPegawai()} belum tercatat melakukan presensi pegawai hari ini.
+                  </Text>
+                </View>
+              )}
+
+              {canAccessRoute(allowedPermissions, '/presensi-guru') && (
+                <TouchableOpacity
+                  style={styles.cardActionBtn}
+                  onPress={() => router.push('/(guru-tabs)/presensi' as any)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.cardActionBtnText}>Buka Presensi Pegawai</Text>
+                  <ArrowUpRight size={14} color="#1E257F" />
+                </TouchableOpacity>
+              )}
             </View>
-          )}
-        </View>
 
-        {/* 3. TUMPUKAN WIDGET PER JABATAN */}
-        {isLoading && !bundle ? (
-          <View style={styles.loadingCard}>
-            <ActivityIndicator size="large" color="#1E257F" />
-            <Text style={styles.loadingText}>Memuat dashboard jabatan {getSapaanPegawai()}...</Text>
-          </View>
-        ) : orderedRoles.length > 0 ? (
-          <RoleDashboardSections
-            orderedRoles={orderedRoles}
-            rolesData={bundle?.rolesData || {}}
-            classBreakdown={bundle?.classBreakdown || []}
-            totalSiswaSummary={bundle?.totalSiswaSummary}
-            allowedPermissions={allowedPermissions}
-            tahunAjaran={filterTahun}
-            semester={filterSemester}
-            onNavigate={(mobileRoute) => router.push(mobileRoute as any)}
-          />
-        ) : (
-          <View style={styles.loadingCard}>
-            <Briefcase size={30} color="#94a3b8" />
-            <Text style={{ fontSize: 14, fontWeight: 'bold', color: '#334155', marginTop: 6 }}>
-              Jabatan Belum Ditetapkan
-            </Text>
-            <Text style={{ fontSize: 12, color: '#64748b', textAlign: 'center' }}>
-              Hubungi Operator Sekolah untuk menetapkan jabatan {getSapaanPegawai()} agar ringkasan dashboard muncul.
-            </Text>
-          </View>
+            {/* 2. PENGUMUMAN SEKOLAH TERBARU */}
+            <View style={styles.card}>
+              <View style={styles.cardHeaderRow}>
+                <View style={styles.cardTitleLeft}>
+                  <Megaphone size={17} color="#1E257F" />
+                  <Text style={styles.cardTitle}>Pengumuman Sekolah</Text>
+                </View>
+                {canAccessRoute(allowedPermissions, '/cms-pengumuman') && (
+                  <TouchableOpacity
+                    onPress={() => router.push('/pengumuman' as any)}
+                    style={styles.headerLinkBtn}
+                    activeOpacity={0.75}
+                    hitSlop={8}
+                  >
+                    <Text style={styles.headerLinkText}>Kelola</Text>
+                    <ArrowUpRight size={13} color="#1E257F" />
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              {pengumuman.length === 0 ? (
+                <View style={styles.emptyCardInner}>
+                  <Megaphone size={22} color="#94A3B8" />
+                  <Text style={styles.emptyCardTitle}>Belum ada pengumuman aktif</Text>
+                  <Text style={styles.emptyCardSub}>
+                    Pengumuman sekolah terbaru untuk guru akan muncul di sini.
+                  </Text>
+                </View>
+              ) : (
+                <View>
+                  {pengumuman.map((item: any, idx: number) => (
+                    <View
+                      key={item.id}
+                      style={[
+                        styles.pengumumanRow,
+                        idx > 0 && styles.pengumumanRowDivider,
+                      ]}
+                    >
+                      <View style={styles.pengumumanTopRow}>
+                        <Text style={styles.pengumumanTitle} numberOfLines={2}>
+                          {item.judul}
+                        </Text>
+                        <View style={styles.pengumumanDatePill}>
+                          <Text style={styles.pengumumanDate}>{formatDate(item.created_at)}</Text>
+                        </View>
+                      </View>
+                      <Text style={styles.pengumumanBody} numberOfLines={2}>
+                        {item.isi}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+
+            {/* 3. TUMPUKAN WIDGET PER JABATAN */}
+            {orderedRoles.length > 0 ? (
+              <RoleDashboardSections
+                orderedRoles={orderedRoles}
+                rolesData={bundle?.rolesData || {}}
+                classBreakdown={bundle?.classBreakdown || []}
+                totalSiswaSummary={bundle?.totalSiswaSummary}
+                allowedPermissions={allowedPermissions}
+                tahunAjaran={filterTahun}
+                semester={filterSemester}
+                onNavigate={(mobileRoute) => router.push(mobileRoute as any)}
+              />
+            ) : (
+              <View style={styles.emptyRoleCard}>
+                <View style={styles.emptyRoleIcon}>
+                  <Briefcase size={24} color="#1E257F" />
+                </View>
+                <Text style={styles.emptyRoleTitle}>Jabatan Belum Ditetapkan</Text>
+                <Text style={styles.emptyRoleSub}>
+                  Hubungi Operator Sekolah untuk menetapkan jabatan {getSapaanPegawai()} agar ringkasan dashboard muncul.
+                </Text>
+              </View>
+            )}
+          </>
         )}
-
-        <View style={{ height: 110 }} />
       </ScrollView>
 
-      {/* MODAL FILTER PERIODE TP & SEMESTER */}
-      <Modal visible={isPeriodModalOpen} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Pilih Periode Dashboard</Text>
-              <TouchableOpacity onPress={() => setIsPeriodModalOpen(false)}>
-                <X size={22} color="#64748b" />
+      {/* BOTTOM SHEET FILTER PERIODE (Standar SKILL.md 4H) */}
+      <Modal
+        visible={isPeriodModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setIsPeriodModalOpen(false)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setIsPeriodModalOpen(false)}
+          />
+          <View style={styles.sheetContainer}>
+            {/* Header Tetap */}
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Pilih Periode Dashboard</Text>
+              <TouchableOpacity
+                onPress={() => setIsPeriodModalOpen(false)}
+                style={styles.sheetCloseBtn}
+                activeOpacity={0.75}
+                hitSlop={8}
+                accessibilityLabel="Tutup pilihan periode"
+              >
+                <X size={20} color="#475569" />
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.modalLabel}>Tahun Pelajaran</Text>
-            <View style={styles.pickerBox}>
-              <Picker selectedValue={filterTahun} onValueChange={setFilterTahun}>
-                {tahunOptions.map((tp) => (
-                  <Picker.Item key={tp} label={tp} value={tp} />
-                ))}
-              </Picker>
-            </View>
-
-            <Text style={styles.modalLabel}>Semester</Text>
-            <View style={styles.pickerBox}>
-              <Picker selectedValue={filterSemester} onValueChange={setFilterSemester}>
-                <Picker.Item label="Semester Ganjil" value="Ganjil" />
-                <Picker.Item label="Semester Genap" value="Genap" />
-              </Picker>
-            </View>
-
-            <TouchableOpacity
-              style={styles.modalDoneBtn}
-              onPress={() => setIsPeriodModalOpen(false)}
-              activeOpacity={0.85}
+            {/* Body Scrollable */}
+            <ScrollView
+              style={styles.sheetBody}
+              contentContainerStyle={{ paddingBottom: 8 }}
+              keyboardShouldPersistTaps="handled"
             >
-              <Text style={styles.modalDoneText}>Terapkan Periode</Text>
-            </TouchableOpacity>
+              <Text style={styles.modalLabel}>Tahun Pelajaran</Text>
+              <View style={styles.pickerBox}>
+                <Picker selectedValue={filterTahun} onValueChange={setFilterTahun}>
+                  {tahunOptions.map((tp) => (
+                    <Picker.Item key={tp} label={`TP ${tp}`} value={tp} />
+                  ))}
+                </Picker>
+              </View>
+
+              <Text style={styles.modalLabel}>Semester</Text>
+              <View style={styles.pickerBox}>
+                <Picker selectedValue={filterSemester} onValueChange={setFilterSemester}>
+                  <Picker.Item label="Semester Ganjil" value="Ganjil" />
+                  <Picker.Item label="Semester Genap" value="Genap" />
+                </Picker>
+              </View>
+            </ScrollView>
+
+            {/* Footer Tetap dengan Safe Area Bawah */}
+            <View
+              style={[
+                styles.sheetFooter,
+                { paddingBottom: Math.max(insets.bottom, 16) },
+              ]}
+            >
+              <TouchableOpacity
+                style={styles.sheetDoneBtn}
+                onPress={() => setIsPeriodModalOpen(false)}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.sheetDoneText}>Terapkan Periode</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
@@ -417,32 +568,40 @@ export default function DashboardGuru() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f3f4f6' },
+  container: { flex: 1, backgroundColor: '#F8F9FA' },
   header: {
-    paddingBottom: 26,
-    paddingHorizontal: 20,
-    borderBottomLeftRadius: 28,
-    borderBottomRightRadius: 28,
-    elevation: 6,
-    shadowColor: '#1E257F',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.28,
-    shadowRadius: 8,
+    backgroundColor: '#1E257F',
+    paddingBottom: 14,
+    paddingHorizontal: 16,
   },
-  headerTopRow: {
+  headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 12,
   },
-  welcomeText: { color: '#c7d2fe', fontSize: 13, fontWeight: '600' },
-  nameText: { color: '#ffffff', fontSize: 22, fontWeight: 'bold', marginTop: 2 },
+  headerTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  headerTitle: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  headerSubtitle: {
+    color: '#E0E7FF',
+    fontSize: 12,
+    marginTop: 2,
+  },
   bellButton: {
     width: 40,
     height: 40,
-    borderRadius: 20,
+    borderRadius: 12,
     backgroundColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
   },
   bellBadgeDot: {
     position: 'absolute',
@@ -451,16 +610,47 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#ef4444',
+    backgroundColor: '#84D43F',
+  },
+
+  scrollContent: {
+    padding: 16,
+    gap: 14,
+  },
+
+  identityCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+    gap: 10,
+  },
+  identityCaption: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#475569',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  identityName: {
+    fontSize: 19,
+    fontWeight: '700',
+    color: '#1E257F',
+    marginTop: -4,
   },
   rolesWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
-    marginTop: 12,
   },
   roleBadge: {
-    backgroundColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: '#ECEEFF',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 99,
@@ -468,167 +658,294 @@ const styles = StyleSheet.create({
   roleBadgePrimary: {
     backgroundColor: '#84D43F',
   },
-  roleText: { color: '#e0e7ff', fontSize: 11, fontWeight: '700' },
+  roleText: { color: '#1E257F', fontSize: 11, fontWeight: '700' },
   roleTextPrimary: { color: '#1E257F' },
-  periodPill: {
-    marginTop: 14,
-    backgroundColor: '#ffffff',
+  periodSelector: {
+    marginTop: 2,
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 9,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  periodPillText: { flex: 1, fontSize: 12, fontWeight: 'bold', color: '#1E257F' },
-  periodPillChange: {
-    fontSize: 11,
-    fontWeight: 'bold',
-    color: '#1E257F',
-    backgroundColor: '#eef2ff',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+  periodSelectorText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1A1818',
+  },
+  periodChangePill: {
+    backgroundColor: '#ECEEFF',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: 8,
   },
-
-  scrollContent: {
-    padding: 16,
-    gap: 14,
+  periodChangeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#1E257F',
   },
-  commonCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 18,
+
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
     padding: 15,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#E2E8F0',
     gap: 12,
-    elevation: 1,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
   },
-  commonHeaderRow: {
+  cardHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
-  commonTitleLeft: {
+  cardTitleLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flex: 1,
   },
-  commonCardTitle: {
+  cardTitle: {
     fontSize: 14,
-    fontWeight: 'bold',
-    color: '#1e293b',
+    fontWeight: '700',
+    color: '#1A1818',
   },
+  headerLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    minHeight: 32,
+    paddingHorizontal: 4,
+  },
+  headerLinkText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1E257F',
+  },
+
   statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 9,
-    paddingVertical: 3,
+    paddingVertical: 4,
     borderRadius: 99,
     borderWidth: 1,
   },
-  statusPillOk: { backgroundColor: '#ecfdf5', borderColor: '#a7f3d0' },
-  statusPillWarn: { backgroundColor: '#fffbeb', borderColor: '#fde68a' },
-  statusPillText: { fontSize: 11, fontWeight: 'bold' },
+  statusPillOk: { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' },
+  statusPillWarn: { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' },
+  statusPillText: { fontSize: 11, fontWeight: '700' },
   presensiGrid: { flexDirection: 'row', gap: 10 },
   presensiBox: {
     flex: 1,
-    padding: 10,
+    padding: 12,
     borderRadius: 12,
     borderWidth: 1,
   },
   presensiLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  presensiLabel: { fontSize: 11, fontWeight: '600' },
-  presensiTime: { fontSize: 18, fontWeight: 'bold', marginTop: 4 },
+  presensiLabel: { fontSize: 11, fontWeight: '700' },
+  presensiTime: { fontSize: 19, fontWeight: '700', marginTop: 4 },
   presensiWarnBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#fffbeb',
+    backgroundColor: '#FFFBEB',
     borderWidth: 1,
-    borderColor: '#fde68a',
+    borderColor: '#FDE68A',
     borderRadius: 12,
-    padding: 10,
+    padding: 12,
   },
-  presensiWarnText: { flex: 1, fontSize: 12, color: '#92400e' },
-  commonActionBtn: {
-    backgroundColor: '#eef2ff',
-    paddingVertical: 9,
-    borderRadius: 10,
+  presensiWarnText: { flex: 1, fontSize: 12, color: '#92400E', lineHeight: 18 },
+  cardActionBtn: {
+    backgroundColor: '#ECEEFF',
+    minHeight: 42,
+    borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
-  commonActionBtnText: { fontSize: 12, fontWeight: 'bold', color: '#1E257F' },
+  cardActionBtnText: { fontSize: 12, fontWeight: '700', color: '#1E257F' },
 
-  emptyPengumuman: {
+  emptyCardInner: {
+    backgroundColor: '#F8F9FA',
+    borderRadius: 12,
+    paddingVertical: 18,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    gap: 4,
+  },
+  emptyCardTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#334155',
+    marginTop: 2,
+  },
+  emptyCardSub: {
     fontSize: 12,
-    color: '#94a3b8',
-    fontStyle: 'italic',
+    color: '#475569',
     textAlign: 'center',
+  },
+
+  pengumumanRow: {
     paddingVertical: 10,
   },
-  pengumumanItem: {
-    backgroundColor: '#f8fafc',
-    borderRadius: 12,
-    padding: 11,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
+  pengumumanRowDivider: {
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
   },
   pengumumanTopRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: 8,
   },
-  pengumumanTitle: { flex: 1, fontSize: 13, fontWeight: 'bold', color: '#1E257F' },
-  pengumumanDate: { fontSize: 10, fontWeight: '600', color: '#64748b' },
-  pengumumanBody: { fontSize: 12, color: '#475569', marginTop: 4, lineHeight: 17 },
+  pengumumanTitle: { flex: 1, fontSize: 13, fontWeight: '700', color: '#1E257F', lineHeight: 18 },
+  pengumumanDatePill: {
+    backgroundColor: '#ECEEFF',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 99,
+  },
+  pengumumanDate: { fontSize: 10, fontWeight: '700', color: '#1E257F' },
+  pengumumanBody: { fontSize: 12, color: '#475569', marginTop: 4, lineHeight: 18 },
 
-  loadingCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 18,
-    padding: 32,
+  emptyRoleCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 24,
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#E2E8F0',
   },
-  loadingText: { fontSize: 12, color: '#64748b', fontWeight: '600' },
-
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+  emptyRoleIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: '#ECEEFF',
+    alignItems: 'center',
     justifyContent: 'center',
-    padding: 20,
+    marginBottom: 4,
   },
-  modalBox: {
-    backgroundColor: '#ffffff',
-    borderRadius: 20,
-    padding: 18,
+  emptyRoleTitle: { fontSize: 14, fontWeight: '700', color: '#1A1818' },
+  emptyRoleSub: { fontSize: 12, color: '#475569', textAlign: 'center', lineHeight: 18 },
+
+  errorCard: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 16,
+    padding: 14,
+    gap: 10,
   },
-  modalHeader: {
+  errorTextRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#991B1B',
+    lineHeight: 18,
+  },
+  retryBtn: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#B91C1C',
+    paddingHorizontal: 14,
+    minHeight: 38,
+    borderRadius: 10,
+  },
+  retryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+
+  skelLine: {
+    backgroundColor: '#E2E8F0',
+    borderRadius: 8,
+  },
+  skelPill: {
+    height: 24,
+    backgroundColor: '#E2E8F0',
+    borderRadius: 99,
+  },
+  skelBlock: {
+    backgroundColor: '#E2E8F0',
+    borderRadius: 12,
+  },
+
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+    justifyContent: 'flex-end',
+  },
+  sheetContainer: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    maxHeight: '90%',
+    overflow: 'hidden',
+  },
+  sheetHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 14,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
   },
-  modalTitle: { fontSize: 16, fontWeight: 'bold', color: '#1E257F' },
-  modalLabel: { fontSize: 12, fontWeight: 'bold', color: '#475569', marginBottom: 4 },
-  pickerBox: {
-    backgroundColor: '#f8fafc',
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 12,
-    marginBottom: 12,
-    overflow: 'hidden',
-  },
-  modalDoneBtn: {
-    backgroundColor: '#1E257F',
-    paddingVertical: 13,
+  sheetTitle: { fontSize: 16, fontWeight: '700', color: '#1E257F' },
+  sheetCloseBtn: {
+    width: 40,
+    height: 40,
     borderRadius: 12,
     alignItems: 'center',
-    marginTop: 4,
+    justifyContent: 'center',
+    backgroundColor: '#F8F9FA',
   },
-  modalDoneText: { color: '#ffffff', fontSize: 14, fontWeight: 'bold' },
+  sheetBody: {
+    paddingHorizontal: 18,
+    paddingTop: 14,
+  },
+  modalLabel: { fontSize: 12, fontWeight: '700', color: '#334155', marginBottom: 6 },
+  pickerBox: {
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    marginBottom: 14,
+    overflow: 'hidden',
+  },
+  sheetFooter: {
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+  },
+  sheetDoneBtn: {
+    backgroundColor: '#1E257F',
+    minHeight: 46,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetDoneText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
 });

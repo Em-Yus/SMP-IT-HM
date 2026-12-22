@@ -1169,17 +1169,23 @@ export default function CbtJadwalUjian() {
 
   const handlePrintRekap = async () => {
     try {
-      const [lembagaRes, panitiaRes, sopRes, guruRes] = await Promise.all([
+      const [lembagaRes, panitiaRes, sopRes, guruRes, ruangRes, baRes] = await Promise.all([
         supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
         supabase.from('cbt_struktur_panitia').select('*').order('id', { ascending: false }).limit(1).maybeSingle(),
         supabase.from('cbt_sop_persetujuan').select('*').order('created_at', { ascending: false }).limit(1).maybeSingle(),
         supabase.from('data_guru').select('id, nama, nip').is('tanggal_keluar', null),
+        supabase.from('data_ruang').select('id, kode_ruang, nama_ruang').order('kode_ruang', { ascending: true }),
+        supabase
+          .from('cbt_berita_acara')
+          .select('jadwal_id, ruang_id, pengawas_guru_id, data_guru(id, nama, tanggal_keluar), data_ruang(id, kode_ruang, nama_ruang)'),
       ]);
 
       const lembaga = lembagaRes.data || {};
       const sop = sopRes.data || activeSop || {};
       const panitia = panitiaRes.data || activePanitia || {};
       const allGuru = guruRes.data || [];
+      const allRuang = ruangRes.data || [];
+      const allBa = baRes.data || [];
 
       let ketuaNama = 'Ketua Panitia';
       let ketuaNip = '-';
@@ -1198,6 +1204,41 @@ export default function CbtJadwalUjian() {
         return (a.tanggal_ujian || '').localeCompare(b.tanggal_ujian || '') || (a.jam_mulai || '').localeCompare(b.jam_mulai || '');
       });
 
+      const jadwalIdSet = new Set(sorted.map((j) => Number(j.id)));
+      const pengawasByJadwalRuang = {};
+      const usedRuangIds = new Set();
+      allBa.forEach((item) => {
+        if (!item.jadwal_id || !item.ruang_id || !jadwalIdSet.has(Number(item.jadwal_id))) return;
+        if (item.data_guru?.tanggal_keluar) return;
+        usedRuangIds.add(Number(item.ruang_id));
+        const jKey = Number(item.jadwal_id);
+        if (!pengawasByJadwalRuang[jKey]) pengawasByJadwalRuang[jKey] = {};
+        if (item.data_guru?.nama) {
+          pengawasByJadwalRuang[jKey][Number(item.ruang_id)] = item.data_guru.nama;
+        }
+      });
+
+      const ruangCols = (
+        usedRuangIds.size > 0
+          ? allRuang.filter((r) => usedRuangIds.has(Number(r.id)))
+          : allRuang.filter((r) => {
+              const nr = String(r.nama_ruang || '').trim().toLowerCase();
+              return nr !== 'kantor' && nr !== 'teras' && nr !== 'teras kantor';
+            })
+      ).sort((a, b) =>
+        String(a.kode_ruang || a.nama_ruang || '').localeCompare(
+          String(b.kode_ruang || b.nama_ruang || ''),
+          'id',
+          { numeric: true }
+        )
+      );
+
+      const formatRoomColTitle = (r) => {
+        const nama = String(r.nama_ruang || '-').trim();
+        const kode = String(r.kode_ruang || '').trim();
+        return kode ? `${nama} (${kode})` : nama;
+      };
+
       const formatDateIndo = (dateStr) => {
         if (!dateStr) return '-';
         const d = new Date(dateStr);
@@ -1206,27 +1247,48 @@ export default function CbtJadwalUjian() {
         return `${days[d.getDay()]}, ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
       };
 
-      const rowsHtml = sorted.map((j, idx) => `
-        <tr style="height:32px; ${idx % 2 === 1 ? 'background-color:#f9fafb;' : ''}">
+      const totalCols = 6 + Math.max(ruangCols.length, 1);
+
+      const rowsHtml = sorted
+        .map((j, idx) => {
+          const ruangCells =
+            ruangCols.length > 0
+              ? ruangCols
+                  .map((r) => {
+                    const namaPengawas = pengawasByJadwalRuang[Number(j.id)]?.[Number(r.id)] || '-';
+                    return `<td style="border:1px solid #000; padding:3px 5px; text-align:center; font-size:8.5pt;">${namaPengawas}</td>`;
+                  })
+                  .join('')
+              : `<td style="border:1px solid #000; padding:3px 5px; text-align:center; font-size:8.5pt;">${j.pengawas?.nama || '-'}</td>`;
+          return `
+        <tr style="height:28px; ${idx % 2 === 1 ? 'background-color:#f9fafb;' : ''}">
           <td style="border:1px solid #000; text-align:center; font-weight:bold;">${idx + 1}</td>
-          <td style="border:1px solid #000; padding:0 8px; font-weight:600;">${formatDateIndo(j.tanggal_ujian)}</td>
-          <td style="border:1px solid #000; text-align:center; font-family:monospace;">${j.jam_mulai?.substring(0, 5)} - ${j.jam_selesai?.substring(0, 5)}</td>
+          <td style="border:1px solid #000; padding:3px 6px; font-weight:600; white-space:nowrap;">${formatDateIndo(j.tanggal_ujian)}</td>
+          <td style="border:1px solid #000; text-align:center; font-family:monospace; white-space:nowrap;">${j.jam_mulai?.substring(0, 5)} - ${j.jam_selesai?.substring(0, 5)}</td>
           <td style="border:1px solid #000; text-align:center;">${j.durasi_menit}m</td>
           <td style="border:1px solid #000; text-align:center; font-weight:bold;">${j.jenis_ujian || 'CBT'}</td>
-          <td style="border:1px solid #000; padding:0 8px; font-weight:700;">${j.data_mapel?.nama_mapel || j.nama_ujian}</td>
+          <td style="border:1px solid #000; padding:3px 6px; font-weight:700;">${j.data_mapel?.nama_mapel || j.nama_ujian}</td>
+          ${ruangCells}
         </tr>
-      `).join('');
+      `;
+        })
+        .join('');
 
       let ttdKetuaHtml = '';
       if (sop?.tanda_tangan_ketua) {
         if (sop.tanda_tangan_ketua.startsWith('<svg')) {
-          ttdKetuaHtml = `<div style="height:65px; display:flex; align-items:center; justify-content:center;">${sop.tanda_tangan_ketua}</div>`;
+          ttdKetuaHtml = `<div style="height:60px; display:flex; align-items:center; justify-content:center;">${sop.tanda_tangan_ketua}</div>`;
         } else {
-          ttdKetuaHtml = `<img src="${sop.tanda_tangan_ketua}" style="max-height:65px; max-width:160px; object-fit:contain;" />`;
+          ttdKetuaHtml = `<img src="${sop.tanda_tangan_ketua}" style="max-height:60px; max-width:160px; object-fit:contain;" />`;
         }
       } else {
-        ttdKetuaHtml = '<div style="height:65px;"></div>';
+        ttdKetuaHtml = '<div style="height:60px;"></div>';
       }
+
+      const ruangSubHeaders =
+        ruangCols.length > 0
+          ? ruangCols.map((r) => `<th style="font-size:8.5pt;">${formatRoomColTitle(r)}</th>`).join('')
+          : `<th style="font-size:8.5pt;">Pengawas</th>`;
 
       const printHtml = `
         <!DOCTYPE html>
@@ -1235,26 +1297,26 @@ export default function CbtJadwalUjian() {
           <meta charset="utf-8" />
           <title>Jadwal Pelaksanaan Ujian CBT - ${lembaga.nama_lembaga || 'SMP IT HM'}</title>
           <style>
-            @page { size: A4 portrait; margin: 15mm; }
-            body { font-family: 'Times New Roman', Times, serif; font-size: 11pt; color: #000; line-height: 1.3; margin: 0; padding: 20px; }
-            .header-table { width: 100%; border-collapse: collapse; border-bottom: 3px double #000; padding-bottom: 8px; margin-bottom: 12px; }
-            .kop-title { font-size: 15pt; font-weight: bold; text-transform: uppercase; margin: 0; }
+            @page { size: A4 landscape; margin: 12mm; }
+            body { font-family: 'Times New Roman', Times, serif; font-size: 10.5pt; color: #000; line-height: 1.3; margin: 0; padding: 12px; }
+            .header-table { width: 100%; border-collapse: collapse; border-bottom: 3px double #000; padding-bottom: 6px; margin-bottom: 10px; }
+            .kop-title { font-size: 14pt; font-weight: bold; text-transform: uppercase; margin: 0; }
             .kop-sub { font-size: 9pt; margin: 2px 0; }
-            .doc-title { text-align: center; font-weight: bold; text-decoration: underline; font-size: 13pt; text-transform: uppercase; margin: 12px 0 2px 0; }
-            .content-table { width: 100%; border-collapse: collapse; border: 1px solid #000; font-size: 10pt; font-family: Arial, sans-serif; margin-top: 14px; }
-            .content-table th { border: 1px solid #000; background-color: #f1f5f9; padding: 6px 4px; font-weight: bold; text-align: center; }
-            .ttd-container { margin-top: 35px; display: flex; justify-content: space-between; page-break-inside: avoid; }
-            .ttd-box { width: 45%; text-align: center; font-size: 10.5pt; }
+            .doc-title { text-align: center; font-weight: bold; text-decoration: underline; font-size: 12.5pt; text-transform: uppercase; margin: 10px 0 2px 0; }
+            .content-table { width: 100%; border-collapse: collapse; border: 1px solid #000; font-size: 9pt; font-family: Arial, sans-serif; margin-top: 10px; }
+            .content-table th { border: 1px solid #000; background-color: #f1f5f9; padding: 5px 4px; font-weight: bold; text-align: center; }
+            .ttd-container { margin-top: 24px; display: flex; justify-content: space-between; page-break-inside: avoid; }
+            .ttd-box { width: 42%; text-align: center; font-size: 10pt; }
           </style>
         </head>
         <body>
           <table class="header-table">
             <tr>
-              <td style="width: 75px; text-align: center; vertical-align: middle;">
-                ${lembaga.logo_url ? `<img src="${lembaga.logo_url}" style="width: 65px; height: 65px; object-fit: contain;" />` : ''}
+              <td style="width: 70px; text-align: center; vertical-align: middle;">
+                ${lembaga.logo_url ? `<img src="${lembaga.logo_url}" style="width: 60px; height: 60px; object-fit: contain;" />` : ''}
               </td>
               <td style="text-align: center; vertical-align: middle;">
-                <div style="font-size: 11pt; font-weight: bold; text-transform: uppercase;">${lembaga.nama_yayasan || 'YAYASAN HIDAYATUL MUBTADI-IEN'}</div>
+                <div style="font-size: 10.5pt; font-weight: bold; text-transform: uppercase;">${lembaga.nama_yayasan || 'YAYASAN HIDAYATUL MUBTADI-IEN'}</div>
                 <div class="kop-title">${lembaga.nama_lembaga || 'SMP IT HIDAYATUL MUBTADI-IEN'}</div>
                 <div class="kop-sub">NPSN: ${lembaga.npsn || '70004822'} | ${lembaga.alamat || 'Subang, Jawa Barat'}</div>
                 <div class="kop-sub" style="font-size: 8pt; color: #444;">Telp: ${lembaga.telepon || '-'} | Email: ${lembaga.email || '-'}</div>
@@ -1262,22 +1324,26 @@ export default function CbtJadwalUjian() {
             </tr>
           </table>
 
-          <div class="doc-title">JADWAL PELAKSANAAN UJIAN BERBASIS KOMPUTER (CBT)</div>
-          <div style="text-align: center; font-size: 10pt; font-weight: bold; margin-bottom: 12px;">TAHUN AJARAN ${sop.tahun_ajaran || '2025/2026'}</div>
+          <div class="doc-title">JADWAL PELAKSANAAN UJIAN BERBASIS KOMPUTER (CBT) &amp; PENGAWAS RUANG</div>
+          <div style="text-align: center; font-size: 10pt; font-weight: bold; margin-bottom: 10px;">TAHUN AJARAN ${sop.tahun_ajaran || '2025/2026'}</div>
 
           <table class="content-table">
             <thead>
               <tr>
-                <th style="width: 32px;">No</th>
-                <th style="width: 150px; text-align: left; padding-left: 8px;">Hari, Tanggal</th>
-                <th style="width: 95px;">Waktu (WIB)</th>
-                <th style="width: 55px;">Durasi</th>
-                <th style="width: 65px;">Jenis</th>
-                <th style="text-align: left; padding-left: 8px;">Mata Pelajaran</th>
+                <th rowspan="2" style="width: 28px;">No</th>
+                <th rowspan="2" style="width: 135px; text-align: left; padding-left: 6px;">Hari, Tanggal</th>
+                <th rowspan="2" style="width: 84px;">Waktu (WIB)</th>
+                <th rowspan="2" style="width: 46px;">Durasi</th>
+                <th rowspan="2" style="width: 52px;">Jenis</th>
+                <th rowspan="2" style="text-align: left; padding-left: 6px;">Mata Pelajaran</th>
+                <th colspan="${Math.max(ruangCols.length, 1)}">Pengawas Ruang</th>
+              </tr>
+              <tr>
+                ${ruangSubHeaders}
               </tr>
             </thead>
             <tbody>
-              ${rowsHtml || '<tr><td colspan="6" style="text-align:center; padding:15px;">Belum ada jadwal ujian yang terdaftar.</td></tr>'}
+              ${rowsHtml || `<tr><td colspan="${totalCols}" style="text-align:center; padding:15px;">Belum ada jadwal ujian yang terdaftar.</td></tr>`}
             </tbody>
           </table>
 

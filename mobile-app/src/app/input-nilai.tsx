@@ -1,12 +1,39 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, KeyboardAvoidingView, Platform, DeviceEventEmitter, ToastAndroid, RefreshControl } from 'react-native';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
+  TextInput,
+  Platform,
+  DeviceEventEmitter,
+  ToastAndroid,
+  RefreshControl,
+  StatusBar,
+  Animated,
+  Keyboard,
+} from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Picker } from '@react-native-picker/picker';
-import { ChevronLeft, Save, CheckCircle2, Search, X, MonitorCheck, RefreshCw, Lock } from 'lucide-react-native';
+import {
+  ChevronLeft,
+  Save,
+  CheckCircle2,
+  Search,
+  X,
+  MonitorCheck,
+  RefreshCw,
+  Lock,
+  Edit3,
+} from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import {
+  parseTingkatNumber,
   getKolomUjianAkhirLabel,
   getDefaultTahunPelajaran,
   getDefaultSemester,
@@ -17,17 +44,36 @@ import {
   resolveMapelKkm,
   isScoreBelowKkm,
 } from '../utils/nilaiHelper';
-import { usePullToRefresh } from '../hooks/usePullToRefresh';
+import { useKeyboardInset } from '../hooks/useKeyboardInset';
 
-export default function InputNilai() {
-  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
+const GOLDEN = {
+  text: { xs: 10, sm: 13, base: 16, md: 20, lg: 26 },
+  space: { '2xs': 4, xs: 6, sm: 10, md: 16, lg: 26, xl: 42 },
+  radius: { sm: 6, md: 10, lg: 16, xl: 26, pill: 9999 },
+} as const;
+
+function sanitizeScoreInput(rawValue: string): string {
+  const trimmed = String(rawValue ?? '').trim();
+  if (trimmed === '') return '';
+  const num = Number(trimmed);
+  if (Number.isNaN(num)) return '';
+  if (num < 0) return '0';
+  if (num > 100) return '100';
+  return trimmed;
+}
+
+export default function InputNilaiScreen() {
+  const insets = useSafeAreaInsets();
+  const { keyboardHeight, isKeyboardVisible } = useKeyboardInset();
+  const skeletonAnim = useRef(new Animated.Value(0.45)).current;
+
   const defaultTahun = getDefaultTahunPelajaran();
   const defaultSemester = getDefaultSemester();
   const tahunOptions = useMemo(() => getDaftarTahunPelajaran(2023), []);
 
   const [filterTahun, setFilterTahun] = useState(defaultTahun);
   const [filterSemester, setFilterSemester] = useState<string>(defaultSemester);
-  
+
   const [dataKelas, setDataKelas] = useState<any[]>([]);
   const [dataMapel, setDataMapel] = useState<any[]>([]);
   const [rawMapels, setRawMapels] = useState<any[]>([]);
@@ -39,13 +85,18 @@ export default function InputNilai() {
   const [dataTP, setDataTP] = useState<any[]>([]);
   const [dataNilai, setDataNilai] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [cbtMeta, setCbtMeta] = useState<{ matchedJadwals: any[]; syncedCount: number; error: string | null }>({
+  const [cbtMeta, setCbtMeta] = useState<{
+    matchedJadwals: any[];
+    syncedCount: number;
+    error: string | null;
+  }>({
     matchedJadwals: [],
     syncedCount: 0,
     error: null,
   });
 
   const [isLoading, setIsLoading] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSyncingCbt, setIsSyncingCbt] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -58,40 +109,48 @@ export default function InputNilai() {
     }
   }, [selectedKelasJson]);
 
+  const selectedMapelObj = useMemo(() => {
+    if (!selectedMapelJson) return null;
+    try {
+      return JSON.parse(selectedMapelJson);
+    } catch {
+      return null;
+    }
+  }, [selectedMapelJson]);
+
   const akhirLabel = useMemo(
     () => getKolomUjianAkhirLabel(filterSemester, selectedKelasObj?.tingkat, selectedKelasObj?.nama),
     [filterSemester, selectedKelasObj]
   );
 
   const activeKkm = useMemo(() => {
-    if (!selectedMapelJson) return 75;
-    try {
-      const parsed = JSON.parse(selectedMapelJson);
-      const fullMapel = rawMapels.find((m) => Number(m.id) === Number(parsed?.id));
-      return resolveMapelKkm(fullMapel || parsed);
-    } catch {
-      return 75;
-    }
-  }, [selectedMapelJson, rawMapels]);
+    if (!selectedMapelObj) return 75;
+    const fullMapel = rawMapels.find((m) => Number(m.id) === Number(selectedMapelObj?.id));
+    return resolveMapelKkm(fullMapel || selectedMapelObj);
+  }, [selectedMapelObj, rawMapels]);
 
   useEffect(() => {
-    fetchMasterData();
-  
-    const listener = DeviceEventEmitter.addListener('globalRefresh', () => {
-      console.log('Global refresh triggered in ' + 'src\app\input-nilai.tsx');
-      if (Platform.OS === 'android') { ToastAndroid.show('Memperbarui data...', ToastAndroid.SHORT); }
-    fetchMasterData();
-  
-    });
-
-    return () => listener.remove();
-  }, []);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(skeletonAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
+        Animated.timing(skeletonAnim, { toValue: 0.45, duration: 700, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [skeletonAnim]);
 
   const fetchMasterData = async () => {
     try {
       const [resKelas, resMapel] = await Promise.all([
-        supabase.from('data_kelas').select('id, nama_kelas, tingkat').order('nama_kelas', { ascending: true }),
-        supabase.from('data_mapel').select('id, nama_mapel, kkm_mapel(kkm_akademik)').order('urutan', { ascending: true })
+        supabase
+          .from('data_kelas')
+          .select('id, nama_kelas, tingkat')
+          .order('nama_kelas', { ascending: true }),
+        supabase
+          .from('data_mapel')
+          .select('id, nama_mapel, kkm_mapel(kkm_akademik)')
+          .order('urutan', { ascending: true }),
       ]);
 
       let kelases = resKelas.data || [];
@@ -102,20 +161,24 @@ export default function InputNilai() {
       if (userSession) {
         const userObj = JSON.parse(userSession);
         if (userObj?.id) {
-          const { data: pembData } = await supabase.from('pembelajaran').select('kelas_id, mapel_id').eq('guru_id', userObj.id);
-          
+          const { data: pembData } = await supabase
+            .from('pembelajaran')
+            .select('kelas_id, mapel_id')
+            .eq('guru_id', userObj.id);
+
           if (pembData && pembData.length > 0) {
             setMyPembelajaran(pembData);
-            const myKelasIds = [...new Set(pembData.map(p => Number(p.kelas_id)))];
-            const myMapelIds = [...new Set(pembData.map(p => Number(p.mapel_id)))];
-            
-            kelases = kelases.filter(k => myKelasIds.includes(k.id));
-            mapels = mapels.filter(m => myMapelIds.includes(m.id));
+            const myKelasIds = [...new Set(pembData.map((p) => Number(p.kelas_id)))];
+            const myMapelIds = [...new Set(pembData.map((p) => Number(p.mapel_id)))];
+            kelases = kelases.filter((k) => myKelasIds.includes(k.id));
+            mapels = mapels.filter((m) => myMapelIds.includes(m.id));
           } else {
-            kelases = []; mapels = [];
+            kelases = [];
+            mapels = [];
           }
         }
       }
+
       setDataKelas(kelases);
       setDataMapel(mapels);
     } catch (err) {
@@ -124,73 +187,102 @@ export default function InputNilai() {
   };
 
   useEffect(() => {
-    if (selectedKelasJson && myPembelajaran.length > 0) {
-      const kelasObj = JSON.parse(selectedKelasJson);
-      const allowedMapelIds = myPembelajaran.filter(p => Number(p.kelas_id) === kelasObj.id).map(p => Number(p.mapel_id));
-      setDataMapel(rawMapels.filter(m => allowedMapelIds.includes(m.id)));
-      
-      if (selectedMapelJson) {
-        const mapelObj = JSON.parse(selectedMapelJson);
-        if (!allowedMapelIds.includes(mapelObj.id)) setSelectedMapelJson('');
+    fetchMasterData();
+    const listener = DeviceEventEmitter.addListener('globalRefresh', () => {
+      if (Platform.OS === 'android') {
+        ToastAndroid.show('Memperbarui data...', ToastAndroid.SHORT);
       }
-    } else if (!selectedKelasJson && myPembelajaran.length > 0) {
-      const allMyMapelIds = [...new Set(myPembelajaran.map(p => Number(p.mapel_id)))];
-      setDataMapel(rawMapels.filter(m => allMyMapelIds.includes(m.id)));
+      fetchMasterData();
+    });
+    return () => listener.remove();
+  }, []);
+
+  useEffect(() => {
+    if (selectedKelasObj && myPembelajaran.length > 0) {
+      const allowedMapelIds = myPembelajaran
+        .filter((p) => Number(p.kelas_id) === selectedKelasObj.id)
+        .map((p) => Number(p.mapel_id));
+      setDataMapel(rawMapels.filter((m) => allowedMapelIds.includes(m.id)));
+      if (selectedMapelObj && !allowedMapelIds.includes(selectedMapelObj.id)) {
+        setSelectedMapelJson('');
+      }
+    } else if (!selectedKelasObj && myPembelajaran.length > 0) {
+      const allMyMapelIds = [...new Set(myPembelajaran.map((p) => Number(p.mapel_id)))];
+      setDataMapel(rawMapels.filter((m) => allMyMapelIds.includes(m.id)));
     }
-  }, [selectedKelasJson, myPembelajaran, rawMapels]);
+  }, [selectedKelasObj, selectedMapelObj, myPembelajaran, rawMapels]);
 
   const resetDataState = () => {
     setDataNilai([]);
+    setDataTP([]);
     setSearchQuery('');
     setCbtMeta({ matchedJadwals: [], syncedCount: 0, error: null });
   };
 
-  const fetchSiswaDanNilai = async () => {
-    if (!selectedKelasJson || !selectedMapelJson) return Alert.alert('Perhatian', 'Pilih Kelas dan Mata Pelajaran terlebih dahulu!');
+  const fetchSiswaDanNilai = async (isPull = false) => {
+    if (!selectedKelasObj || !selectedMapelObj) {
+      if (!isPull) {
+        Alert.alert('Filter Belum Lengkap', 'Pilih Kelas dan Mata Pelajaran terlebih dahulu.');
+      }
+      return;
+    }
 
-    const kelasObj = JSON.parse(selectedKelasJson);
-    const mapelObj = JSON.parse(selectedMapelJson);
+    const kelasObj = selectedKelasObj;
+    const mapelObj = selectedMapelObj;
     const targetAkhirLabel = getKolomUjianAkhirLabel(filterSemester, kelasObj.tingkat, kelasObj.nama);
+    const tingkatNumber = parseTingkatNumber(kelasObj.tingkat, kelasObj.nama);
+    const tpKelasKey = String(tingkatNumber ?? kelasObj.tingkat ?? '');
 
-    setIsLoading(true);
+    if (isPull) setIsRefreshing(true);
+    else setIsLoading(true);
     setSearchQuery('');
+
     try {
-      const { data: tpData } = await supabase
-        .from('tujuan_pembelajaran')
-        .select('id, tujuan_pembelajaran')
-        .eq('id_mapel', mapelObj.id)
-        .eq('id_kelas', String(kelasObj.tingkat))
-        .eq('semester', filterSemester)
-        .eq('tahun_pelajaran', filterTahun)
-        .eq('status', true);
-        
-      setDataTP(tpData || []);
+      const [tpRes, siswaRes] = await Promise.all([
+        supabase
+          .from('tujuan_pembelajaran')
+          .select('id, tujuan_pembelajaran')
+          .eq('id_mapel', mapelObj.id)
+          .eq('id_kelas', tpKelasKey)
+          .eq('semester', filterSemester)
+          .eq('tahun_pelajaran', filterTahun)
+          .eq('status', true)
+          .order('id', { ascending: true }),
+        supabase
+          .from('data_siswa')
+          .select('id, nipd, nisn, nama')
+          .eq('kelas', kelasObj.nama)
+          .eq('status_keaktifan', 'Aktif')
+          .order('nama', { ascending: true }),
+      ]);
 
-      const { data: siswaData, error: siswaError } = await supabase
-        .from('data_siswa')
-        .select('id, nipd, nisn, nama')
-        .eq('kelas', kelasObj.nama)
-        .eq('status_keaktifan', 'Aktif')
-        .order('nama', { ascending: true });
+      if (siswaRes.error) throw siswaRes.error;
+      const activeTPs = tpRes.data || [];
+      const allTpIds = activeTPs.map((tp: any) => Number(tp.id));
+      const allTpIdSet = new Set(allTpIds);
+      setDataTP(activeTPs);
 
-      if (siswaError) throw siswaError;
-      if (!siswaData || siswaData.length === 0) {
+      const siswaData = siswaRes.data || [];
+      if (siswaData.length === 0) {
         resetDataState();
-        return Alert.alert('Info', 'Tidak ada siswa yang terdaftar di kelas ini.');
+        Alert.alert('Informasi', 'Tidak ada siswa aktif yang terdaftar di kelas ini.');
+        return;
       }
 
-      const nipdList = siswaData.map(s => s.nipd);
-      const siswaIds = siswaData.map(s => Number(s.id)).filter(Boolean);
+      const nipdList = siswaData.map((s) => s.nipd).filter(Boolean);
+      const siswaIds = siswaData.map((s) => Number(s.id)).filter(Boolean);
 
       const [nilaiRes, cbtRes] = await Promise.all([
-        supabase
-          .from('nilai_siswa')
-          .select('*')
-          .eq('tahun_ajaran', filterTahun)
-          .eq('semester', filterSemester)
-          .eq('id_kelas', String(kelasObj.id))
-          .eq('id_mapel', String(mapelObj.id))
-          .in('nipd', nipdList),
+        nipdList.length > 0
+          ? supabase
+              .from('nilai_siswa')
+              .select('*')
+              .eq('tahun_ajaran', filterTahun)
+              .eq('semester', filterSemester)
+              .eq('id_kelas', String(kelasObj.id))
+              .eq('id_mapel', String(mapelObj.id))
+              .in('nipd', nipdList)
+          : Promise.resolve({ data: [], error: null }),
         fetchCbtFinalScores(supabase, {
           tahunAjaran: filterTahun,
           semester: filterSemester,
@@ -207,46 +299,68 @@ export default function InputNilai() {
 
       let syncedCount = 0;
       const combinedData = siswaData.map((siswa, idx) => {
-        const nilaiSiswa = existingNilai.filter(n => n.nipd === siswa.nipd);
-        const tugas1 = nilaiSiswa.find(n => n.jenis_nilai === 'Tugas 1');
-        const tugas2 = nilaiSiswa.find(n => n.jenis_nilai === 'Tugas 2');
-        const tugas3 = nilaiSiswa.find(n => n.jenis_nilai === 'Tugas 3');
-        const tugas4 = nilaiSiswa.find(n => n.jenis_nilai === 'Tugas 4');
-        const pts = nilaiSiswa.find(n => n.jenis_nilai === 'PTS' || n.jenis_nilai === 'PSTS');
-        const pas = nilaiSiswa.find(n => ['PAS', 'PAT', 'PSAS', 'PSAT', 'PSAJ'].includes(n.jenis_nilai));
-        const praktik = nilaiSiswa.find(n => isUjianPraktikJenis(n.jenis_nilai));
+        const nilaiSiswa = existingNilai.filter((n: any) => n.nipd === siswa.nipd);
+        const tugas1 = nilaiSiswa.find((n: any) => n.jenis_nilai === 'Tugas 1');
+        const tugas2 = nilaiSiswa.find((n: any) => n.jenis_nilai === 'Tugas 2');
+        const tugas3 = nilaiSiswa.find((n: any) => n.jenis_nilai === 'Tugas 3');
+        const tugas4 = nilaiSiswa.find((n: any) => n.jenis_nilai === 'Tugas 4');
+        const pts = nilaiSiswa.find(
+          (n: any) => n.jenis_nilai === 'PTS' || n.jenis_nilai === 'PSTS'
+        );
+        const pas = nilaiSiswa.find((n: any) =>
+          ['PAS', 'PAT', 'PSAS', 'PSAT', 'PSAJ'].includes(n.jenis_nilai)
+        );
+        const praktik = nilaiSiswa.find((n: any) => isUjianPraktikJenis(n.jenis_nilai));
 
         const cbtScore = cbtScoreMap.get(Number(siswa.id)) || null;
         if (cbtScore) syncedCount += 1;
-        
-        let rawCapaian = (
+
+        const rawCapaian =
           tugas1?.id_tujuan_pemb ||
           tugas2?.id_tujuan_pemb ||
           tugas3?.id_tujuan_pemb ||
           tugas4?.id_tujuan_pemb ||
           pts?.id_tujuan_pemb ||
           pas?.id_tujuan_pemb ||
-          praktik?.id_tujuan_pemb
-        );
+          praktik?.id_tujuan_pemb;
+
         let optimal: number[] = [];
-        let peningkatan: number[] = [];
+        let peningkatan: number[] = [...allTpIds];
         if (rawCapaian) {
           try {
             const parsed = JSON.parse(rawCapaian);
-            optimal = parsed.optimal || [];
-            peningkatan = parsed.peningkatan || [];
-          } catch(e) {}
+            if (parsed && typeof parsed === 'object') {
+              const rawOptimal: number[] = Array.isArray(parsed.optimal)
+                ? parsed.optimal.map(Number).filter((id: number) => allTpIdSet.has(id))
+                : [];
+              optimal = Array.from(new Set<number>(rawOptimal));
+              const optimalSet = new Set<number>(optimal);
+              if (Array.isArray(parsed.peningkatan)) {
+                const rawPeningkatan: number[] = parsed.peningkatan
+                  .map(Number)
+                  .filter((id: number) => allTpIdSet.has(id) && !optimalSet.has(id));
+                peningkatan = Array.from(new Set<number>(rawPeningkatan));
+              } else {
+                peningkatan = allTpIds.filter((id) => !optimalSet.has(id));
+              }
+            }
+          } catch {
+            // Fallback ke default peningkatan terceklis semua
+          }
         }
 
         const resolvedPas = cbtScore
           ? String(cbtScore.nilai)
-          : (pas !== undefined && pas !== null ? String(pas.nilai_siswa) : '');
+          : pas !== undefined && pas !== null
+            ? String(pas.nilai_siswa)
+            : '';
 
         const pasNeedsSave = Boolean(
           cbtScore && (!pas || Number(pas.nilai_siswa) !== Number(cbtScore.nilai))
         );
 
         return {
+          row_key: String(siswa.id ?? siswa.nipd ?? idx),
           no_urut: idx + 1,
           id_siswa: siswa.id,
           nipd: siswa.nipd,
@@ -259,13 +373,13 @@ export default function InputNilai() {
           nilai_pts: pts ? String(pts.nilai_siswa) : '',
           nilai_pas: resolvedPas,
           nilai_praktik: praktik ? String(praktik.nilai_siswa) : '',
-          existing_jenis: nilaiSiswa.map(n => n.jenis_nilai),
+          existing_jenis: nilaiSiswa.map((n: any) => n.jenis_nilai),
           pas_from_cbt: Boolean(cbtScore),
           pas_cbt_raw: cbtScore ? cbtScore.rawNilai : null,
           pas_cbt_ujian: cbtScore ? cbtScore.namaUjian : '',
           pas_needs_save: pasNeedsSave,
           capaian_optimal: optimal,
-          capaian_peningkatan: peningkatan
+          capaian_peningkatan: peningkatan,
         };
       });
 
@@ -276,26 +390,29 @@ export default function InputNilai() {
       });
       setDataNilai(combinedData);
     } catch (err: any) {
-      Alert.alert('Error', `Gagal memuat data: ${err.message}`);
+      Alert.alert('Gagal Memuat', err?.message || 'Gagal memuat data nilai siswa.');
     } finally {
       setIsLoading(false);
+      setIsRefreshing(false);
     }
   };
 
   const handleSyncCbtOnly = async () => {
-    if (!selectedKelasJson || !selectedMapelJson || dataNilai.length === 0) return;
-    const kelasObj = JSON.parse(selectedKelasJson);
-    const mapelObj = JSON.parse(selectedMapelJson);
-    const targetAkhirLabel = getKolomUjianAkhirLabel(filterSemester, kelasObj.tingkat, kelasObj.nama);
-    const siswaIds = dataNilai.map(s => Number(s.id_siswa)).filter(Boolean);
+    if (!selectedKelasObj || !selectedMapelObj || dataNilai.length === 0) return;
+    const targetAkhirLabel = getKolomUjianAkhirLabel(
+      filterSemester,
+      selectedKelasObj.tingkat,
+      selectedKelasObj.nama
+    );
+    const siswaIds = dataNilai.map((s) => Number(s.id_siswa)).filter(Boolean);
 
     setIsSyncingCbt(true);
     try {
       const cbtRes = await fetchCbtFinalScores(supabase, {
         tahunAjaran: filterTahun,
         semester: filterSemester,
-        kelasObj,
-        mapelObj,
+        kelasObj: selectedKelasObj,
+        mapelObj: selectedMapelObj,
         siswaIds,
         targetLabel: targetAkhirLabel,
       });
@@ -306,8 +423,8 @@ export default function InputNilai() {
         0
       );
 
-      setDataNilai(prev =>
-        prev.map(item => {
+      setDataNilai((prev) =>
+        prev.map((item) => {
           const cbtScore = cbtScoreMap.get(Number(item.id_siswa)) || null;
           if (!cbtScore) return item;
           const changed = String(item.nilai_pas) !== String(cbtScore.nilai);
@@ -331,45 +448,70 @@ export default function InputNilai() {
       Alert.alert(
         syncedCount > 0 ? 'Sinkronisasi CBT Berhasil' : 'Belum Ada Nilai CBT',
         syncedCount > 0
-          ? `${syncedCount} dari ${dataNilai.length} siswa telah diperbarui dari hasil Ujian CBT ${targetAkhirLabel}. Jangan lupa klik Simpan Semua Nilai.`
+          ? `${syncedCount} dari ${dataNilai.length} siswa telah diperbarui dari hasil Ujian CBT ${targetAkhirLabel}. Ketuk "Simpan Semua Nilai" untuk menyimpan.`
           : `Belum ditemukan sesi Ujian CBT ${targetAkhirLabel} yang selesai untuk kelas & mapel ini.`
       );
     } catch (err: any) {
-      Alert.alert('Error', `Gagal menyinkronkan nilai CBT: ${err.message}`);
+      Alert.alert('Gagal Sinkronisasi', err?.message || 'Gagal menyinkronkan nilai CBT.');
     } finally {
       setIsSyncingCbt(false);
     }
   };
 
-  const handleInputChange = (nipd: string, field: string, value: string) => {
-    setDataNilai(prev =>
-      prev.map(item => (item.nipd === nipd ? { ...item, [field]: value } : item))
+  const handleInputChange = (rowKey: string, field: string, value: string) => {
+    const cleaned = sanitizeScoreInput(value);
+    setDataNilai((prev) =>
+      prev.map((item) => (item.row_key === rowKey ? { ...item, [field]: cleaned } : item))
     );
   };
 
-  const handleCheckboxChange = (nipd: string, listName: string, tpId: number) => {
-    setDataNilai(prev =>
-      prev.map(item => {
-        if (item.nipd !== nipd) return item;
-        const currentList = item[listName] || [];
-        const updatedList = currentList.includes(tpId)
-          ? currentList.filter((id: number) => id !== tpId)
-          : [...currentList, tpId];
-        return { ...item, [listName]: updatedList };
+  const handleToggleOptimalTP = (rowKey: string, tpId: number) => {
+    const numId = Number(tpId);
+    setDataNilai((prev) =>
+      prev.map((item) => {
+        if (item.row_key !== rowKey) return item;
+        const currentOptimal: number[] = (item.capaian_optimal || []).map(Number);
+        const currentPeningkatan: number[] = (item.capaian_peningkatan || []).map(Number);
+        const alreadyChecked = currentOptimal.includes(numId);
+
+        if (alreadyChecked) {
+          return {
+            ...item,
+            capaian_optimal: currentOptimal.filter((id) => id !== numId),
+            capaian_peningkatan: [...new Set([...currentPeningkatan, numId])],
+          };
+        }
+        return {
+          ...item,
+          capaian_optimal: [...new Set([...currentOptimal, numId])],
+          capaian_peningkatan: currentPeningkatan.filter((id) => id !== numId),
+        };
       })
     );
   };
 
   const handleSimpan = async () => {
-    if (dataNilai.length === 0) return;
+    if (dataNilai.length === 0 || !selectedKelasObj || !selectedMapelObj) return;
+    Keyboard.dismiss();
     setIsSaving(true);
     try {
-      const kelasObj = JSON.parse(selectedKelasJson);
-      const mapelObj = JSON.parse(selectedMapelJson);
+      let nik_guru = 'admin';
+      try {
+        const userSession = await AsyncStorage.getItem('user_guru');
+        if (userSession) {
+          const userObj = JSON.parse(userSession);
+          nik_guru = String(
+            userObj?.nik || userObj?.nuptk || userObj?.username || userObj?.id || 'admin'
+          );
+        }
+      } catch {
+        nik_guru = 'admin';
+      }
+
       const payload: any[] = [];
       const toDeleteByNipd: Array<{ nipd: string; jenisList: string[] }> = [];
-      const nik_guru = 'admin';
-      const hasScore = (v: any) => v !== '' && v !== null && v !== undefined && String(v).trim() !== '';
+      const hasScore = (v: any) =>
+        v !== '' && v !== null && v !== undefined && String(v).trim() !== '' && !Number.isNaN(Number(v));
       const toScoreInt = (v: any) => {
         const num = Number(v);
         if (Number.isNaN(num)) return 0;
@@ -386,17 +528,28 @@ export default function InputNilai() {
         { field: 'nilai_praktik', jenis: 'Ujian Praktik', aliases: UJIAN_PRAKTIK_ALIASES },
       ];
 
-      dataNilai.forEach(siswa => {
+      dataNilai.forEach((siswa) => {
         if (!siswa.nipd) return;
         let capaianValue = null;
-        if (siswa.capaian_optimal?.length || siswa.capaian_peningkatan?.length) {
-          capaianValue = JSON.stringify({ optimal: siswa.capaian_optimal || [], peningkatan: siswa.capaian_peningkatan || [] });
+        if (
+          dataTP.length > 0 ||
+          siswa.capaian_optimal?.length ||
+          siswa.capaian_peningkatan?.length
+        ) {
+          capaianValue = JSON.stringify({
+            optimal: siswa.capaian_optimal || [],
+            peningkatan: siswa.capaian_peningkatan || [],
+          });
         }
 
         const baseRow = {
-          tahun_ajaran: filterTahun, semester: filterSemester,
-          id_kelas: String(kelasObj.id), id_mapel: String(mapelObj.id),
-          nipd: siswa.nipd, id_tujuan_pemb: capaianValue, nik_guru
+          tahun_ajaran: filterTahun,
+          semester: filterSemester,
+          id_kelas: String(selectedKelasObj.id),
+          id_mapel: String(selectedMapelObj.id),
+          nipd: siswa.nipd,
+          id_tujuan_pemb: capaianValue,
+          nik_guru,
         };
 
         const existingJenisSet = new Set<string>(siswa.existing_jenis || []);
@@ -406,7 +559,7 @@ export default function InputNilai() {
           if (hasScore(siswa[field])) {
             payload.push({ ...baseRow, jenis_nilai: jenis, nilai_siswa: toScoreInt(siswa[field]) });
           } else {
-            aliases.forEach(alias => {
+            aliases.forEach((alias) => {
               if (existingJenisSet.has(alias)) clearedJenis.push(alias);
             });
           }
@@ -418,14 +571,19 @@ export default function InputNilai() {
       });
 
       if (payload.length === 0 && toDeleteByNipd.length === 0) {
-        Alert.alert('Belum Ada Nilai', 'Masukkan minimal satu nilai siswa terlebih dahulu sebelum menyimpan.');
+        Alert.alert(
+          'Belum Ada Nilai',
+          'Masukkan minimal satu nilai siswa terlebih dahulu sebelum menyimpan.'
+        );
         return;
       }
 
       if (payload.length > 0) {
         const { error } = await supabase
           .from('nilai_siswa')
-          .upsert(payload, { onConflict: 'tahun_ajaran, semester, id_kelas, id_mapel, jenis_nilai, nipd' });
+          .upsert(payload, {
+            onConflict: 'tahun_ajaran, semester, id_kelas, id_mapel, jenis_nilai, nipd',
+          });
         if (error) throw error;
       }
 
@@ -437,8 +595,8 @@ export default function InputNilai() {
               .delete()
               .eq('tahun_ajaran', filterTahun)
               .eq('semester', filterSemester)
-              .eq('id_kelas', String(kelasObj.id))
-              .eq('id_mapel', String(mapelObj.id))
+              .eq('id_kelas', String(selectedKelasObj.id))
+              .eq('id_mapel', String(selectedMapelObj.id))
               .eq('nipd', nipd)
               .in('jenis_nilai', jenisList);
             if (delErr) throw delErr;
@@ -446,8 +604,8 @@ export default function InputNilai() {
         );
       }
 
-      setDataNilai(prev =>
-        prev.map(item => {
+      setDataNilai((prev) =>
+        prev.map((item) => {
           const nextExisting: string[] = [];
           const nextItem: any = { ...item, pas_needs_save: false };
           scoreFields.forEach(({ field, jenis }) => {
@@ -462,119 +620,206 @@ export default function InputNilai() {
       );
       Alert.alert('Berhasil', 'Data nilai berhasil disimpan.');
     } catch (err: any) {
-      Alert.alert('Error', `Gagal menyimpan nilai: ${err.message}`);
+      Alert.alert('Gagal Menyimpan', err?.message || 'Terjadi kesalahan saat menyimpan nilai.');
     } finally {
       setIsSaving(false);
     }
   };
 
   const ranksMap = useMemo(() => {
-    const map: Record<string, { rank: number; avg: number; hasScore: boolean }> = {};
+    const map: Record<string, { rank: number | null; avg: number | null; hasScore: boolean }> = {};
     if (dataNilai.length > 0) {
-      const scoredData = dataNilai.map(item => {
+      const scoredData = dataNilai.map((item) => {
         const scores = [
-          parseFloat(item.nilai_tugas_1), parseFloat(item.nilai_tugas_2),
-          parseFloat(item.nilai_tugas_3), parseFloat(item.nilai_tugas_4),
-          parseFloat(item.nilai_pts), parseFloat(item.nilai_pas),
-          parseFloat(item.nilai_praktik)
-        ].filter(v => !isNaN(v));
+          parseFloat(item.nilai_tugas_1),
+          parseFloat(item.nilai_tugas_2),
+          parseFloat(item.nilai_tugas_3),
+          parseFloat(item.nilai_tugas_4),
+          parseFloat(item.nilai_pts),
+          parseFloat(item.nilai_pas),
+          parseFloat(item.nilai_praktik),
+        ].filter((v) => !Number.isNaN(v));
 
+        if (scores.length === 0) {
+          return { row_key: item.row_key, avg: null as number | null, hasScore: false };
+        }
         const total = scores.reduce((sum, v) => sum + v, 0);
-        const avg = scores.length > 0 ? (total / scores.length) : 0;
-        return { nipd: item.nipd, avg: avg, hasScore: scores.length > 0 };
+        return { row_key: item.row_key, avg: total / scores.length, hasScore: true };
       });
-      scoredData.sort((a, b) => b.avg - a.avg);
+
+      const rankedOnly = scoredData
+        .filter((sd) => sd.hasScore && sd.avg !== null)
+        .sort((a, b) => (b.avg as number) - (a.avg as number));
+
       let currentRank = 1;
-      scoredData.forEach((sd, index) => {
-        if (index > 0 && sd.avg < scoredData[index - 1].avg) currentRank = index + 1;
-        map[sd.nipd] = { rank: currentRank, avg: sd.avg, hasScore: sd.hasScore };
+      rankedOnly.forEach((sd, index) => {
+        if (index > 0 && (sd.avg as number) < (rankedOnly[index - 1].avg as number)) {
+          currentRank = index + 1;
+        }
+        map[sd.row_key] = { rank: currentRank, avg: sd.avg, hasScore: true };
+      });
+
+      scoredData.forEach((sd) => {
+        if (!sd.hasScore) map[sd.row_key] = { rank: null, avg: null, hasScore: false };
       });
     }
     return map;
   }, [dataNilai]);
 
+  const kpiStats = useMemo(() => {
+    let tuntas = 0;
+    let belowKkm = 0;
+    dataNilai.forEach((item) => {
+      const avg = ranksMap[item.row_key]?.avg;
+      if (avg === null || avg === undefined) return;
+      if (isScoreBelowKkm(avg, activeKkm)) belowKkm += 1;
+      else tuntas += 1;
+    });
+    return { tuntas, belowKkm };
+  }, [dataNilai, ranksMap, activeKkm]);
+
   const filteredDataNilai = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return dataNilai;
-    return dataNilai.filter(item =>
-      String(item.nama_lengkap || '').toLowerCase().includes(q) ||
-      String(item.nipd || '').toLowerCase().includes(q) ||
-      String(item.nisn || '').toLowerCase().includes(q)
+    return dataNilai.filter(
+      (item) =>
+        String(item.nama_lengkap || '').toLowerCase().includes(q) ||
+        String(item.nipd || '').toLowerCase().includes(q) ||
+        String(item.nisn || '').toLowerCase().includes(q)
     );
   }, [dataNilai, searchQuery]);
 
   const unsavedCbtCount = useMemo(
-    () => dataNilai.filter(item => item.pas_from_cbt && item.pas_needs_save).length,
+    () => dataNilai.filter((item) => item.pas_from_cbt && item.pas_needs_save).length,
     [dataNilai]
   );
 
-  const insets = useSafeAreaInsets();
-  const bottomPadding = Math.max(insets.bottom, Platform.OS === 'android' ? 44 : 20);
+  const renderListHeader = () => (
+    <View style={styles.topStack}>
+      {/* Kartu Filter */}
+      <View style={styles.filterCard}>
+        <View style={styles.twoCol}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.fieldLabel}>Tahun Pelajaran</Text>
+            <View style={styles.pickerWrap}>
+              <Picker
+                selectedValue={filterTahun}
+                onValueChange={(v) => {
+                  setFilterTahun(String(v));
+                  resetDataState();
+                }}
+              >
+                {tahunOptions.map((tp) => (
+                  <Picker.Item key={tp} label={tp} value={tp} />
+                ))}
+              </Picker>
+            </View>
+          </View>
 
-  return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.container}>
-      <View style={[styles.header, { paddingTop: Math.max(insets.top, 20) + 12 }]}>
-        <View style={styles.headerRow}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}><ChevronLeft color="#fff" size={24} /></TouchableOpacity>
-          <Text style={styles.headerTitle}>Input Nilai</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.fieldLabel}>Semester</Text>
+            <View style={styles.pickerWrap}>
+              <Picker
+                selectedValue={filterSemester}
+                onValueChange={(v) => {
+                  setFilterSemester(String(v));
+                  resetDataState();
+                }}
+              >
+                <Picker.Item label="Ganjil" value="Ganjil" />
+                <Picker.Item label="Genap" value="Genap" />
+              </Picker>
+            </View>
+          </View>
         </View>
-        <Text style={styles.headerSubtitle}>
-          Nilai Tugas 1–4, PSTS, {akhirLabel} (CBT), &amp; Ujian Praktik (opsional).
-        </Text>
+
+        <View>
+          <Text style={styles.fieldLabel}>Kelas</Text>
+          <View style={styles.pickerWrap}>
+            <Picker
+              selectedValue={selectedKelasJson}
+              onValueChange={(v) => {
+                setSelectedKelasJson(String(v));
+                resetDataState();
+              }}
+            >
+              <Picker.Item label="-- Pilih Kelas --" value="" />
+              {dataKelas.map((k) => (
+                <Picker.Item
+                  key={k.id}
+                  label={k.nama_kelas}
+                  value={JSON.stringify({ id: k.id, nama: k.nama_kelas, tingkat: k.tingkat })}
+                />
+              ))}
+            </Picker>
+          </View>
+        </View>
+
+        <View>
+          <Text style={styles.fieldLabel}>Mata Pelajaran</Text>
+          <View style={styles.pickerWrap}>
+            <Picker
+              selectedValue={selectedMapelJson}
+              onValueChange={(v) => {
+                setSelectedMapelJson(String(v));
+                resetDataState();
+              }}
+            >
+              <Picker.Item label="-- Pilih Mapel --" value="" />
+              {dataMapel.map((m) => (
+                <Picker.Item
+                  key={m.id}
+                  label={m.nama_mapel}
+                  value={JSON.stringify({ id: m.id, nama: m.nama_mapel })}
+                />
+              ))}
+            </Picker>
+          </View>
+        </View>
+
+        <TouchableOpacity
+          style={[styles.btnFetch, isLoading && { opacity: 0.7 }]}
+          onPress={() => fetchSiswaDanNilai(false)}
+          disabled={isLoading}
+          activeOpacity={0.85}
+        >
+          {isLoading ? (
+            <ActivityIndicator color="#FFFFFF" size="small" />
+          ) : (
+            <RefreshCw size={16} color="#FFFFFF" />
+          )}
+          <Text style={styles.btnFetchText}>
+            {isLoading ? 'Memuat Siswa...' : 'Tampilkan Siswa'}
+          </Text>
+        </TouchableOpacity>
       </View>
 
-      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content} keyboardShouldPersistTaps="handled">
-        
-        {/* SECTION 1: FILTER (Card Filter Tetap) */}
-        <View style={styles.filterCard}>
-          <View style={{ flexDirection: 'row', gap: 12 }}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.filterLabel}>Tahun Pelajaran</Text>
-              <View style={styles.pickerWrapper}>
-                <Picker selectedValue={filterTahun} onValueChange={(v) => { setFilterTahun(v); resetDataState(); }}>
-                  {tahunOptions.map(tp => (
-                    <Picker.Item key={tp} label={tp} value={tp} />
-                  ))}
-                </Picker>
-              </View>
+      {/* KPI + Pencarian + Info CBT saat data termuat */}
+      {dataNilai.length > 0 && (
+        <>
+          <View style={styles.kpiRow}>
+            <View style={styles.kpiCard}>
+              <Text style={styles.kpiLabel}>TUNTAS (≥ {activeKkm})</Text>
+              <Text style={[styles.kpiValue, { color: '#047857' }]}>{kpiStats.tuntas}</Text>
+              <Text style={styles.kpiSub}>Dari {dataNilai.length} siswa</Text>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.filterLabel}>Semester</Text>
-              <View style={styles.pickerWrapper}>
-                <Picker selectedValue={filterSemester} onValueChange={(v) => { setFilterSemester(v); resetDataState(); }}>
-                  <Picker.Item label="Ganjil" value="Ganjil" />
-                  <Picker.Item label="Genap" value="Genap" />
-                </Picker>
-              </View>
+            <View style={styles.kpiCard}>
+              <Text style={styles.kpiLabel}>DI BAWAH KKM</Text>
+              <Text
+                style={[
+                  styles.kpiValue,
+                  { color: kpiStats.belowKkm > 0 ? '#B91C1C' : '#1A1818' },
+                ]}
+              >
+                {kpiStats.belowKkm}
+              </Text>
+              <Text style={styles.kpiSub}>Merah = &lt; KKM {activeKkm}</Text>
             </View>
           </View>
 
-          <Text style={styles.filterLabel}>Kelas</Text>
-          <View style={styles.pickerWrapper}>
-            <Picker selectedValue={selectedKelasJson} onValueChange={(v) => { setSelectedKelasJson(v); resetDataState(); }}>
-              <Picker.Item label="-- Pilih Kelas --" value="" />
-              {dataKelas.map((k, idx) => <Picker.Item key={idx} label={k.nama_kelas} value={JSON.stringify({id: k.id, nama: k.nama_kelas, tingkat: k.tingkat})} />)}
-            </Picker>
-          </View>
-
-          <Text style={styles.filterLabel}>Mata Pelajaran</Text>
-          <View style={styles.pickerWrapper}>
-            <Picker selectedValue={selectedMapelJson} onValueChange={(v) => { setSelectedMapelJson(v); resetDataState(); }}>
-              <Picker.Item label="-- Pilih Mapel --" value="" />
-              {dataMapel.map((m, idx) => <Picker.Item key={idx} label={m.nama_mapel} value={JSON.stringify({id: m.id, nama: m.nama_mapel})} />)}
-            </Picker>
-          </View>
-
-          <TouchableOpacity style={styles.btnFetch} onPress={fetchSiswaDanNilai} disabled={isLoading}>
-            {isLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnFetchText}>Tampilkan Siswa</Text>}
-          </TouchableOpacity>
-        </View>
-
-        {/* SECTION 1B: SEARCH BAR & INFO CBT */}
-        {dataNilai.length > 0 && (
           <View style={styles.toolbarCard}>
-            <View style={styles.searchBarWrapper}>
-              <Search size={18} color="#64748B" />
+            <View style={styles.searchBox}>
+              <Search size={16} color="#94A3B8" />
               <TextInput
                 style={styles.searchInput}
                 placeholder="Cari nama siswa, NIPD, atau NISN..."
@@ -584,7 +829,7 @@ export default function InputNilai() {
                 returnKeyType="search"
               />
               {searchQuery.length > 0 && (
-                <TouchableOpacity onPress={() => setSearchQuery('')} style={styles.clearSearchBtn} activeOpacity={0.7}>
+                <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
                   <X size={16} color="#64748B" />
                 </TouchableOpacity>
               )}
@@ -593,15 +838,15 @@ export default function InputNilai() {
             <View style={styles.toolbarMetaRow}>
               <Text style={styles.searchCountText}>
                 {searchQuery
-                  ? `Menampilkan ${filteredDataNilai.length} dari ${dataNilai.length} siswa`
-                  : `Total ${dataNilai.length} siswa`}
+                  ? `${filteredDataNilai.length} dari ${dataNilai.length} siswa`
+                  : `${dataNilai.length} siswa • CBT ${cbtMeta.syncedCount}/${dataNilai.length}`}
               </Text>
 
               <TouchableOpacity
                 style={styles.cbtSyncBtn}
                 onPress={handleSyncCbtOnly}
                 disabled={isSyncingCbt}
-                activeOpacity={0.75}
+                activeOpacity={0.8}
               >
                 {isSyncingCbt ? (
                   <ActivityIndicator size="small" color="#1E257F" />
@@ -613,637 +858,574 @@ export default function InputNilai() {
             </View>
 
             <View style={styles.cbtInfoBanner}>
-              <MonitorCheck size={16} color="#1E257F" />
+              <MonitorCheck size={15} color="#1E257F" />
               <Text style={styles.cbtInfoText}>
-                Kolom <Text style={{ fontWeight: 'bold' }}>{akhirLabel}</Text> diambil dari hasil Ujian CBT ({cbtMeta.syncedCount}/{dataNilai.length} siswa) &bull; <Text style={{ fontWeight: 'bold', color: '#B91C1C' }}>KKM {activeKkm}</Text> (merah = &lt; KKM).
+                Kolom <Text style={{ fontWeight: '700' }}>{akhirLabel}</Text> terkunci otomatis dari
+                Ujian CBT • KKM <Text style={{ fontWeight: '700', color: '#B91C1C' }}>{activeKkm}</Text>
               </Text>
             </View>
 
             {unsavedCbtCount > 0 && (
               <View style={styles.cbtUnsavedBanner}>
                 <Text style={styles.cbtUnsavedText}>
-                  {unsavedCbtCount} nilai {akhirLabel} CBT terbaru belum tersimpan ke Rapor. Tap &quot;Simpan Semua Nilai&quot;.
+                  {unsavedCbtCount} nilai {akhirLabel} CBT terbaru belum tersimpan. Ketuk
+                  &ldquo;Simpan Semua Nilai&rdquo;.
                 </Text>
               </View>
             )}
           </View>
-        )}
+        </>
+      )}
 
-        {/* SECTION 2: DAFTAR KARTU NILAI SISWA */}
-        {dataNilai.length > 0 && (
-          <View style={styles.cardListContainer}>
-            {filteredDataNilai.length === 0 ? (
-              <View style={styles.emptySearchCard}>
-                <Search size={32} color="#CBD5E1" />
-                <Text style={styles.emptySearchTitle}>Siswa tidak ditemukan</Text>
-                <Text style={styles.emptySearchSub}>
-                  Tidak ada siswa yang cocok dengan kata kunci &quot;{searchQuery}&quot;.
+      {isLoading && (
+        <View style={styles.skeletonStack}>
+          {[1, 2, 3].map((idx) => (
+            <Animated.View key={idx} style={[styles.skeletonCard, { opacity: skeletonAnim }]} />
+          ))}
+        </View>
+      )}
+    </View>
+  );
+
+  return (
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor="#1E257F" />
+
+      {/* Fixed Solid #1E257F Header */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 10, 44) }]}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.headerBtn}
+          hitSlop={8}
+          activeOpacity={0.75}
+          accessibilityLabel="Kembali"
+        >
+          <ChevronLeft size={24} color="#FFFFFF" />
+        </TouchableOpacity>
+        <View style={styles.headerTextWrap}>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            Input Nilai Akademik
+          </Text>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>
+            Tugas 1–4, PSTS, {akhirLabel} (CBT) &amp; Praktik
+          </Text>
+        </View>
+      </View>
+
+      <FlatList
+        data={isLoading ? [] : filteredDataNilai}
+        keyExtractor={(item) => item.row_key}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={[
+          styles.listContent,
+          {
+            paddingBottom:
+              Math.max(insets.bottom, 16) + (dataNilai.length > 0 ? 96 : 28) + keyboardHeight,
+          },
+        ]}
+        ListHeaderComponent={renderListHeader()}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => fetchSiswaDanNilai(true)}
+            colors={['#1E257F']}
+            tintColor="#1E257F"
+          />
+        }
+        ListEmptyComponent={
+          !isLoading ? (
+            dataNilai.length > 0 ? (
+              <View style={styles.emptyCard}>
+                <Search size={34} color="#CBD5E1" />
+                <Text style={styles.emptyTitle}>Siswa Tidak Ditemukan</Text>
+                <Text style={styles.emptySub}>
+                  Tidak ada siswa cocok dengan kata kunci &ldquo;{searchQuery}&rdquo;.
                 </Text>
-                <TouchableOpacity style={styles.btnResetSearch} onPress={() => setSearchQuery('')}>
-                  <Text style={styles.btnResetSearchText}>Reset Pencarian</Text>
+                <TouchableOpacity
+                  style={styles.resetBtn}
+                  onPress={() => setSearchQuery('')}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.resetBtnText}>Reset Pencarian</Text>
                 </TouchableOpacity>
               </View>
             ) : (
-              filteredDataNilai.map((item) => {
-                const studentRank = ranksMap[item.nipd];
-                const avgVal = studentRank?.avg;
-                const avgDisplay = avgVal && avgVal > 0 ? (avgVal % 1 === 0 ? avgVal.toFixed(0) : avgVal.toFixed(1)) : '0';
-                const rankDisplay = avgVal && avgVal > 0 ? String(studentRank?.rank || '0') : '0';
-                const avgBelowKkm = Boolean(studentRank?.hasScore && isScoreBelowKkm(avgVal, activeKkm));
-                const pasBelowKkm = isScoreBelowKkm(item.nilai_pas, activeKkm);
-                const praktikBelowKkm = isScoreBelowKkm(item.nilai_praktik, activeKkm);
+              <View style={styles.emptyCard}>
+                <Edit3 size={34} color="#CBD5E1" />
+                <Text style={styles.emptyTitle}>Pilih Kelas &amp; Mata Pelajaran</Text>
+                <Text style={styles.emptySub}>
+                  Pilih filter di atas lalu ketuk &ldquo;Tampilkan Siswa&rdquo; untuk mulai mengisi
+                  nilai.
+                </Text>
+              </View>
+            )
+          ) : null
+        }
+        renderItem={({ item }) => {
+          const studentRank = ranksMap[item.row_key];
+          const hasAvg = Boolean(studentRank?.hasScore && studentRank.avg !== null);
+          const avgDisplay = hasAvg
+            ? (studentRank.avg as number) % 1 === 0
+              ? (studentRank.avg as number).toFixed(0)
+              : (studentRank.avg as number).toFixed(1)
+            : '-';
+          const rankDisplay = hasAvg && studentRank?.rank ? String(studentRank.rank) : '-';
+          const avgBelowKkm = hasAvg && isScoreBelowKkm(studentRank.avg, activeKkm);
+          const pasBelowKkm = isScoreBelowKkm(item.nilai_pas, activeKkm);
+          const praktikBelowKkm = isScoreBelowKkm(item.nilai_praktik, activeKkm);
 
-                return (
-                  <View key={item.id_siswa || item.nipd} style={styles.studentCard}>
-                    {/* Baris Atas: Nama Siswa & NISN/NIPD (Kiri) | Rata-rata & Rank (Kanan) */}
-                    <View style={styles.cardHeaderRow}>
-                      <View style={styles.studentInfoCol}>
-                        <Text style={styles.studentNameTitle} numberOfLines={2}>
-                          {item.no_urut}. {item.nama_lengkap}
-                        </Text>
-                        <Text style={styles.studentNisnNipd}>
-                          {item.nisn ? item.nisn : '-'} / {item.nipd ? item.nipd : '-'}
-                        </Text>
-                      </View>
+          return (
+            <View style={styles.studentCard}>
+              <View style={styles.cardHeaderRow}>
+                <View style={styles.studentInfoCol}>
+                  <Text style={styles.studentNameTitle} numberOfLines={2}>
+                    {item.no_urut}. {item.nama_lengkap}
+                  </Text>
+                  <Text style={styles.studentMeta}>
+                    {item.nisn || '-'} / {item.nipd || '-'}
+                  </Text>
+                </View>
 
-                      <View style={styles.statBadgesRow}>
-                        {/* Box Rata-rata */}
-                        <View style={styles.statBoxCol}>
-                          <Text style={styles.statLabel}>Rata-rata</Text>
-                          <View style={[styles.avgBox, avgBelowKkm && styles.avgBoxBelowKkm]}>
-                            <Text style={[styles.avgText, avgBelowKkm && styles.avgTextBelowKkm]}>{avgDisplay}</Text>
-                          </View>
-                        </View>
-
-                        {/* Box Rank */}
-                        <View style={styles.statBoxCol}>
-                          <Text style={styles.statLabel}>Rank</Text>
-                          <View style={styles.rankBox}>
-                            <Text style={styles.rankText}>{rankDisplay}</Text>
-                          </View>
-                        </View>
-                      </View>
-                    </View>
-
-                    {/* Baris Nilai 1: Tugas 1 - Tugas 4 */}
-                    <View style={styles.scoresRow}>
-                      <View style={styles.scoreCol}>
-                        <Text style={styles.scoreLabel}>Tugas 1</Text>
-                        <TextInput
-                          style={[
-                            styles.scoreInputField,
-                            isScoreBelowKkm(item.nilai_tugas_1, activeKkm) && styles.scoreInputFieldBelowKkm,
-                          ]}
-                          keyboardType="numeric"
-                          placeholder="-"
-                          placeholderTextColor="#9CA3AF"
-                          value={item.nilai_tugas_1}
-                          onChangeText={(t) => handleInputChange(item.nipd, 'nilai_tugas_1', t)}
-                        />
-                      </View>
-
-                      <View style={styles.scoreCol}>
-                        <Text style={styles.scoreLabel}>Tugas 2</Text>
-                        <TextInput
-                          style={[
-                            styles.scoreInputField,
-                            isScoreBelowKkm(item.nilai_tugas_2, activeKkm) && styles.scoreInputFieldBelowKkm,
-                          ]}
-                          keyboardType="numeric"
-                          placeholder="-"
-                          placeholderTextColor="#9CA3AF"
-                          value={item.nilai_tugas_2}
-                          onChangeText={(t) => handleInputChange(item.nipd, 'nilai_tugas_2', t)}
-                        />
-                      </View>
-
-                      <View style={styles.scoreCol}>
-                        <Text style={styles.scoreLabel}>Tugas 3</Text>
-                        <TextInput
-                          style={[
-                            styles.scoreInputField,
-                            isScoreBelowKkm(item.nilai_tugas_3, activeKkm) && styles.scoreInputFieldBelowKkm,
-                          ]}
-                          keyboardType="numeric"
-                          placeholder="-"
-                          placeholderTextColor="#9CA3AF"
-                          value={item.nilai_tugas_3}
-                          onChangeText={(t) => handleInputChange(item.nipd, 'nilai_tugas_3', t)}
-                        />
-                      </View>
-
-                      <View style={styles.scoreCol}>
-                        <Text style={styles.scoreLabel}>Tugas 4</Text>
-                        <TextInput
-                          style={[
-                            styles.scoreInputField,
-                            isScoreBelowKkm(item.nilai_tugas_4, activeKkm) && styles.scoreInputFieldBelowKkm,
-                          ]}
-                          keyboardType="numeric"
-                          placeholder="-"
-                          placeholderTextColor="#9CA3AF"
-                          value={item.nilai_tugas_4}
-                          onChangeText={(t) => handleInputChange(item.nipd, 'nilai_tugas_4', t)}
-                        />
-                      </View>
-                    </View>
-
-                    {/* Baris Nilai 2: PSTS, PSAS/PSAT/PSAJ (CBT), & Ujian Praktik (Opsional) */}
-                    <View style={styles.scoresRowSecondary}>
-                      <View style={styles.scoreCol}>
-                        <Text style={styles.scoreLabel}>PSTS</Text>
-                        <TextInput
-                          style={[
-                            styles.scoreInputField,
-                            isScoreBelowKkm(item.nilai_pts, activeKkm) && styles.scoreInputFieldBelowKkm,
-                          ]}
-                          keyboardType="numeric"
-                          placeholder="-"
-                          placeholderTextColor="#9CA3AF"
-                          value={item.nilai_pts}
-                          onChangeText={(t) => handleInputChange(item.nipd, 'nilai_pts', t)}
-                        />
-                      </View>
-
-                      <View style={styles.scoreCol}>
-                        <View style={styles.scoreLabelRow}>
-                          <Text style={[styles.scoreLabel, styles.scoreLabelCbt, styles.scoreLabelInline]}>{akhirLabel}</Text>
-                          <Lock size={10} color="#1E257F" />
-                        </View>
-                        <TextInput
-                          style={[
-                            styles.scoreInputField,
-                            pasBelowKkm
-                              ? styles.scoreInputFieldBelowKkm
-                              : item.nilai_pas !== ''
-                              ? styles.scoreInputFieldCbt
-                              : styles.scoreInputFieldLocked,
-                          ]}
-                          keyboardType="numeric"
-                          placeholder="-"
-                          placeholderTextColor="#9CA3AF"
-                          value={item.nilai_pas}
-                          editable={false}
-                        />
-                        <Text style={item.pas_from_cbt ? styles.cbtMiniTag : styles.lockedMiniTag}>
-                          {item.pas_from_cbt ? 'CBT • Terkunci' : 'Otomatis CBT'}
-                        </Text>
-                      </View>
-
-                      <View style={styles.scoreCol}>
-                        <Text style={[styles.scoreLabel, styles.scoreLabelPraktik]}>Ujian Praktik</Text>
-                        <TextInput
-                          style={[
-                            styles.scoreInputField,
-                            praktikBelowKkm ? styles.scoreInputFieldBelowKkm : styles.scoreInputFieldPraktik,
-                          ]}
-                          keyboardType="numeric"
-                          placeholder="-"
-                          placeholderTextColor="#9CA3AF"
-                          value={item.nilai_praktik}
-                          onChangeText={(t) => handleInputChange(item.nipd, 'nilai_praktik', t)}
-                        />
-                        <Text style={styles.praktikMiniTag}>Opsional</Text>
-                      </View>
-                    </View>
-
-                    {/* Tujuan Pembelajaran yang tercapai */}
-                    <Text style={styles.tpSectionTitle}>Tujuan Pembelajaran yang tercapai</Text>
-                    
-                    <View style={styles.tpContainerBox}>
-                      {dataTP.length === 0 ? (
-                        <Text style={styles.emptyTPText}>Belum ada data Tujuan Pembelajaran untuk kelas dan mapel ini</Text>
-                      ) : (
-                        dataTP.map((tp) => {
-                          const isChecked = item.capaian_optimal?.includes(tp.id);
-                          return (
-                            <TouchableOpacity
-                              key={tp.id}
-                              style={styles.tpItemRow}
-                              onPress={() => handleCheckboxChange(item.nipd, 'capaian_optimal', tp.id)}
-                              activeOpacity={0.7}
-                            >
-                              {isChecked ? (
-                                <CheckCircle2 size={18} color="#2563EB" />
-                              ) : (
-                                <View style={styles.uncheckedCircle} />
-                              )}
-                              <Text style={[styles.tpItemText, isChecked && styles.tpItemTextChecked]}>
-                                {tp.tujuan_pembelajaran}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })
-                      )}
+                <View style={styles.statBadgesRow}>
+                  <View style={styles.statBoxCol}>
+                    <Text style={styles.statLabel}>Rapor</Text>
+                    <View style={[styles.avgBox, avgBelowKkm && styles.avgBoxBelowKkm]}>
+                      <Text style={[styles.avgText, avgBelowKkm && styles.avgTextBelowKkm]}>
+                        {avgDisplay}
+                      </Text>
                     </View>
                   </View>
-                );
-              })
-            )}
-          </View>
-        )}
 
-        {/* Spacer di bawah agar konten terbawah tidak tertutup tombol simpan */}
-        <View style={{ height: 130 + bottomPadding }} />
-      </ScrollView>
+                  <View style={styles.statBoxCol}>
+                    <Text style={styles.statLabel}>Rank</Text>
+                    <View style={styles.rankBox}>
+                      <Text style={styles.rankText}>{rankDisplay}</Text>
+                    </View>
+                  </View>
+                </View>
+              </View>
 
-      {/* Floating Save Button - Diangkat ke atas agar tidak tertutup navigasi bawaan Android */}
-      {dataNilai.length > 0 && (
-        <View style={[styles.floatingAction, { bottom: bottomPadding + 14 }]}>
-          <TouchableOpacity style={styles.btnSaveFull} onPress={handleSimpan} disabled={isSaving} activeOpacity={0.85}>
+              {/* Baris Nilai 1: Tugas 1–4 */}
+              <View style={styles.scoresRow}>
+                {[
+                  { key: 'nilai_tugas_1', label: 'Tugas 1' },
+                  { key: 'nilai_tugas_2', label: 'Tugas 2' },
+                  { key: 'nilai_tugas_3', label: 'Tugas 3' },
+                  { key: 'nilai_tugas_4', label: 'Tugas 4' },
+                ].map((f) => (
+                  <View key={f.key} style={styles.scoreCol}>
+                    <Text style={styles.scoreLabel}>{f.label}</Text>
+                    <TextInput
+                      style={[
+                        styles.scoreInputField,
+                        isScoreBelowKkm(item[f.key], activeKkm) && styles.scoreInputFieldBelowKkm,
+                      ]}
+                      keyboardType="numeric"
+                      placeholder="-"
+                      placeholderTextColor="#94A3B8"
+                      value={item[f.key]}
+                      onChangeText={(t) => handleInputChange(item.row_key, f.key, t)}
+                    />
+                  </View>
+                ))}
+              </View>
+
+              {/* Baris Nilai 2: PSTS, Ujian Akhir CBT (Terkunci), Ujian Praktik */}
+              <View style={styles.scoresRowSecondary}>
+                <View style={styles.scoreCol}>
+                  <Text style={styles.scoreLabel}>PSTS</Text>
+                  <TextInput
+                    style={[
+                      styles.scoreInputField,
+                      isScoreBelowKkm(item.nilai_pts, activeKkm) && styles.scoreInputFieldBelowKkm,
+                    ]}
+                    keyboardType="numeric"
+                    placeholder="-"
+                    placeholderTextColor="#94A3B8"
+                    value={item.nilai_pts}
+                    onChangeText={(t) => handleInputChange(item.row_key, 'nilai_pts', t)}
+                  />
+                </View>
+
+                <View style={styles.scoreCol}>
+                  <View style={styles.scoreLabelRow}>
+                    <Text style={[styles.scoreLabel, { color: '#1E257F', marginBottom: 0 }]}>
+                      {akhirLabel}
+                    </Text>
+                    <Lock size={10} color="#1E257F" />
+                  </View>
+                  <TextInput
+                    style={[
+                      styles.scoreInputField,
+                      pasBelowKkm
+                        ? styles.scoreInputFieldBelowKkm
+                        : item.nilai_pas !== ''
+                          ? styles.scoreInputFieldCbt
+                          : styles.scoreInputFieldLocked,
+                    ]}
+                    placeholder="-"
+                    placeholderTextColor="#94A3B8"
+                    value={item.nilai_pas}
+                    editable={false}
+                  />
+                  <Text style={item.pas_from_cbt ? styles.cbtMiniTag : styles.lockedMiniTag}>
+                    {item.pas_from_cbt ? 'CBT • Terkunci' : 'Otomatis CBT'}
+                  </Text>
+                </View>
+
+                <View style={styles.scoreCol}>
+                  <Text style={[styles.scoreLabel, { color: '#047857' }]}>Ujian Praktik</Text>
+                  <TextInput
+                    style={[
+                      styles.scoreInputField,
+                      praktikBelowKkm
+                        ? styles.scoreInputFieldBelowKkm
+                        : styles.scoreInputFieldPraktik,
+                    ]}
+                    keyboardType="numeric"
+                    placeholder="-"
+                    placeholderTextColor="#94A3B8"
+                    value={item.nilai_praktik}
+                    onChangeText={(t) => handleInputChange(item.row_key, 'nilai_praktik', t)}
+                  />
+                  <Text style={styles.praktikMiniTag}>Opsional</Text>
+                </View>
+              </View>
+
+              {/* Capaian Tujuan Pembelajaran */}
+              <Text style={styles.tpSectionTitle}>Tujuan Pembelajaran Tercapai</Text>
+              <View style={styles.tpContainerBox}>
+                {dataTP.length === 0 ? (
+                  <Text style={styles.emptyTPText}>
+                    Belum ada Tujuan Pembelajaran aktif untuk kelas dan mapel ini.
+                  </Text>
+                ) : (
+                  dataTP.map((tp) => {
+                    const isChecked = item.capaian_optimal?.includes(Number(tp.id));
+                    return (
+                      <TouchableOpacity
+                        key={tp.id}
+                        style={styles.tpItemRow}
+                        onPress={() => handleToggleOptimalTP(item.row_key, tp.id)}
+                        activeOpacity={0.7}
+                      >
+                        {isChecked ? (
+                          <CheckCircle2 size={18} color="#1E257F" />
+                        ) : (
+                          <View style={styles.uncheckedCircle} />
+                        )}
+                        <Text style={[styles.tpItemText, isChecked && styles.tpItemTextChecked]}>
+                          {tp.tujuan_pembelajaran}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })
+                )}
+              </View>
+            </View>
+          );
+        }}
+      />
+
+      {/* Sticky Bottom Save Bar (Aman terhadap navigasi HP & tidak menutupi saat keyboard aktif) */}
+      {dataNilai.length > 0 && !isKeyboardVisible && (
+        <View
+          style={[
+            styles.stickyFooter,
+            { paddingBottom: Math.max(insets.bottom, 16) },
+          ]}
+        >
+          <TouchableOpacity
+            style={[styles.btnSaveFull, isSaving && { opacity: 0.7 }]}
+            onPress={handleSimpan}
+            disabled={isSaving}
+            activeOpacity={0.85}
+          >
             {isSaving ? (
-              <ActivityIndicator color="#fff" />
+              <ActivityIndicator color="#FFFFFF" size="small" />
             ) : (
-              <>
-                <Save color="#fff" size={20} />
-                <Text style={styles.btnSaveFullText}>Simpan Semua Nilai</Text>
-              </>
+              <Save color="#FFFFFF" size={18} />
             )}
+            <Text style={styles.btnSaveFullText}>
+              {isSaving ? 'Menyimpan Nilai...' : 'Simpan Semua Nilai'}
+            </Text>
           </TouchableOpacity>
         </View>
       )}
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f3f4f6' },
-  header: { backgroundColor: '#1E257F', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-  backBtn: { marginRight: 16 },
-  headerTitle: { fontSize: 22, fontWeight: 'bold', color: '#fff' },
-  headerSubtitle: { color: '#ECEEFF', fontSize: 13 },
-  
-  content: { flex: 1, padding: 16 },
-  filterCard: { backgroundColor: '#fff', padding: 16, borderRadius: 18, marginBottom: 14, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.04, shadowRadius: 4, elevation: 2 },
-  filterLabel: { fontSize: 12, fontWeight: 'bold', color: '#6C757D', marginBottom: 4 },
-  pickerWrapper: { backgroundColor: '#F8F9FA', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, marginBottom: 12, overflow: 'hidden' },
-  btnFetch: { backgroundColor: '#1E257F', paddingVertical: 14, borderRadius: 12, alignItems: 'center', marginTop: 8 },
-  btnFetchText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
-
-  toolbarCard: {
-    backgroundColor: '#fff',
-    padding: 14,
-    borderRadius: 16,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    gap: 10,
-  },
-  searchBarWrapper: {
+  container: { flex: 1, backgroundColor: '#F8F9FA' },
+  header: {
+    backgroundColor: '#1E257F',
+    paddingBottom: 14,
+    paddingHorizontal: GOLDEN.space.md,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F8FAFC',
+    gap: GOLDEN.space.sm,
+  },
+  headerBtn: {
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTextWrap: { flex: 1 },
+  headerTitle: { fontSize: 18, fontWeight: '700', color: '#FFFFFF' },
+  headerSubtitle: { fontSize: 12, color: '#E0E7FF', marginTop: 2 },
+
+  listContent: { padding: GOLDEN.space.md, gap: 14 },
+  topStack: { gap: 12, marginBottom: 4 },
+
+  filterCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 12,
-    paddingHorizontal: 12,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.md,
+    gap: 10,
+  },
+  twoCol: { flexDirection: 'row', gap: GOLDEN.space.sm },
+  fieldLabel: { fontSize: 12, fontWeight: '700', color: '#475569', marginBottom: 4 },
+  pickerWrap: {
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
+    overflow: 'hidden',
+  },
+  btnFetch: {
+    minHeight: 46,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#1E257F',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
+    marginTop: 4,
   },
-  searchInput: {
+  btnFetchText: { fontSize: GOLDEN.text.sm, fontWeight: '700', color: '#FFFFFF' },
+
+  kpiRow: { flexDirection: 'row', gap: GOLDEN.space.sm },
+  kpiCard: {
     flex: 1,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: '#1A1818',
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 14,
   },
-  clearSearchBtn: {
-    padding: 4,
+  kpiLabel: { fontSize: GOLDEN.text.xs, fontWeight: '700', color: '#64748B', letterSpacing: 0.4 },
+  kpiValue: { fontSize: GOLDEN.text.md, fontWeight: '800', color: '#1A1818', marginTop: 4 },
+  kpiSub: { fontSize: 11, color: '#64748B', marginTop: 2 },
+
+  toolbarCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 14,
+    gap: 10,
   },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: GOLDEN.space.xl,
+    paddingHorizontal: 12,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  searchInput: { flex: 1, fontSize: GOLDEN.text.sm, color: '#1A1818', paddingVertical: 8 },
   toolbarMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
-  searchCountText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#64748B',
-  },
+  searchCountText: { fontSize: 12, fontWeight: '600', color: '#64748B' },
   cbtSyncBtn: {
+    minHeight: 36,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#EEF2FF',
+    backgroundColor: '#ECEEFF',
     borderWidth: 1,
     borderColor: '#C7D2FE',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
+    paddingHorizontal: 12,
+    borderRadius: GOLDEN.radius.sm,
   },
-  cbtSyncBtnText: {
-    fontSize: 12,
-    fontWeight: 'bold',
-    color: '#1E257F',
-  },
+  cbtSyncBtnText: { fontSize: 12, fontWeight: '700', color: '#1E257F' },
   cbtInfoBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#EEF2FF',
-    borderRadius: 10,
+    backgroundColor: '#ECEEFF',
+    borderRadius: GOLDEN.radius.md,
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
-  cbtInfoText: {
-    flex: 1,
-    fontSize: 12,
-    color: '#1E257F',
-    lineHeight: 17,
-  },
+  cbtInfoText: { flex: 1, fontSize: 12, color: '#1E257F', lineHeight: 17 },
   cbtUnsavedBanner: {
-    backgroundColor: '#FEF3C7',
-    borderRadius: 10,
+    backgroundColor: '#FFFBEB',
+    borderRadius: GOLDEN.radius.md,
     paddingHorizontal: 10,
     paddingVertical: 8,
     borderWidth: 1,
     borderColor: '#FDE68A',
   },
-  cbtUnsavedText: {
-    fontSize: 12,
-    color: '#92400E',
-    fontWeight: '600',
-    lineHeight: 17,
-  },
-  emptySearchCard: {
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: 28,
-    alignItems: 'center',
-    gap: 6,
-  },
-  emptySearchTitle: {
-    fontSize: 15,
-    fontWeight: 'bold',
-    color: '#334155',
-    marginTop: 4,
-  },
-  emptySearchSub: {
-    fontSize: 13,
-    color: '#64748B',
-    textAlign: 'center',
-  },
-  btnResetSearch: {
-    marginTop: 8,
-    backgroundColor: '#1E257F',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 10,
-  },
-  btnResetSearchText: {
-    color: '#fff',
-    fontSize: 13,
-    fontWeight: 'bold',
-  },
+  cbtUnsavedText: { fontSize: 12, color: '#92400E', fontWeight: '600', lineHeight: 17 },
 
-  cardListContainer: { gap: 16 },
+  skeletonStack: { gap: 12 },
+  skeletonCard: { height: 220, borderRadius: GOLDEN.radius.lg, backgroundColor: '#E2E8F0' },
+
   studentCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    padding: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 2,
+    padding: GOLDEN.space.md,
   },
   cardHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-  },
-  studentInfoCol: {
-    flex: 1,
-    paddingRight: 8,
-  },
-  studentNameTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#1A1818',
-    letterSpacing: -0.3,
-  },
-  studentNisnNipd: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#6C757D',
-    marginTop: 2,
-  },
-  statBadgesRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 8,
   },
-  statBoxCol: {
-    alignItems: 'center',
-  },
-  statLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#1A1818',
-    marginBottom: 3,
-  },
+  studentInfoCol: { flex: 1 },
+  studentNameTitle: { fontSize: GOLDEN.text.base, fontWeight: '700', color: '#1A1818' },
+  studentMeta: { fontSize: 12, color: '#64748B', marginTop: 2 },
+  statBadgesRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  statBoxCol: { alignItems: 'center' },
+  statLabel: { fontSize: 10, fontWeight: '700', color: '#64748B', marginBottom: 3 },
   avgBox: {
     borderWidth: 1.5,
-    borderColor: '#00B4D8',
-    borderRadius: 8,
-    backgroundColor: '#ffffff',
+    borderColor: '#1E257F',
+    borderRadius: GOLDEN.radius.sm,
+    backgroundColor: '#ECEEFF',
     paddingVertical: 3,
-    paddingHorizontal: 12,
-    minWidth: 48,
+    paddingHorizontal: 10,
+    minWidth: 46,
     alignItems: 'center',
-    justifyContent: 'center',
   },
-  avgBoxBelowKkm: {
-    borderColor: '#EF4444',
-    backgroundColor: '#FEE2E2',
-  },
-  avgText: {
-    fontSize: 13,
-    fontWeight: 'bold',
-    color: '#00B4D8',
-  },
-  avgTextBelowKkm: {
-    color: '#B91C1C',
-  },
+  avgBoxBelowKkm: { borderColor: '#DC2626', backgroundColor: '#FEE2E2' },
+  avgText: { fontSize: GOLDEN.text.sm, fontWeight: '800', color: '#1E257F' },
+  avgTextBelowKkm: { color: '#B91C1C' },
   rankBox: {
     borderWidth: 1.5,
-    borderColor: '#2EC4B6',
-    borderRadius: 8,
-    backgroundColor: '#ffffff',
+    borderColor: '#059669',
+    borderRadius: GOLDEN.radius.sm,
+    backgroundColor: '#ECFDF5',
     paddingVertical: 3,
-    paddingHorizontal: 12,
-    minWidth: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rankText: {
-    fontSize: 13,
-    fontWeight: 'bold',
-    color: '#2EC4B6',
-  },
-  scoresRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginTop: 14,
-  },
-  scoresRowSecondary: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginTop: 10,
-  },
-  scoreCol: {
-    flex: 1,
+    paddingHorizontal: 10,
+    minWidth: 42,
     alignItems: 'center',
   },
-  scoreLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#1A1818',
-    marginBottom: 4,
-  },
-  scoreLabelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-    marginBottom: 4,
-  },
-  scoreLabelInline: {
-    marginBottom: 0,
-  },
-  scoreLabelCbt: {
-    color: '#1E257F',
-  },
-  scoreLabelPraktik: {
-    color: '#047857',
-  },
+  rankText: { fontSize: GOLDEN.text.sm, fontWeight: '800', color: '#047857' },
+
+  scoresRow: { flexDirection: 'row', gap: 8, marginTop: 14 },
+  scoresRowSecondary: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  scoreCol: { flex: 1, alignItems: 'center' },
+  scoreLabel: { fontSize: 11, fontWeight: '700', color: '#334155', marginBottom: 4 },
+  scoreLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginBottom: 4 },
   scoreInputField: {
     width: '100%',
+    minHeight: 40,
     borderWidth: 1,
     borderColor: '#CBD5E1',
-    borderRadius: 8,
+    borderRadius: GOLDEN.radius.sm,
     backgroundColor: '#FFFFFF',
     paddingVertical: 6,
-    paddingHorizontal: 2,
+    paddingHorizontal: 4,
     fontSize: 14,
-    fontWeight: 'bold',
-    color: '#1A1818',
-    textAlign: 'center',
-  },
-  scoreInputFieldCbt: {
-    backgroundColor: '#EEF2FF',
-    borderColor: '#818CF8',
-    color: '#1E257F',
-  },
-  scoreInputFieldLocked: {
-    backgroundColor: '#F3F4F6',
-    borderColor: '#E5E7EB',
-    color: '#9CA3AF',
-  },
-  scoreInputFieldPraktik: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#6EE7B7',
-    color: '#065F46',
-  },
-  scoreInputFieldBelowKkm: {
-    backgroundColor: '#FEE2E2',
-    borderColor: '#FCA5A5',
-    color: '#B91C1C',
-  },
-  cbtMiniTag: {
-    marginTop: 3,
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#1E257F',
-    letterSpacing: 0.4,
-  },
-  lockedMiniTag: {
-    marginTop: 3,
-    fontSize: 9,
-    fontWeight: '600',
-    color: '#6B7280',
-  },
-  praktikMiniTag: {
-    marginTop: 3,
-    fontSize: 9,
     fontWeight: '700',
-    color: '#059669',
-    letterSpacing: 0.3,
-  },
-  tpSectionTitle: {
-    textAlign: 'center',
-    fontSize: 13,
-    fontWeight: 'bold',
     color: '#1A1818',
+    textAlign: 'center',
+  },
+  scoreInputFieldCbt: { backgroundColor: '#ECEEFF', borderColor: '#818CF8', color: '#1E257F' },
+  scoreInputFieldLocked: { backgroundColor: '#F1F5F9', borderColor: '#E2E8F0', color: '#94A3B8' },
+  scoreInputFieldPraktik: { backgroundColor: '#ECFDF5', borderColor: '#6EE7B7', color: '#065F46' },
+  scoreInputFieldBelowKkm: { backgroundColor: '#FEE2E2', borderColor: '#FCA5A5', color: '#B91C1C' },
+  cbtMiniTag: { marginTop: 3, fontSize: 9, fontWeight: '800', color: '#1E257F' },
+  lockedMiniTag: { marginTop: 3, fontSize: 9, fontWeight: '600', color: '#64748B' },
+  praktikMiniTag: { marginTop: 3, fontSize: 9, fontWeight: '700', color: '#047857' },
+
+  tpSectionTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
     marginTop: 14,
-    marginBottom: 8,
+    marginBottom: 6,
   },
   tpContainerBox: {
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    borderRadius: 14,
+    borderRadius: GOLDEN.radius.md,
     backgroundColor: '#F8F9FA',
-    padding: 12,
+    padding: 10,
   },
   emptyTPText: {
     fontSize: 12,
-    color: '#ADB5BD',
+    color: '#94A3B8',
     fontStyle: 'italic',
     textAlign: 'center',
-    paddingVertical: 6,
+    paddingVertical: 4,
   },
-  tpItemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 5,
-    gap: 8,
-  },
+  tpItemRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, gap: 8 },
   uncheckedCircle: {
     width: 18,
     height: 18,
     borderRadius: 9,
     borderWidth: 1.5,
-    borderColor: '#ADB5BD',
-    backgroundColor: '#ffffff',
+    borderColor: '#94A3B8',
+    backgroundColor: '#FFFFFF',
   },
-  tpItemText: {
-    flex: 1,
-    fontSize: 12,
-    color: '#6C757D',
-    lineHeight: 18,
+  tpItemText: { flex: 1, fontSize: 12, color: '#64748B', lineHeight: 18 },
+  tpItemTextChecked: { color: '#1A1818', fontWeight: '600' },
+
+  emptyCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.lg,
+    alignItems: 'center',
+    gap: 6,
   },
-  tpItemTextChecked: {
-    color: '#1A1818',
-    fontWeight: '500',
+  emptyTitle: { fontSize: 15, fontWeight: '700', color: '#334155', marginTop: 4 },
+  emptySub: { fontSize: 12, color: '#64748B', textAlign: 'center', lineHeight: 18 },
+  resetBtn: {
+    marginTop: 8,
+    minHeight: GOLDEN.space.xl,
+    paddingHorizontal: 18,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#1E257F',
+    justifyContent: 'center',
   },
-  floatingAction: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
+  resetBtnText: { fontSize: GOLDEN.text.sm, fontWeight: '700', color: '#FFFFFF' },
+
+  stickyFooter: {
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    paddingTop: 12,
+    paddingHorizontal: GOLDEN.space.md,
   },
   btnSaveFull: {
+    minHeight: 48,
+    borderRadius: GOLDEN.radius.md,
     backgroundColor: '#1E257F',
-    paddingVertical: 15,
-    borderRadius: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    shadowColor: '#1E257F',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 6,
   },
-  btnSaveFullText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
+  btnSaveFullText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
 });

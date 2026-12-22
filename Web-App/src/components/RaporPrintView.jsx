@@ -146,8 +146,19 @@ const renderCapaianParagraphs = (m) => {
   );
 };
 
-const RaporPrintView = ({ data, studentIndex = 0, includeHarianPsts = true }) => {
+const RaporPrintView = ({
+  data,
+  studentIndex = 0,
+  includeHarianPsts = true,
+  selectedSections = null,
+}) => {
   if (!data) return null;
+
+  const showHarianPsts = selectedSections ? Boolean(selectedSections.harianPsts) : Boolean(includeHarianPsts);
+  const showHasilBelajar = selectedSections ? Boolean(selectedSections.hasilBelajar) : true;
+  const showPelengkapTtd = selectedSections ? Boolean(selectedSections.pelengkapTtd) : true;
+
+  if (!showHarianPsts && !showHasilBelajar && !showPelengkapTtd) return null;
 
   const {
     siswa, lembaga, kelas, waliKelas, kepalaSekolah,
@@ -261,8 +272,8 @@ const RaporPrintView = ({ data, studentIndex = 0, includeHarianPsts = true }) =>
       className={`w-full bg-white rapor-print-container text-black rapor-student-sheet-${studentIndex}`}
       style={{ fontFamily: "'AmiriArabic', Arial, Helvetica, sans-serif", fontSize: '10.5pt' }}
     >
-      {/* Bagian 1 (Halaman 1): Nilai Harian 1-4 & PSTS (opsional sesuai toggle) */}
-      {includeHarianPsts && (
+      {/* Bagian 1: Nilai Harian 1-4 & PSTS (opsional sesuai ceklis) */}
+      {showHarianPsts && (
         <div className="print-page">
           {renderIdentitasSiswa()}
 
@@ -315,54 +326,57 @@ const RaporPrintView = ({ data, studentIndex = 0, includeHarianPsts = true }) =>
         </div>
       )}
 
-      {/* Bagian 2 (Halaman 2+, atau Halaman 1 jika Nilai Harian & PSTS dinonaktifkan): Laporan Hasil Belajar */}
-      <div className={`print-page ${includeHarianPsts ? 'rapor-print-section-break' : ''}`.trim()}>
-        {renderIdentitasSiswa()}
+      {/* Bagian 2: Laporan Hasil Belajar (opsional sesuai ceklis) */}
+      {showHasilBelajar && (
+        <div className={`print-page ${showHarianPsts ? 'rapor-print-section-break' : ''}`.trim()}>
+          {renderIdentitasSiswa()}
 
-        <h2 className="text-center font-bold text-lg mb-4 mt-6">LAPORAN HASIL BELAJAR</h2>
+          <h2 className="text-center font-bold text-lg mb-4 mt-6">LAPORAN HASIL BELAJAR</h2>
 
-        <table className="w-full border-collapse border border-black text-sm mb-4">
-          <thead>
-            <tr className="bg-gray-100 font-bold">
-              <th className="border border-black py-2 w-10 text-center">No</th>
-              <th className="border border-black py-2 w-48 text-center">Mata Pelajaran</th>
-              <th className="border border-black py-2 w-20 text-center">Nilai Akhir</th>
-              <th className="border border-black py-2 text-center">Capaian Kompetensi</th>
-            </tr>
-          </thead>
-          <tbody>
-            {resolvedMapelGroups.length > 0 ? (
-              resolvedMapelGroups.map((group, gIdx) => (
-                <React.Fragment key={`grp-${group.kelompok}-${gIdx}`}>
-                  <tr>
-                    <td colSpan={4} className="border border-black px-2 py-1 font-bold bg-gray-50">
-                      {group.kelompok}
-                    </td>
-                  </tr>
-                  {group.items?.length > 0 ? (
-                    group.items.map((m, i) => renderMapelRow(m, i))
-                  ) : (
+          <table className="w-full border-collapse border border-black text-sm mb-4">
+            <thead>
+              <tr className="bg-gray-100 font-bold">
+                <th className="border border-black py-2 w-10 text-center">No</th>
+                <th className="border border-black py-2 w-48 text-center">Mata Pelajaran</th>
+                <th className="border border-black py-2 w-20 text-center">Nilai Akhir</th>
+                <th className="border border-black py-2 text-center">Capaian Kompetensi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {resolvedMapelGroups.length > 0 ? (
+                resolvedMapelGroups.map((group, gIdx) => (
+                  <React.Fragment key={`grp-${group.kelompok}-${gIdx}`}>
                     <tr>
-                      <td colSpan={4} className="border border-black px-2 py-1 text-center italic">
-                        Tidak ada data
+                      <td colSpan={4} className="border border-black px-2 py-1 font-bold bg-gray-50">
+                        {group.kelompok}
                       </td>
                     </tr>
-                  )}
-                </React.Fragment>
-              ))
-            ) : (
-              <tr>
-                <td colSpan={4} className="border border-black px-2 py-1 text-center italic">
-                  Tidak ada data
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+                    {group.items?.length > 0 ? (
+                      group.items.map((m, i) => renderMapelRow(m, i))
+                    ) : (
+                      <tr>
+                        <td colSpan={4} className="border border-black px-2 py-1 text-center italic">
+                          Tidak ada data
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={4} className="border border-black px-2 py-1 text-center italic">
+                    Tidak ada data
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
 
-      {/* Bagian 3 (Halaman Terakhir): Kokurikuler, Ekskul, Absensi, Catatan, TTD */}
-      <div className="print-page rapor-print-section-break pt-2">
+      {/* Bagian 3: Kokurikuler, Ekskul, Absensi, Catatan, TTD (opsional sesuai ceklis) */}
+      {showPelengkapTtd && (
+        <div className={`print-page ${(showHarianPsts || showHasilBelajar) ? 'rapor-print-section-break' : ''} pt-2`.trim()}>
         {/* KOKURIKULER */}
         <table className="w-full border-collapse border border-black text-sm mb-6">
           <thead>
@@ -529,6 +543,7 @@ const RaporPrintView = ({ data, studentIndex = 0, includeHarianPsts = true }) =>
           </table>
         </div>
       </div>
+      )}
     </div>
   );
 };

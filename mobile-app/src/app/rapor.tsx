@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
+  FlatList,
   TouchableOpacity,
   ActivityIndicator,
   Alert,
@@ -14,11 +15,23 @@ import {
   Modal,
   TextInput,
   Switch,
+  StatusBar,
+  Animated,
 } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Picker } from '@react-native-picker/picker';
-import { ChevronLeft, Printer, Search, BookOpen, X, RotateCcw, Users } from 'lucide-react-native';
+import {
+  ChevronLeft,
+  Printer,
+  Search,
+  BookOpen,
+  X,
+  RotateCcw,
+  Users,
+  RefreshCw,
+  Check,
+} from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as Print from 'expo-print';
@@ -47,26 +60,71 @@ import {
   getStudentOverrideKey,
 } from '../utils/sampulIdentitasHelper';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
+import { useKeyboardInset } from '../hooks/useKeyboardInset';
 
-const INCLUDE_HARIAN_PSTS_STORAGE_KEY = 'smpithm_rapor_include_harian_psts';
+const GOLDEN = {
+  text: { xs: 10, sm: 13, base: 16, md: 20, lg: 26 },
+  space: { '2xs': 4, xs: 6, sm: 10, md: 16, lg: 26, xl: 42 },
+  radius: { sm: 6, md: 10, lg: 16, xl: 26, pill: 9999 },
+} as const;
+
+type PrintSections = {
+  harianPsts: boolean;
+  hasilBelajar: boolean;
+  pelengkapTtd: boolean;
+};
+
+const PRINT_SECTIONS_STORAGE_KEY = 'smpithm_rapor_print_sections';
+const LEGACY_HARIAN_PSTS_KEY = 'smpithm_rapor_include_harian_psts';
+
+const DEFAULT_PRINT_SECTIONS: PrintSections = {
+  harianPsts: true,
+  hasilBelajar: true,
+  pelengkapTtd: true,
+};
+
+const PRINT_SECTION_ITEMS: { key: keyof PrintSections; title: string; desc: string }[] = [
+  {
+    key: 'harianPsts',
+    title: 'Nilai Harian & PSTS',
+    desc: 'Tabel Nilai Harian 1–4 & PSTS',
+  },
+  {
+    key: 'hasilBelajar',
+    title: 'Laporan Hasil Belajar',
+    desc: 'Nilai Akhir & Capaian Kompetensi',
+  },
+  {
+    key: 'pelengkapTtd',
+    title: 'Pelengkap & TTD',
+    desc: 'Kokurikuler, Ekskul, Absensi, Catatan & TTD',
+  },
+];
 
 export default function RaporGuru() {
   const insets = useSafeAreaInsets();
+  const { keyboardHeight } = useKeyboardInset();
+  const skeletonAnim = useRef(new Animated.Value(0.45)).current;
+  const fetchSeqRef = useRef(0);
   const bottomSafe = Math.max(insets.bottom, Platform.OS === 'android' ? 24 : 16);
-  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
+
   const defaultTahun = getDefaultTahunPelajaran();
   const defaultSemester = getDefaultSemester();
   const tahunOptions = useMemo(() => getDaftarTahunPelajaran(2023), []);
 
   const [filterTahun, setFilterTahun] = useState(defaultTahun);
   const [filterSemester, setFilterSemester] = useState<string>(defaultSemester);
-  const [includeHarianPsts, setIncludeHarianPsts] = useState<boolean>(true);
-  
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedSections, setSelectedSections] = useState<PrintSections>({
+    ...DEFAULT_PRINT_SECTIONS,
+  });
+
   const [dataKelas, setDataKelas] = useState<any[]>([]);
-  const [selectedKelasJson, setSelectedKelasJson] = useState('');
-  
+  const [selectedKelasId, setSelectedKelasId] = useState('');
+
   const [dataSiswa, setDataSiswa] = useState<any[]>([]);
   const [lembagaInfo, setLembagaInfo] = useState<any>(null);
+  const [isInitialKelasLoading, setIsInitialKelasLoading] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [isPrinting, setIsPrinting] = useState(false);
   const [printingLabel, setPrintingLabel] = useState('Menyiapkan PDF Rapor...');
@@ -81,16 +139,53 @@ export default function RaporGuru() {
   const [massalDiKelas, setMassalDiKelas] = useState('VII');
   const [massalTanggalDiterima, setMassalTanggalDiterima] = useState('');
 
+  const selectedKelasObj = useMemo(
+    () => dataKelas.find((k) => String(k.id) === String(selectedKelasId)) || null,
+    [dataKelas, selectedKelasId]
+  );
+
+  const activeSectionCount = useMemo(
+    () => Object.values(selectedSections).filter(Boolean).length,
+    [selectedSections]
+  );
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(skeletonAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
+        Animated.timing(skeletonAnim, { toValue: 0.45, duration: 700, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [skeletonAnim]);
+
   useEffect(() => {
     fetchMasterData();
-    AsyncStorage.getItem(INCLUDE_HARIAN_PSTS_STORAGE_KEY)
-      .then((saved) => {
-        if (saved !== null) {
-          setIncludeHarianPsts(saved !== 'false');
+    (async () => {
+      try {
+        const savedJson = await AsyncStorage.getItem(PRINT_SECTIONS_STORAGE_KEY);
+        if (savedJson) {
+          const parsed = JSON.parse(savedJson);
+          const next: PrintSections = {
+            harianPsts: parsed?.harianPsts !== false,
+            hasilBelajar: parsed?.hasilBelajar !== false,
+            pelengkapTtd: parsed?.pelengkapTtd !== false,
+          };
+          if (next.harianPsts || next.hasilBelajar || next.pelengkapTtd) {
+            setSelectedSections(next);
+            return;
+          }
         }
-      })
-      .catch(() => {});
-  
+        const legacy = await AsyncStorage.getItem(LEGACY_HARIAN_PSTS_KEY);
+        if (legacy !== null) {
+          setSelectedSections({ ...DEFAULT_PRINT_SECTIONS, harianPsts: legacy !== 'false' });
+        }
+      } catch {
+        // Abaikan jika penyimpanan lokal gagal
+      }
+    })();
+
     const listener = DeviceEventEmitter.addListener('globalRefresh', () => {
       fetchMasterData();
     });
@@ -98,19 +193,34 @@ export default function RaporGuru() {
     return () => listener.remove();
   }, []);
 
-  const handleToggleIncludeHarianPsts = async (val: boolean) => {
-    setIncludeHarianPsts(val);
+  const persistSections = async (next: PrintSections) => {
+    setSelectedSections(next);
     try {
-      await AsyncStorage.setItem(INCLUDE_HARIAN_PSTS_STORAGE_KEY, val ? 'true' : 'false');
+      await AsyncStorage.setItem(PRINT_SECTIONS_STORAGE_KEY, JSON.stringify(next));
+      await AsyncStorage.setItem(LEGACY_HARIAN_PSTS_KEY, next.harianPsts ? 'true' : 'false');
     } catch {
       // Abaikan jika penyimpanan lokal gagal
     }
   };
 
+  const handleToggleSection = (key: keyof PrintSections) => {
+    const next: PrintSections = { ...selectedSections, [key]: !selectedSections[key] };
+    if (!next.harianPsts && !next.hasilBelajar && !next.pelengkapTtd) {
+      Alert.alert('Perhatian', 'Minimal 1 bagian halaman rapor harus dicentang.');
+      return;
+    }
+    persistSections(next);
+  };
+
   const fetchMasterData = async () => {
+    setIsInitialKelasLoading(true);
     try {
-      let { data } = await supabase.from('data_kelas').select('*').order('nama_kelas', { ascending: true });
-      
+      let { data, error } = await supabase
+        .from('data_kelas')
+        .select('*')
+        .order('nama_kelas', { ascending: true });
+      if (error) throw error;
+
       const userSession = await AsyncStorage.getItem('user_guru');
       const userPerms = await AsyncStorage.getItem('user_permissions');
       let permissions: string[] = [];
@@ -119,32 +229,41 @@ export default function RaporGuru() {
       if (userSession) {
         const userObj = JSON.parse(userSession);
         if (userObj?.id) {
-           const isAdmin = permissions.includes('*');
-           if (!isAdmin) {
-              data = data?.filter(k => String(k.wali_kelas_id) === String(userObj.id)) || [];
-           }
+          const isAdmin = permissions.includes('*');
+          if (!isAdmin) {
+            data = data?.filter((k) => String(k.wali_kelas_id) === String(userObj.id)) || [];
+          }
         }
       }
-      setDataKelas(data || []);
-    } catch (err) {
+      const list = data || [];
+      setDataKelas(list);
+      if (list.length > 0) {
+        setSelectedKelasId((prev) =>
+          prev && list.some((k) => String(k.id) === prev) ? prev : String(list[0].id)
+        );
+      }
+    } catch (err: any) {
       console.error(err);
+      Alert.alert('Error', err?.message || 'Gagal memuat daftar kelas.');
+    } finally {
+      setIsInitialKelasLoading(false);
     }
   };
 
-  const handleFetchSiswa = async () => {
-    if (!selectedKelasJson) {
-      return Alert.alert('Perhatian', 'Pilih Kelas terlebih dahulu!');
+  const fetchSiswa = async () => {
+    if (!selectedKelasObj) {
+      setDataSiswa([]);
+      return;
     }
 
-    const kelasObj = JSON.parse(selectedKelasJson);
-
+    const seq = ++fetchSeqRef.current;
     setIsLoading(true);
     try {
       const [siswaRes, lembagaRes] = await Promise.all([
         supabase
           .from('data_siswa')
           .select('*')
-          .eq('kelas', kelasObj.nama_kelas)
+          .eq('kelas', selectedKelasObj.nama_kelas)
           .eq('status_keaktifan', 'Aktif')
           .order('nama', { ascending: true }),
         lembagaInfo
@@ -152,19 +271,28 @@ export default function RaporGuru() {
           : supabase.from('data_lembaga').select('*').limit(1).maybeSingle(),
       ]);
 
+      if (seq !== fetchSeqRef.current) return;
       if (siswaRes.error) throw siswaRes.error;
       setDataSiswa(siswaRes.data || []);
       if (lembagaRes?.data) setLembagaInfo(lembagaRes.data);
-      if (!siswaRes.data || siswaRes.data.length === 0) {
-        Alert.alert('Info', 'Tidak ada siswa aktif di kelas ini.');
-      }
     } catch (err: any) {
+      if (seq !== fetchSeqRef.current) return;
       console.error(err);
-      Alert.alert('Error', `Gagal memuat data siswa: ${err.message}`);
+      Alert.alert('Error', `Gagal memuat data siswa: ${err?.message || ''}`);
     } finally {
-      setIsLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   };
+
+  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh(fetchSiswa);
+
+  useEffect(() => {
+    if (!isInitialKelasLoading && selectedKelasObj) {
+      fetchSiswa();
+    }
+  }, [isInitialKelasLoading, selectedKelasId]);
 
   const fetchGlobalDataForPrint = async (targetNipds: string[], targetSiswaIds: string[]) => {
     const cleanNipds = [...new Set((targetNipds || []).map(n => String(n || '').trim()).filter(Boolean))];
@@ -231,7 +359,15 @@ export default function RaporGuru() {
     };
   };
 
-  const generateHTML = (siswa: any, globals: any, kelasObj: any, showHarianPsts = true) => {
+  const generateHTML = (
+    siswa: any,
+    globals: any,
+    kelasObj: any,
+    sections: PrintSections = DEFAULT_PRINT_SECTIONS
+  ) => {
+    const showHarianPsts = Boolean(sections.harianPsts);
+    const showHasilBelajar = Boolean(sections.hasilBelajar);
+    const showPelengkapTtd = Boolean(sections.pelengkapTtd);
     const { lembagaData, mapelData, nilaiData, tpData, ekskulData, kokuData, presensiData, catatanData } = globals;
 
     const targetNipd = String(siswa.nipd || '').trim();
@@ -513,7 +649,8 @@ export default function RaporGuru() {
           </div>
           ` : ''}
 
-          <!-- Bagian 2 (Halaman 2+, atau Halaman 1 jika Nilai Harian & PSTS nonaktif): Laporan Hasil Belajar -->
+          ${showHasilBelajar ? `
+          <!-- Bagian 2: Laporan Hasil Belajar -->
           <div class="${showHarianPsts ? 'section-break' : ''}">
               ${identitasHtml}
 
@@ -538,9 +675,11 @@ export default function RaporGuru() {
                   </tbody>
               </table>
           </div>
+          ` : ''}
 
-          <!-- Bagian 3 (Halaman Terakhir): Kokurikuler, Ekskul, Absensi, Catatan, TTD -->
-          <div class="section-break pt-2">
+          ${showPelengkapTtd ? `
+          <!-- Bagian 3: Kokurikuler, Ekskul, Absensi, Catatan, TTD -->
+          <div class="${(showHarianPsts || showHasilBelajar) ? 'section-break' : ''} pt-2">
               <!-- KOKURIKULER -->
               <table class="w-full border-collapse border border-black text-sm mb-6">
                   <thead>
@@ -644,6 +783,7 @@ export default function RaporGuru() {
                   </table>
               </div>
           </div>
+          ` : ''}
       </body>
       </html>
     `;
@@ -651,24 +791,27 @@ export default function RaporGuru() {
   };
 
   const handleCetakRapor = async (siswa: any) => {
+    if (!selectedKelasObj) return;
     setPrintingLabel('Menyiapkan PDF Rapor...');
     setIsPrinting(true);
     try {
-      const kelasObj = JSON.parse(selectedKelasJson);
       const globals = await fetchGlobalDataForPrint([siswa.nipd], [siswa.id]);
-      
-      const htmlContent = generateHTML(siswa, globals, kelasObj, includeHarianPsts);
-      
+
+      const htmlContent = generateHTML(siswa, globals, selectedKelasObj, selectedSections);
+
       const { uri } = await Print.printToFileAsync({
         html: htmlContent,
-        base64: false
+        base64: false,
       });
-      
-      await Sharing.shareAsync(uri, { UTI: '.pdf', mimeType: 'application/pdf', dialogTitle: `Rapor_${siswa.nama}.pdf` });
-      
+
+      await Sharing.shareAsync(uri, {
+        UTI: '.pdf',
+        mimeType: 'application/pdf',
+        dialogTitle: `Rapor_${siswa.nama}.pdf`,
+      });
     } catch (err: any) {
       console.error(err);
-      Alert.alert('Error', `Gagal memuat atau membagikan rapor: ${err.message}`);
+      Alert.alert('Error', `Gagal memuat atau membagikan rapor: ${err?.message || ''}`);
     } finally {
       setIsPrinting(false);
     }
@@ -786,7 +929,7 @@ export default function RaporGuru() {
             defaultTanggalDiterima: massalTanggalDiterima,
           });
         });
-        const kelasNama = selectedKelasJson ? JSON.parse(selectedKelasJson).nama_kelas : 'Kelas';
+        const kelasNama = selectedKelasObj?.nama_kelas || 'Kelas';
         titleSlug = `Sampul_Identitas_Kelas_${String(kelasNama).replace(/\s+/g, '_')}`;
       }
 
@@ -816,127 +959,264 @@ export default function RaporGuru() {
     }
   };
 
-  const selectedKelasNama = selectedKelasJson ? JSON.parse(selectedKelasJson).nama_kelas : '';
+  const selectedKelasNama = selectedKelasObj?.nama_kelas || '';
   const totalSampulPages =
     (sampulModalMode === 'massal' ? dataSiswa.length : 1) * (sampulScope === 'both' ? 2 : 1);
+  const showSkeleton = isInitialKelasLoading || isLoading;
 
-  return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.headerRow}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}><ChevronLeft color="#fff" size={24} /></TouchableOpacity>
-          <Text style={styles.headerTitle}>Cetak Rapor</Text>
+  const filteredSiswa = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return dataSiswa;
+    return dataSiswa.filter(
+      (s) =>
+        String(s.nama || '').toLowerCase().includes(q) ||
+        String(s.nipd || '').toLowerCase().includes(q) ||
+        String(s.nisn || '').toLowerCase().includes(q)
+    );
+  }, [dataSiswa, searchQuery]);
+
+  const renderListHeader = () => (
+    <View style={styles.topStack}>
+      {/* KPI Seragam Putih */}
+      <View style={styles.kpiRow}>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>TOTAL SISWA</Text>
+          <Text style={styles.kpiValue}>{showSkeleton ? '—' : dataSiswa.length}</Text>
+          <Text style={styles.kpiSub} numberOfLines={1}>
+            {selectedKelasNama ? `Kelas ${selectedKelasNama}` : 'Pilih kelas wali'}
+          </Text>
         </View>
-        <Text style={styles.headerSubtitle}>Kelola cetakan Laporan Hasil Belajar, Sampul & Identitas.</Text>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>BAGIAN DICETAK</Text>
+          <Text style={[styles.kpiValue, { color: '#15803D' }]}>{activeSectionCount} / 3</Text>
+          <Text style={styles.kpiSub} numberOfLines={1}>
+            {filterSemester} • {filterTahun}
+          </Text>
+        </View>
       </View>
 
-      <ScrollView
-        refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
-        style={styles.content}
-        contentContainerStyle={{ paddingBottom: bottomSafe + 32 }}
-        keyboardShouldPersistTaps="handled"
-      >
-        <View style={styles.filterCard}>
-          <View style={{ flexDirection: 'row', gap: 12 }}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.filterLabel}>Tahun Pelajaran</Text>
-              <View style={styles.pickerWrapper}>
-                <Picker selectedValue={filterTahun} onValueChange={(v) => { setFilterTahun(v); setDataSiswa([]); }}>
-                  {tahunOptions.map(tp => (
-                    <Picker.Item key={tp} label={tp} value={tp} />
-                  ))}
-                </Picker>
-              </View>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.filterLabel}>Semester</Text>
-              <View style={styles.pickerWrapper}>
-                <Picker selectedValue={filterSemester} onValueChange={(v) => { setFilterSemester(v); setDataSiswa([]); }}>
-                  <Picker.Item label="Ganjil" value="Ganjil" />
-                  <Picker.Item label="Genap" value="Genap" />
-                </Picker>
-              </View>
+      {/* Filter & Ceklis Halaman */}
+      <View style={styles.filterCard}>
+        <View style={styles.twoColRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.filterLabel}>TAHUN PELAJARAN</Text>
+            <View style={styles.pickerWrapper}>
+              <Picker selectedValue={filterTahun} onValueChange={(v) => setFilterTahun(String(v))}>
+                {tahunOptions.map((tp) => (
+                  <Picker.Item key={tp} label={tp} value={tp} />
+                ))}
+              </Picker>
             </View>
           </View>
-
-          <Text style={styles.filterLabel}>Kelas Wali</Text>
-          <View style={styles.pickerWrapper}>
-            <Picker selectedValue={selectedKelasJson} onValueChange={(v) => { setSelectedKelasJson(v); setDataSiswa([]); }}>
-              <Picker.Item label="-- Pilih Kelas --" value="" />
-              {dataKelas.map((k, idx) => <Picker.Item key={idx} label={k.nama_kelas} value={JSON.stringify(k)} />)}
-            </Picker>
-          </View>
-
-          <View style={styles.harianToggleBox}>
-            <View style={{ flex: 1, paddingRight: 10 }}>
-              <View style={styles.harianToggleTitleRow}>
-                <Text style={styles.harianToggleTitle}>Halaman Nilai Harian &amp; PSTS</Text>
-                <View style={[styles.harianStatusPill, includeHarianPsts ? styles.harianStatusOn : styles.harianStatusOff]}>
-                  <Text style={[styles.harianStatusText, includeHarianPsts ? styles.harianStatusTextOn : styles.harianStatusTextOff]}>
-                    {includeHarianPsts ? 'Aktif' : 'Nonaktif'}
-                  </Text>
-                </View>
-              </View>
-              <Text style={styles.harianToggleDesc}>
-                {includeHarianPsts
-                  ? 'Halaman 1 (Nilai Harian 1–4 & PSTS) diikutsertakan saat cetak rapor.'
-                  : 'Dilewati — cetak rapor langsung dimulai dari Laporan Hasil Belajar.'}
-              </Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.filterLabel}>SEMESTER</Text>
+            <View style={styles.pickerWrapper}>
+              <Picker
+                selectedValue={filterSemester}
+                onValueChange={(v) => setFilterSemester(String(v))}
+              >
+                <Picker.Item label="Ganjil" value="Ganjil" />
+                <Picker.Item label="Genap" value="Genap" />
+              </Picker>
             </View>
-            <Switch
-              value={includeHarianPsts}
-              onValueChange={handleToggleIncludeHarianPsts}
-              trackColor={{ false: '#cbd5e1', true: '#1E257F' }}
-              thumbColor="#ffffff"
-            />
           </View>
-
-          <TouchableOpacity style={styles.btnFetch} onPress={handleFetchSiswa} disabled={isLoading}>
-            {isLoading ? <ActivityIndicator color="#fff" /> : <><Search color="#fff" size={20} /><Text style={styles.btnFetchText}>Tampilkan Siswa</Text></>}
-          </TouchableOpacity>
         </View>
 
-        {dataSiswa.length > 0 && (
-          <View style={styles.listCard}>
-             <View style={styles.listHeaderBlock}>
-               <Text style={styles.listHeaderTitle}>Daftar Siswa - Kelas {selectedKelasNama}</Text>
-               <TouchableOpacity
-                 style={styles.btnMassalSampul}
-                 onPress={() => openSampulModal('massal')}
-                 disabled={isPrinting}
-               >
-                 <BookOpen color="#ffffff" size={16} />
-                 <Text style={styles.btnMassalSampulText}>Cetak Massal Sampul & Identitas ({dataSiswa.length})</Text>
-               </TouchableOpacity>
-             </View>
-             {dataSiswa.map((siswa, idx) => (
-                <View key={siswa.id} style={styles.studentItem}>
-                  <View style={styles.studentInfo}>
-                    <Text style={styles.studentIndex}>{idx + 1}.</Text>
-                    <View style={{flex: 1}}>
-                       <Text style={styles.studentName}>{siswa.nama}</Text>
-                       <Text style={styles.studentNipd}>{siswa.nipd} / {siswa.nisn}</Text>
-                    </View>
-                  </View>
-                  <View style={styles.studentActionRow}>
-                    <TouchableOpacity
-                      style={styles.btnSampul}
-                      onPress={() => openSampulModal('single', siswa)}
-                      disabled={isPrinting}
-                    >
-                      <BookOpen color="#1E257F" size={16} />
-                      <Text style={styles.btnSampulText}>Sampul</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={styles.btnPrint} onPress={() => handleCetakRapor(siswa)} disabled={isPrinting}>
-                      <Printer color="#10b981" size={16} />
-                      <Text style={styles.btnPrintText}>Rapor</Text>
-                    </TouchableOpacity>
-                  </View>
+        <View>
+          <Text style={styles.filterLabel}>KELAS WALI</Text>
+          <View style={styles.pickerWrapper}>
+            <Picker
+              selectedValue={selectedKelasId}
+              onValueChange={(v) => setSelectedKelasId(String(v))}
+            >
+              <Picker.Item label="-- Pilih Kelas --" value="" />
+              {dataKelas.map((k) => (
+                <Picker.Item key={k.id} label={`Kelas ${k.nama_kelas}`} value={String(k.id)} />
+              ))}
+            </Picker>
+          </View>
+        </View>
+
+        {/* Ceklis 3 Bagian Halaman Rapor (Tersimpan Lokal) */}
+        <View style={styles.checklistBox}>
+          <View style={styles.checklistHeaderRow}>
+            <Text style={styles.checklistHeading}>CEKLIS HALAMAN CETAK RAPOR</Text>
+            {activeSectionCount < 3 && (
+              <TouchableOpacity
+                onPress={() => persistSections({ ...DEFAULT_PRINT_SECTIONS })}
+                hitSlop={8}
+              >
+                <Text style={styles.selectAllText}>Pilih Semua</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+          {PRINT_SECTION_ITEMS.map((item) => {
+            const checked = Boolean(selectedSections[item.key]);
+            return (
+              <TouchableOpacity
+                key={item.key}
+                style={[styles.checkItem, checked && styles.checkItemActive]}
+                onPress={() => handleToggleSection(item.key)}
+                activeOpacity={0.8}
+              >
+                <View style={[styles.checkBox, checked && styles.checkBoxActive]}>
+                  {checked && <Check color="#FFFFFF" size={13} strokeWidth={3} />}
                 </View>
-             ))}
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.checkTitle}>{item.title}</Text>
+                  <Text style={styles.checkDesc}>{item.desc}</Text>
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        <View style={styles.searchWrap}>
+          <Search size={16} color="#64748B" />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Cari nama siswa atau NIPD..."
+            placeholderTextColor="#94A3B8"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            returnKeyType="search"
+          />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
+              <X size={16} color="#64748B" />
+            </TouchableOpacity>
+          )}
+        </View>
+      </View>
+
+      {!showSkeleton && dataSiswa.length > 0 && (
+        <TouchableOpacity
+          style={styles.btnMassalSampul}
+          onPress={() => openSampulModal('massal')}
+          disabled={isPrinting}
+          activeOpacity={0.85}
+        >
+          <BookOpen color="#FFFFFF" size={16} />
+          <Text style={styles.btnMassalSampulText}>
+            Cetak Massal Sampul &amp; Identitas ({dataSiswa.length} Siswa)
+          </Text>
+        </TouchableOpacity>
+      )}
+
+      {showSkeleton && (
+        <View style={styles.skeletonStack}>
+          {[1, 2, 3, 4].map((idx) => (
+            <Animated.View key={idx} style={[styles.skeletonCard, { opacity: skeletonAnim }]} />
+          ))}
+        </View>
+      )}
+    </View>
+  );
+
+  return (
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor="#1E257F" />
+
+      {/* Fixed Solid #1E257F Header dengan Safe Area Dinamis */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 10, 44) }]}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.headerBtn}
+          hitSlop={8}
+          activeOpacity={0.75}
+          accessibilityLabel="Kembali"
+        >
+          <ChevronLeft color="#FFFFFF" size={24} />
+        </TouchableOpacity>
+
+        <View style={styles.headerTextWrap}>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            Cetak Rapor
+          </Text>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>
+            Cetak Laporan Hasil Belajar, Sampul &amp; Identitas
+          </Text>
+        </View>
+
+        <TouchableOpacity
+          onPress={fetchSiswa}
+          disabled={!selectedKelasObj || showSkeleton}
+          style={[styles.headerBtn, (!selectedKelasObj || showSkeleton) && { opacity: 0.5 }]}
+          activeOpacity={0.75}
+          accessibilityLabel="Muat ulang daftar siswa"
+        >
+          <RefreshCw color="#FFFFFF" size={18} />
+        </TouchableOpacity>
+      </View>
+
+      <FlatList
+        data={showSkeleton ? [] : filteredSiswa}
+        keyExtractor={(item) => String(item.id)}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: bottomSafe + 28 + keyboardHeight },
+        ]}
+        ListHeaderComponent={renderListHeader()}
+        refreshControl={
+          <RefreshControl
+            refreshing={pullRefreshing}
+            onRefresh={onPullRefresh}
+            colors={['#1E257F']}
+            tintColor="#1E257F"
+          />
+        }
+        ListEmptyComponent={
+          !showSkeleton ? (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyTitle}>
+                {selectedKelasObj ? 'Tidak Ada Siswa' : 'Pilih Kelas Wali'}
+              </Text>
+              <Text style={styles.emptyText}>
+                {selectedKelasObj
+                  ? 'Belum ada data siswa yang cocok dengan pencarian.'
+                  : 'Pilih kelas wali pada filter di atas untuk menampilkan daftar siswa.'}
+              </Text>
+            </View>
+          ) : null
+        }
+        renderItem={({ item: siswa, index: idx }) => (
+          <View style={styles.studentCard}>
+            <View style={styles.studentInfo}>
+              <View style={styles.studentIndexBadge}>
+                <Text style={styles.studentIndex}>{idx + 1}</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.studentName}>{siswa.nama}</Text>
+                <Text style={styles.studentNipd}>
+                  {siswa.nipd || '-'} / {siswa.nisn || '-'}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.studentActionRow}>
+              <TouchableOpacity
+                style={styles.btnSampul}
+                onPress={() => openSampulModal('single', siswa)}
+                disabled={isPrinting}
+                activeOpacity={0.8}
+              >
+                <BookOpen color="#1E257F" size={15} />
+                <Text style={styles.btnSampulText}>Sampul</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.btnPrint}
+                onPress={() => handleCetakRapor(siswa)}
+                disabled={isPrinting}
+                activeOpacity={0.8}
+              >
+                <Printer color="#FFFFFF" size={15} />
+                <Text style={styles.btnPrintText}>Rapor</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         )}
-      </ScrollView>
+      />
 
       {/* Modal Pengaturan & Edit Cepat Sampul & Identitas */}
       <Modal
@@ -1259,51 +1539,197 @@ export default function RaporGuru() {
            <Text style={styles.overlayText}>{printingLabel}</Text>
         </View>
       )}
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8F9FA' },
-  header: { backgroundColor: '#1E257F', paddingTop: 50, paddingBottom: 18, paddingHorizontal: 20 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
-  backBtn: { marginRight: 14 },
-  headerTitle: { fontSize: 20, fontWeight: 'bold', color: '#fff' },
-  headerSubtitle: { color: '#e0e7ff', fontSize: 12 },
-  
-  content: { flex: 1, padding: 16 },
-  filterCard: { backgroundColor: '#fff', padding: 16, borderRadius: 16, marginBottom: 16, borderWidth: 1, borderColor: '#E2E8F0', elevation: 2 },
-  filterLabel: { fontSize: 12, fontWeight: 'bold', color: '#6b7280', marginBottom: 4 },
-  pickerWrapper: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, marginBottom: 12, overflow: 'hidden' },
-  btnFetch: { backgroundColor: '#1E257F', paddingVertical: 14, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 8, gap: 8 },
-  btnFetchText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
-  harianToggleBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f8fafc', borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 12, padding: 12, marginBottom: 8 },
-  harianToggleTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-  harianToggleTitle: { fontSize: 13, fontWeight: '700', color: '#1e293b' },
-  harianStatusPill: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999 },
-  harianStatusOn: { backgroundColor: '#d1fae5' },
-  harianStatusOff: { backgroundColor: '#e2e8f0' },
-  harianStatusText: { fontSize: 10, fontWeight: '700' },
-  harianStatusTextOn: { color: '#047857' },
-  harianStatusTextOff: { color: '#475569' },
-  harianToggleDesc: { fontSize: 11, color: '#64748b', marginTop: 3, lineHeight: 16 },
+  header: {
+    backgroundColor: '#1E257F',
+    paddingBottom: 14,
+    paddingHorizontal: GOLDEN.space.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: GOLDEN.space.sm,
+  },
+  headerBtn: {
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTextWrap: { flex: 1 },
+  headerTitle: { fontSize: 18, fontWeight: '700', color: '#FFFFFF' },
+  headerSubtitle: { fontSize: 12, color: '#E0E7FF', marginTop: 2 },
 
-  listCard: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', elevation: 2, padding: 16 },
-  listHeaderBlock: { marginBottom: 12, borderBottomWidth: 1, borderBottomColor: '#f1f5f9', paddingBottom: 12, gap: 10 },
-  listHeaderTitle: { fontSize: 16, fontWeight: 'bold', color: '#1e293b' },
-  btnMassalSampul: { backgroundColor: '#1E257F', paddingVertical: 10, paddingHorizontal: 14, borderRadius: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  btnMassalSampulText: { color: '#ffffff', fontWeight: '700', fontSize: 13 },
+  listContent: { padding: GOLDEN.space.md, gap: 10 },
+  topStack: { gap: 12, marginBottom: 4 },
 
-  studentItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f3f4f6', gap: 8 },
-  studentInfo: { flexDirection: 'row', alignItems: 'center', flex: 1 },
-  studentIndex: { fontSize: 14, fontWeight: 'bold', color: '#9ca3af', width: 26 },
-  studentName: { fontSize: 14, fontWeight: 'bold', color: '#1f2937' },
-  studentNipd: { fontSize: 11, color: '#6b7280', marginTop: 2 },
-  studentActionRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  btnSampul: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ECEEFF', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#c7d2fe', gap: 4 },
-  btnSampulText: { color: '#1E257F', fontWeight: 'bold', fontSize: 12 },
-  btnPrint: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ecfdf5', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: '#a7f3d0', gap: 4 },
-  btnPrintText: { color: '#059669', fontWeight: 'bold', fontSize: 12 },
+  kpiRow: { flexDirection: 'row', gap: GOLDEN.space.sm },
+  kpiCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 13,
+  },
+  kpiLabel: { fontSize: GOLDEN.text.xs, fontWeight: '700', color: '#64748B', letterSpacing: 0.5 },
+  kpiValue: { fontSize: GOLDEN.text.md, fontWeight: '800', color: '#1A1818', marginTop: 4, fontVariant: ['tabular-nums'] },
+  kpiSub: { fontSize: 11.5, color: '#64748B', marginTop: 2 },
+
+  filterCard: {
+    backgroundColor: '#FFFFFF',
+    padding: GOLDEN.space.md,
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    gap: 10,
+  },
+  twoColRow: { flexDirection: 'row', gap: 10 },
+  filterLabel: { fontSize: 10.5, fontWeight: '700', color: '#64748B', marginBottom: 4, letterSpacing: 0.4 },
+  pickerWrapper: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
+    overflow: 'hidden',
+  },
+
+  checklistBox: {
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    gap: 8,
+  },
+  checklistHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  checklistHeading: { fontSize: 10.5, fontWeight: '800', color: '#475569', letterSpacing: 0.4 },
+  selectAllText: { fontSize: 12, fontWeight: '700', color: '#1E257F' },
+  checkItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 10,
+    borderRadius: GOLDEN.radius.md,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+  },
+  checkItemActive: {
+    backgroundColor: '#ECEEFF',
+    borderColor: '#A5B4FC',
+  },
+  checkBox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: '#94A3B8',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkBoxActive: {
+    backgroundColor: '#1E257F',
+    borderColor: '#1E257F',
+  },
+  checkTitle: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
+  checkDesc: { fontSize: 11, color: '#64748B', marginTop: 1 },
+
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
+    paddingHorizontal: 12,
+    minHeight: 42,
+  },
+  searchInput: { flex: 1, paddingVertical: 8, fontSize: 13, color: '#0F172A' },
+
+  btnMassalSampul: {
+    backgroundColor: '#1E257F',
+    minHeight: 44,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: GOLDEN.radius.md + 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  btnMassalSampulText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
+
+  skeletonStack: { gap: 10 },
+  skeletonCard: { height: 74, borderRadius: GOLDEN.radius.lg, backgroundColor: '#E2E8F0' },
+
+  emptyBox: {
+    backgroundColor: '#FFFFFF',
+    padding: 28,
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+  },
+  emptyTitle: { fontSize: 15, fontWeight: '700', color: '#1E293B' },
+  emptyText: { color: '#64748B', fontSize: 12.5, textAlign: 'center', marginTop: 4 },
+
+  studentCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 13,
+    gap: 10,
+  },
+  studentInfo: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  studentIndexBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#ECEEFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  studentIndex: { fontSize: 12, fontWeight: '700', color: '#1E257F', fontVariant: ['tabular-nums'] },
+  studentName: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
+  studentNipd: { fontSize: 11.5, color: '#64748B', marginTop: 1, fontVariant: ['tabular-nums'] },
+  studentActionRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  btnSampul: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ECEEFF',
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: GOLDEN.radius.md,
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+    gap: 5,
+  },
+  btnSampulText: { color: '#1E257F', fontWeight: '700', fontSize: 12.5 },
+  btnPrint: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#059669',
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: GOLDEN.radius.md,
+    gap: 5,
+  },
+  btnPrintText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12.5 },
 
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.6)', justifyContent: 'flex-end' },
   modalCard: { backgroundColor: '#F8F9FA', borderTopLeftRadius: 22, borderTopRightRadius: 22, maxHeight: '90%', overflow: 'hidden' },

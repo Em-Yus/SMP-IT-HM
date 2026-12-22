@@ -7,6 +7,8 @@
  *   agar 100% kompatibel dengan Rapor Guru, Rapor Siswa, dan data historis.
  */
 
+import { getOperationalDate } from './dateUtils';
+
 export const UJIAN_PRAKTIK_ALIASES = ['Ujian Praktik', 'Ujian Praktek', 'Praktik', 'Praktek'];
 
 export function isUjianPraktikJenis(jenisNilai: string | null | undefined): boolean {
@@ -92,20 +94,24 @@ export function getDisplayJenisNilai(
   return raw || 'Tugas';
 }
 
-export function getDefaultTahunPelajaran(now = new Date()): string {
+export function getDefaultTahunPelajaran(now = getOperationalDate()): string {
   const year = now.getFullYear();
   return now.getMonth() >= 6 ? `${year}/${year + 1}` : `${year - 1}/${year}`;
 }
 
-export function getDefaultSemester(now = new Date()): 'Ganjil' | 'Genap' {
+export function getDefaultSemester(now = getOperationalDate()): 'Ganjil' | 'Genap' {
   return now.getMonth() >= 6 ? 'Ganjil' : 'Genap';
 }
 
-export function getDaftarTahunPelajaran(startYear = 2023, now = new Date()): string[] {
+export function getDaftarTahunPelajaran(
+  startYear = 2023,
+  now = getOperationalDate()
+): string[] {
   const currentYear = now.getFullYear();
-  const maxStart = currentYear + 1;
+  const activeStartYear = now.getMonth() >= 6 ? currentYear : currentYear - 1;
+  const maxStart = activeStartYear + 1;
   const list: string[] = [];
-  for (let y = startYear; y <= maxStart; y++) {
+  for (let y = maxStart; y >= startYear; y--) {
     list.push(`${y}/${y + 1}`);
   }
   return list;

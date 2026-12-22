@@ -77,7 +77,10 @@ export function resolveOrderedUserRoles(jabatanGuruRow, waliClasses = []) {
         jabatanGuruRow.jabatan_lain_1,
         jabatanGuruRow.jabatan_lain_2,
         jabatanGuruRow.jabatan_lain_3,
-      ].filter((v) => v && String(v).trim() !== '')
+      ].filter((v) => {
+        const s = String(v ?? '').trim();
+        return s !== '' && s.toLowerCase() !== 'null';
+      })
     : [];
 
   const ordered = [];

@@ -1,102 +1,179 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { 
-  CalendarDays, 
-  Plus, 
-  RefreshCw, 
-  Printer, 
-  Edit, 
-  Trash2, 
-  Clock, 
-  MapPin, 
-  User, 
-  BookOpen, 
-  Filter, 
-  LayoutGrid, 
-  ListFilter, 
-  X, 
-  AlertCircle, 
-  CheckCircle2, 
-  Sparkles,
-  ArrowUpDown 
+import {
+  CalendarDays,
+  Plus,
+  RefreshCw,
+  Printer,
+  Edit,
+  Trash2,
+  Clock,
+  MapPin,
+  User,
+  BookOpen,
+  LayoutGrid,
+  Table2,
+  X,
+  AlertCircle,
+  CheckCircle2,
+  ArrowUpDown,
+  Coffee,
+  Loader2,
+  RotateCcw,
+  ShieldCheck,
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { getOperationalDayName } from '../utils/dateUtils';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
-// Helper menghitung menit mulai dari 00:00 untuk pengurutan kronologis yang akurat
-const getTimeInMinutes = (item) => {
-  if (item?.master_jam?.waktu_mulai) {
-    const parts = item.master_jam.waktu_mulai.split(':');
-    const h = parseInt(parts[0], 10);
-    const m = parseInt(parts[1], 10);
-    if (!isNaN(h) && !isNaN(m)) return h * 60 + m;
-  }
-  if (item?.waktu) {
-    const startTimeStr = item.waktu.split('-')[0]?.trim();
-    if (startTimeStr) {
-      const parts = startTimeStr.split(':');
-      const h = parseInt(parts[0], 10);
-      const m = parseInt(parts[1], 10);
-      if (!isNaN(h) && !isNaN(m)) return h * 60 + m;
-    }
-  }
-  return (item?.master_jam?.urutan || parseInt(item?.jam_ke) || 999) * 60;
+const HARI_LIST = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const HARI_URUTAN = { Senin: 1, Selasa: 2, Rabu: 3, Kamis: 4, Jumat: 5, Sabtu: 6 };
+const ALL_TABS = [...HARI_LIST, 'Semua Hari'];
+
+const DEFAULT_FORM = {
+  id: null,
+  hari: 'Senin',
+  master_jam_id: '',
+  kelas_id: '',
+  mapel_id: '',
+  guru_id: '',
+  is_istirahat: false,
 };
 
+const parseMinutes = (str) => {
+  if (!str) return null;
+  const [h, m] = str.split(':').map((n) => parseInt(n, 10));
+  return Number.isNaN(h) || Number.isNaN(m) ? null : h * 60 + m;
+};
+
+const getTimeRange = (item) => {
+  if (item?.master_jam?.waktu_mulai) {
+    return [
+      parseMinutes(item.master_jam.waktu_mulai),
+      parseMinutes(item.master_jam.waktu_selesai),
+    ];
+  }
+  if (item?.waktu) {
+    const [start, end] = item.waktu.split('-').map((s) => s.trim());
+    return [parseMinutes(start), parseMinutes(end)];
+  }
+  return [null, null];
+};
+
+const getSortMinutes = (item) => {
+  const [start] = getTimeRange(item);
+  return start ?? (item?.master_jam?.urutan || parseInt(item?.jam_ke, 10) || 999) * 60;
+};
+
+const formatWaktuSlot = (item) => {
+  if (item?.master_jam?.waktu_mulai) {
+    return `${item.master_jam.waktu_mulai.substring(0, 5)} - ${
+      item.master_jam.waktu_selesai?.substring(0, 5) || ''
+    }`;
+  }
+  return item?.waktu || '-';
+};
+
+const isSlotOngoing = (item, todayName, nowMinutes) => {
+  if (item.hari !== todayName) return false;
+  const [start, end] = getTimeRange(item);
+  return start !== null && end !== null && nowMinutes >= start && nowMinutes < end;
+};
+
+function JadwalGuruSkeleton() {
+  return (
+    <div className="space-y-[26px] animate-pulse" role="status" aria-live="polite">
+      <span className="sr-only">Memuat jadwal mengajar...</span>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-[16px]">
+        {[1, 2, 3].map((k) => (
+          <div key={k} className="bg-white rounded-[16px] border border-gray-200 p-[16px] sm:px-[26px] space-y-[10px]">
+            <div className="h-[10px] w-24 bg-gray-200 rounded-[6px]" />
+            <div className="h-[26px] w-16 bg-gray-200 rounded-[10px]" />
+            <div className="h-[13px] w-36 bg-gray-200 rounded-[6px]" />
+          </div>
+        ))}
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-[1.618fr_1fr] gap-[26px]">
+        <div className="bg-white rounded-[16px] border border-gray-200 overflow-hidden">
+          <div className="h-[54px] bg-gray-200" />
+          <div className="divide-y divide-gray-100">
+            {[1, 2, 3, 4].map((r) => (
+              <div key={r} className="px-[26px] py-[16px] flex items-center gap-[16px]">
+                <div className="w-[54px] h-[54px] rounded-[10px] bg-gray-200 shrink-0" />
+                <div className="flex-1 space-y-[10px]">
+                  <div className="h-[16px] w-2/3 bg-gray-200 rounded-[6px]" />
+                  <div className="h-[13px] w-1/2 bg-gray-200 rounded-[6px]" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="bg-white rounded-[16px] border border-gray-200 p-[26px] space-y-[16px]">
+          <div className="h-[16px] w-40 bg-gray-200 rounded-[6px]" />
+          <div className="h-[13px] w-full bg-gray-200 rounded-[6px]" />
+          <div className="h-[13px] w-5/6 bg-gray-200 rounded-[6px]" />
+          <div className="h-[13px] w-2/3 bg-gray-200 rounded-[6px]" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function JadwalGuru() {
+  const stickyHeaderRef = useStickyPageHeader();
+  const tabRefs = useRef({});
+
   const [dataJadwal, setDataJadwal] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
 
-  // Operational day initialization
-  const getHariIni = () => {
-    const today = getOperationalDayName();
-    return today === 'Minggu' ? 'Senin' : today;
-  };
-  const hariIniOperasional = getHariIni();
-  const hariList = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+  const hariIniOperasional = getOperationalDayName() === 'Minggu' ? 'Senin' : getOperationalDayName();
+  const [nowMinutes, setNowMinutes] = useState(() => {
+    const d = new Date();
+    return d.getHours() * 60 + d.getMinutes();
+  });
 
-  // Filters, Sorting & Tabs
   const [activeHari, setActiveHari] = useState(hariIniOperasional);
   const [selectedFilterGuru, setSelectedFilterGuru] = useState('');
   const [selectedFilterKelas, setSelectedFilterKelas] = useState('');
-  const [sortBy, setSortBy] = useState('jam'); // 'jam' | 'kelas' | 'mapel'
-  const [viewMode, setViewMode] = useState('cards'); // 'cards' | 'table'
+  const [sortBy, setSortBy] = useState('jam');
+  const [viewMode, setViewMode] = useState('cards');
 
-  // User & Permission State
   const [currentUser, setCurrentUser] = useState(null);
   const [hasCrudAccess, setHasCrudAccess] = useState(false);
 
-  // References
   const [refKelas, setRefKelas] = useState([]);
   const [refMapel, setRefMapel] = useState([]);
   const [refGuru, setRefGuru] = useState([]);
   const [refPembelajaran, setRefPembelajaran] = useState([]);
   const [refMasterJam, setRefMasterJam] = useState([]);
 
-  // Modal State
   const [modalOpen, setModalOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [formSaving, setFormSaving] = useState(false);
-  const [formData, setFormData] = useState({
-    id: null,
-    hari: 'Senin',
-    master_jam_id: '',
-    kelas_id: '',
-    mapel_id: '',
-    guru_id: '',
-    is_istirahat: false
-  });
+  const [formData, setFormData] = useState(DEFAULT_FORM);
   const [autoFilledGuru, setAutoFilledGuru] = useState(false);
 
-  // Fetch Reference Data
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const d = new Date();
+      setNowMinutes(d.getHours() * 60 + d.getMinutes());
+    }, 60000);
+    return () => clearInterval(timer);
+  }, []);
+
   const fetchReferenceData = async () => {
     try {
       const [resKelas, resMapel, resGuru, resPembelajaran, resMasterJam] = await Promise.all([
-        supabase.from('data_kelas').select('id, nama_kelas, ruang_id, data_ruang(nama_ruang)').order('nama_kelas'),
+        supabase
+          .from('data_kelas')
+          .select('id, nama_kelas, ruang_id, data_ruang(nama_ruang)')
+          .order('nama_kelas'),
         supabase.from('data_mapel').select('id, nama_mapel').order('urutan', { ascending: true }),
         supabase.from('data_guru').select('id, nama').is('tanggal_keluar', null).order('nama'),
         supabase.from('pembelajaran').select('kelas_id, mapel_id, guru_id'),
-        supabase.from('master_jam').select('*').order('urutan', { ascending: true })
+        supabase.from('master_jam').select('*').order('urutan', { ascending: true }),
       ]);
       if (resKelas.data) setRefKelas(resKelas.data);
       if (resMapel.data) setRefMapel(resMapel.data);
@@ -108,32 +185,26 @@ export default function JadwalGuru() {
     }
   };
 
-  // Fetch Schedules
   const fetchData = async () => {
     setIsLoading(true);
     try {
       const { data, error } = await supabase
         .from('jadwal_pelajaran')
-        .select('*, data_kelas(nama_kelas, data_ruang(nama_ruang)), data_mapel(nama_mapel), data_guru(nama), master_jam(urutan, nama_jam, waktu_mulai, waktu_selesai, is_istirahat)')
+        .select(
+          '*, data_kelas(nama_kelas, data_ruang(nama_ruang)), data_mapel(nama_mapel), data_guru(nama), master_jam(urutan, nama_jam, waktu_mulai, waktu_selesai, is_istirahat)'
+        )
         .order('hari', { ascending: true });
 
       if (error) throw error;
 
-      const hariUrutan = { 'Senin': 1, 'Selasa': 2, 'Rabu': 3, 'Kamis': 4, 'Jumat': 5, 'Sabtu': 6 };
       const sortedData = (data || []).sort((a, b) => {
-        const hDiff = (hariUrutan[a.hari] || 99) - (hariUrutan[b.hari] || 99);
+        const hDiff = (HARI_URUTAN[a.hari] || 99) - (HARI_URUTAN[b.hari] || 99);
         if (hDiff !== 0) return hDiff;
-
-        // 1. Sort kronologis berdasarkan waktu mulai
-        const timeDiff = getTimeInMinutes(a) - getTimeInMinutes(b);
+        const timeDiff = getSortMinutes(a) - getSortMinutes(b);
         if (timeDiff !== 0) return timeDiff;
-
-        // 2. Sort nomor urutan master_jam
-        const urutA = a.master_jam?.urutan || parseInt(a.jam_ke) || 999;
-        const urutB = b.master_jam?.urutan || parseInt(b.jam_ke) || 999;
+        const urutA = a.master_jam?.urutan || parseInt(a.jam_ke, 10) || 999;
+        const urutB = b.master_jam?.urutan || parseInt(b.jam_ke, 10) || 999;
         if (urutA !== urutB) return urutA - urutB;
-
-        // 3. Ruang sort
         const ruangA = a.data_kelas?.data_ruang?.nama_ruang || a.data_kelas?.nama_kelas || 'Z';
         const ruangB = b.data_kelas?.data_ruang?.nama_ruang || b.data_kelas?.nama_kelas || 'Z';
         return ruangA.localeCompare(ruangB, undefined, { numeric: true, sensitivity: 'base' });
@@ -142,47 +213,40 @@ export default function JadwalGuru() {
       setDataJadwal(sortedData);
     } catch (err) {
       console.error(err);
-      Swal.fire({ icon: 'error', title: 'Gagal', text: 'Gagal mengambil data jadwal pelajaran.' });
+      Swal.fire({ icon: 'error', title: 'Gagal', text: 'Gagal mengambil data jadwal mengajar.' });
     } finally {
       setIsLoading(false);
+      setHasLoadedOnce(true);
     }
   };
 
-  // Check Role & Permissions on mount
   useEffect(() => {
     const checkRoleAndInit = async () => {
       try {
         const storedUser = localStorage.getItem('user_guru');
-        if (storedUser) {
-          const userData = JSON.parse(storedUser);
-          setCurrentUser(userData);
+        if (!storedUser) return;
+        const userData = JSON.parse(storedUser);
+        setCurrentUser(userData);
+        if (!userData?.id) return;
 
-          if (userData && userData.id) {
-            const { data } = await supabase
-              .from('jabatan_guru')
-              .select('*')
-              .eq('guru_id', userData.id)
-              .maybeSingle();
+        const { data } = await supabase
+          .from('jabatan_guru')
+          .select('jabatan_utama, jabatan_lain_1, jabatan_lain_2, jabatan_lain_3')
+          .eq('guru_id', userData.id)
+          .maybeSingle();
 
-            const roles = data ? [data.jabatan_utama, data.jabatan_lain_1, data.jabatan_lain_2, data.jabatan_lain_3].filter(Boolean) : [];
-            
-            // Only Operator Sekolah, Kepala Sekolah, Waka Kurikulum, or Admin can perform CRUD
-            const canManage = userData.role === 'admin' || roles.some(r => {
-              const lower = (r || '').toLowerCase();
-              return lower.includes('operator') || lower.includes('kepala sekolah') || lower.includes('kepsek') || lower.includes('admin') || lower.includes('kurikulum');
-            });
+        const roles = data
+          ? [data.jabatan_utama, data.jabatan_lain_1, data.jabatan_lain_2, data.jabatan_lain_3].filter(Boolean)
+          : [];
 
-            setHasCrudAccess(canManage);
+        const canManage =
+          userData.role === 'admin' ||
+          roles.some((r) => /operator|kepala sekolah|kepsek|admin|kurikulum/i.test(r));
 
-            if (canManage) {
-              setSelectedFilterGuru(''); // All teachers by default for authorized managers
-            } else {
-              setSelectedFilterGuru(userData.id.toString()); // Locked to self for regular teachers
-            }
-          }
-        }
-      } catch (e) {
-        console.error('Error verifying user role:', e);
+        setHasCrudAccess(canManage);
+        setSelectedFilterGuru(canManage ? '' : userData.id.toString());
+      } catch (err) {
+        console.error('Error verifying user role:', err);
       }
     };
 
@@ -191,141 +255,152 @@ export default function JadwalGuru() {
     fetchData();
   }, []);
 
-  // Filtered and sorted schedules computation
-  const filteredJadwal = useMemo(() => {
-    const list = dataJadwal.filter(item => {
-      // Filter by Hari (unless 'Semua Hari')
-      if (activeHari !== 'Semua Hari' && item.hari !== activeHari) return false;
+  useEffect(() => {
+    if (!modalOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !formSaving) setModalOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen, formSaving]);
 
-      // Filter by Guru (Istirahat always visible unless filtered by specific guru that wouldn't teach it)
-      if (selectedFilterGuru) {
-        if (!item.is_istirahat && item.guru_id?.toString() !== selectedFilterGuru.toString()) {
-          return false;
-        }
+  const filteredBase = useMemo(() => {
+    return dataJadwal.filter((item) => {
+      if (selectedFilterGuru && !item.is_istirahat && item.guru_id?.toString() !== selectedFilterGuru.toString()) {
+        return false;
       }
-
-      // Filter by Kelas
-      if (selectedFilterKelas) {
-        if (!item.is_istirahat && item.kelas_id?.toString() !== selectedFilterKelas.toString()) {
-          return false;
-        }
+      if (selectedFilterKelas && !item.is_istirahat && item.kelas_id?.toString() !== selectedFilterKelas.toString()) {
+        return false;
       }
-
       return true;
     });
+  }, [dataJadwal, selectedFilterGuru, selectedFilterKelas]);
 
-    const hariUrutan = { 'Senin': 1, 'Selasa': 2, 'Rabu': 3, 'Kamis': 4, 'Jumat': 5, 'Sabtu': 6 };
+  const filteredJadwal = useMemo(() => {
+    const list =
+      activeHari === 'Semua Hari'
+        ? [...filteredBase]
+        : filteredBase.filter((item) => item.hari === activeHari);
 
     list.sort((a, b) => {
-      // If 'Semua Hari', always sort by hari first
       if (activeHari === 'Semua Hari') {
-        const hDiff = (hariUrutan[a.hari] || 99) - (hariUrutan[b.hari] || 99);
+        const hDiff = (HARI_URUTAN[a.hari] || 99) - (HARI_URUTAN[b.hari] || 99);
         if (hDiff !== 0) return hDiff;
       }
 
-      if (sortBy === 'kelas') {
-        // Istirahat placed at the end or together
-        if (a.is_istirahat && !b.is_istirahat) return 1;
-        if (!a.is_istirahat && b.is_istirahat) return -1;
-        const kA = a.data_kelas?.nama_kelas || '';
-        const kB = b.data_kelas?.nama_kelas || '';
-        const kDiff = kA.localeCompare(kB, undefined, { numeric: true, sensitivity: 'base' });
-        if (kDiff !== 0) return kDiff;
-
-        // Secondary sort by waktu mulai
-        const timeDiff = getTimeInMinutes(a) - getTimeInMinutes(b);
-        if (timeDiff !== 0) return timeDiff;
-
-        const urutA = a.master_jam?.urutan || parseInt(a.jam_ke) || 999;
-        const urutB = b.master_jam?.urutan || parseInt(b.jam_ke) || 999;
-        return urutA - urutB;
+      if (sortBy === 'kelas' || sortBy === 'mapel') {
+        if (a.is_istirahat !== b.is_istirahat) return a.is_istirahat ? 1 : -1;
+        const valA = sortBy === 'kelas' ? a.data_kelas?.nama_kelas || '' : a.data_mapel?.nama_mapel || '';
+        const valB = sortBy === 'kelas' ? b.data_kelas?.nama_kelas || '' : b.data_mapel?.nama_mapel || '';
+        const cmp = valA.localeCompare(valB, undefined, { numeric: true, sensitivity: 'base' });
+        if (cmp !== 0) return cmp;
       }
 
-      if (sortBy === 'mapel') {
-        if (a.is_istirahat && !b.is_istirahat) return 1;
-        if (!a.is_istirahat && b.is_istirahat) return -1;
-        const mA = a.data_mapel?.nama_mapel || '';
-        const mB = b.data_mapel?.nama_mapel || '';
-        const mDiff = mA.localeCompare(mB, undefined, { numeric: true, sensitivity: 'base' });
-        if (mDiff !== 0) return mDiff;
-
-        // Secondary sort by waktu mulai
-        const timeDiff = getTimeInMinutes(a) - getTimeInMinutes(b);
-        if (timeDiff !== 0) return timeDiff;
-
-        const urutA = a.master_jam?.urutan || parseInt(a.jam_ke) || 999;
-        const urutB = b.master_jam?.urutan || parseInt(b.jam_ke) || 999;
-        return urutA - urutB;
-      }
-
-      // Default: sortBy === 'jam' (Urutkan secara kronologis berdasarkan waktu mulai)
-      const timeDiff = getTimeInMinutes(a) - getTimeInMinutes(b);
+      const timeDiff = getSortMinutes(a) - getSortMinutes(b);
       if (timeDiff !== 0) return timeDiff;
-
-      // Secondary sort: urutan master_jam
-      const urutA = a.master_jam?.urutan || parseInt(a.jam_ke) || 999;
-      const urutB = b.master_jam?.urutan || parseInt(b.jam_ke) || 999;
+      const urutA = a.master_jam?.urutan || parseInt(a.jam_ke, 10) || 999;
+      const urutB = b.master_jam?.urutan || parseInt(b.jam_ke, 10) || 999;
       if (urutA !== urutB) return urutA - urutB;
-
-      // Tertiary sort by kelas
-      const kA = a.data_kelas?.nama_kelas || '';
-      const kB = b.data_kelas?.nama_kelas || '';
-      return kA.localeCompare(kB, undefined, { numeric: true, sensitivity: 'base' });
+      return (a.data_kelas?.nama_kelas || '').localeCompare(b.data_kelas?.nama_kelas || '', undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      });
     });
 
     return list;
-  }, [dataJadwal, activeHari, selectedFilterGuru, selectedFilterKelas, sortBy]);
+  }, [filteredBase, activeHari, sortBy]);
 
-  // Counts per day for badges
-  const dayCounts = useMemo(() => {
-    const counts = {};
-    hariList.forEach(h => {
-      counts[h] = dataJadwal.filter(j => {
-        if (j.hari !== h) return false;
-        if (selectedFilterGuru && !j.is_istirahat && j.guru_id?.toString() !== selectedFilterGuru.toString()) return false;
-        if (selectedFilterKelas && !j.is_istirahat && j.kelas_id?.toString() !== selectedFilterKelas.toString()) return false;
-        return true;
-      }).length;
+  const dayCounts = {};
+  HARI_LIST.forEach((h) => {
+    dayCounts[h] = filteredBase.filter((j) => j.hari === h && !j.is_istirahat).length;
+  });
+  const totalKbmAllDays = filteredBase.filter((j) => !j.is_istirahat).length;
+
+  const kbmVisible = filteredJadwal.filter((j) => !j.is_istirahat);
+  const summaryStats = {
+    totalSesi: kbmVisible.length,
+    totalKelas: new Set(kbmVisible.map((j) => j.kelas_id).filter(Boolean)).size,
+    totalMapel: new Set(kbmVisible.map((j) => j.mapel_id).filter(Boolean)).size,
+  };
+
+  // Ringkasan distribusi per kelas untuk panel pendamping 38.2% (Golden Ratio)
+  const classBreakdown = useMemo(() => {
+    const map = new Map();
+    kbmVisible.forEach((item) => {
+      const kelasName = item.data_kelas?.nama_kelas || 'Tanpa Kelas';
+      const ruang = item.data_kelas?.data_ruang?.nama_ruang || '';
+      const entry = map.get(kelasName) || { kelasName, ruang, count: 0 };
+      entry.count += 1;
+      map.set(kelasName, entry);
     });
-    return counts;
-  }, [dataJadwal, selectedFilterGuru, selectedFilterKelas]);
+    return Array.from(map.values()).sort((a, b) =>
+      a.kelasName.localeCompare(b.kelasName, undefined, { numeric: true, sensitivity: 'base' })
+    );
+  }, [kbmVisible]);
 
-  // Open Form Modal for Create
+  const groupedByDay = useMemo(() => {
+    if (activeHari !== 'Semua Hari') {
+      return filteredJadwal.length > 0 ? [{ hari: activeHari, items: filteredJadwal }] : [];
+    }
+    return HARI_LIST.map((h) => ({
+      hari: h,
+      items: filteredJadwal.filter((item) => item.hari === h),
+    })).filter((g) => g.items.length > 0);
+  }, [filteredJadwal, activeHari]);
+
+  const handleSelectTab = (hari) => {
+    setActiveHari(hari);
+    tabRefs.current[hari]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
+
+  const handleTabKeyDown = (e, idx) => {
+    const keyMap = {
+      ArrowRight: (idx + 1) % ALL_TABS.length,
+      ArrowLeft: (idx - 1 + ALL_TABS.length) % ALL_TABS.length,
+      Home: 0,
+      End: ALL_TABS.length - 1,
+    };
+    const nextIdx = keyMap[e.key];
+    if (nextIdx === undefined) return;
+    e.preventDefault();
+    const nextKey = ALL_TABS[nextIdx];
+    handleSelectTab(nextKey);
+    tabRefs.current[nextKey]?.focus();
+  };
+
+  const resetFilters = () => {
+    if (hasCrudAccess) setSelectedFilterGuru('');
+    setSelectedFilterKelas('');
+    setSortBy('jam');
+  };
+
   const handleOpenAdd = () => {
     if (!hasCrudAccess) {
       Swal.fire({
         icon: 'error',
         title: 'Akses Ditolak',
-        text: 'Hanya Operator Sekolah, Kepala Sekolah, dan Waka Kurikulum yang dapat menambah jadwal.'
+        text: 'Hanya Operator Sekolah, Kepala Sekolah, dan Waka Kurikulum yang dapat menambah jadwal.',
       });
       return;
     }
-
     setFormData({
-      id: null,
+      ...DEFAULT_FORM,
       hari: activeHari !== 'Semua Hari' ? activeHari : 'Senin',
-      master_jam_id: '',
-      kelas_id: '',
-      mapel_id: '',
-      guru_id: '',
-      is_istirahat: false
     });
     setAutoFilledGuru(false);
     setIsEditing(false);
     setModalOpen(true);
   };
 
-  // Open Form Modal for Edit
   const handleOpenEdit = (item) => {
     if (!hasCrudAccess) {
       Swal.fire({
         icon: 'error',
         title: 'Akses Ditolak',
-        text: 'Hanya Operator Sekolah, Kepala Sekolah, dan Waka Kurikulum yang dapat mengubah jadwal.'
+        text: 'Hanya Operator Sekolah, Kepala Sekolah, dan Waka Kurikulum yang dapat mengubah jadwal.',
       });
       return;
     }
-
     setFormData({
       id: item.id,
       hari: item.hari,
@@ -333,104 +408,95 @@ export default function JadwalGuru() {
       kelas_id: item.kelas_id ? item.kelas_id.toString() : '',
       mapel_id: item.mapel_id ? item.mapel_id.toString() : '',
       guru_id: item.guru_id ? item.guru_id.toString() : '',
-      is_istirahat: item.is_istirahat || false
+      is_istirahat: Boolean(item.is_istirahat),
     });
     setAutoFilledGuru(false);
     setIsEditing(true);
     setModalOpen(true);
   };
 
-  // Auto-fill guru from pembelajaran mapping
   const handleKelasOrMapelChange = (field, value) => {
     const nextKelasId = field === 'kelas_id' ? value : formData.kelas_id;
     const nextMapelId = field === 'mapel_id' ? value : formData.mapel_id;
+    const match =
+      nextKelasId && nextMapelId
+        ? refPembelajaran.find(
+            (p) =>
+              p.kelas_id?.toString() === nextKelasId.toString() &&
+              p.mapel_id?.toString() === nextMapelId.toString()
+          )
+        : null;
 
-    let updatedGuruId = formData.guru_id;
-    let autoSelected = false;
-
-    if (nextKelasId && nextMapelId) {
-      const matchPembel = refPembelajaran.find(
-        p => p.kelas_id?.toString() === nextKelasId.toString() && p.mapel_id?.toString() === nextMapelId.toString()
-      );
-      if (matchPembel && matchPembel.guru_id) {
-        updatedGuruId = matchPembel.guru_id.toString();
-        autoSelected = true;
-      }
-    }
-
-    setFormData(prev => ({
+    setFormData((prev) => ({
       ...prev,
       [field]: value,
-      guru_id: updatedGuruId
+      guru_id: match?.guru_id ? match.guru_id.toString() : prev.guru_id,
     }));
-    setAutoFilledGuru(autoSelected);
+    setAutoFilledGuru(Boolean(match?.guru_id));
   };
 
-  // Handle master_jam change (detect is_istirahat)
   const handleMasterJamChange = (jamId) => {
-    const selectedJam = refMasterJam.find(j => j.id === jamId);
-    const isIstirahat = selectedJam?.is_istirahat || false;
-    setFormData(prev => ({
+    const selectedJam = refMasterJam.find((j) => j.id === jamId);
+    const isIstirahat = Boolean(selectedJam?.is_istirahat);
+    setFormData((prev) => ({
       ...prev,
       master_jam_id: jamId,
       is_istirahat: isIstirahat,
-      ...(isIstirahat ? { kelas_id: '', mapel_id: '', guru_id: '' } : {})
+      ...(isIstirahat ? { kelas_id: '', mapel_id: '', guru_id: '' } : {}),
     }));
   };
 
-  // Save Schedule (Create / Update) - Selaras dengan Logika Mobile App
   const handleSaveSchedule = async (e) => {
     e.preventDefault();
-    if (!hasCrudAccess) return;
+    if (!hasCrudAccess || formSaving) return;
 
-    if (!formData.master_jam_id) {
-      Swal.fire({ icon: 'warning', title: 'Perhatian', text: 'Jam Pelajaran wajib dipilih!' });
-      return;
-    }
-
-    const selectedJam = refMasterJam.find(j => j.id === formData.master_jam_id);
+    const selectedJam = refMasterJam.find((j) => j.id === formData.master_jam_id);
     if (!selectedJam) {
-      Swal.fire({ icon: 'error', title: 'Error', text: 'Data Jam Pelajaran tidak valid.' });
+      Swal.fire({ icon: 'warning', title: 'Perhatian', text: 'Jam Pelajaran wajib dipilih.' });
       return;
     }
 
-    const isIstirahat = selectedJam?.is_istirahat || formData.is_istirahat || false;
-
-    if (!isIstirahat) {
-      if (!formData.kelas_id || !formData.mapel_id || !formData.guru_id) {
-        Swal.fire({ 
-          icon: 'warning', 
-          title: 'Data Belum Lengkap', 
-          text: 'Kelas, Mata Pelajaran, dan Guru wajib diisi untuk jam pelajaran.' 
-        });
-        return;
-      }
+    const isIstirahat = Boolean(selectedJam.is_istirahat || formData.is_istirahat);
+    if (!isIstirahat && (!formData.kelas_id || !formData.mapel_id || !formData.guru_id)) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Data Belum Lengkap',
+        text: 'Kelas, Mata Pelajaran, dan Guru wajib diisi untuk jam pelajaran.',
+      });
+      return;
     }
 
     const payload = {
       hari: formData.hari,
       master_jam_id: formData.master_jam_id,
-      jam_ke: selectedJam?.nama_jam || '',
-      waktu: `${(selectedJam?.waktu_mulai || '').substring(0, 5)} - ${(selectedJam?.waktu_selesai || '').substring(0, 5)}`,
-      kelas_id: isIstirahat ? null : (formData.kelas_id ? parseInt(formData.kelas_id) : null),
-      mapel_id: isIstirahat ? null : (formData.mapel_id ? parseInt(formData.mapel_id) : null),
-      guru_id: isIstirahat ? null : (formData.guru_id ? parseInt(formData.guru_id) : null),
-      is_istirahat: isIstirahat
+      jam_ke: selectedJam.nama_jam || '',
+      waktu: `${(selectedJam.waktu_mulai || '').substring(0, 5)} - ${(
+        selectedJam.waktu_selesai || ''
+      ).substring(0, 5)}`,
+      kelas_id: isIstirahat ? null : parseInt(formData.kelas_id, 10),
+      mapel_id: isIstirahat ? null : parseInt(formData.mapel_id, 10),
+      guru_id: isIstirahat ? null : parseInt(formData.guru_id, 10),
+      is_istirahat: isIstirahat,
     };
 
     setFormSaving(true);
     try {
-      if (formData.id) {
-        const { error } = await supabase.from('jadwal_pelajaran').update(payload).eq('id', formData.id);
-        if (error) throw error;
-        Swal.fire({ icon: 'success', title: 'Berhasil', text: 'Jadwal pelajaran berhasil diperbarui.', timer: 1500, showConfirmButton: false });
-      } else {
-        const { error } = await supabase.from('jadwal_pelajaran').insert([payload]);
-        if (error) throw error;
-        Swal.fire({ icon: 'success', title: 'Berhasil', text: 'Jadwal pelajaran baru berhasil ditambahkan.', timer: 1500, showConfirmButton: false });
-      }
+      const { error } = formData.id
+        ? await supabase.from('jadwal_pelajaran').update(payload).eq('id', formData.id)
+        : await supabase.from('jadwal_pelajaran').insert([payload]);
+      if (error) throw error;
+
+      Swal.fire({
+        icon: 'success',
+        title: 'Berhasil',
+        text: formData.id
+          ? 'Jadwal mengajar berhasil diperbarui.'
+          : 'Jadwal mengajar baru berhasil ditambahkan.',
+        timer: 1500,
+        showConfirmButton: false,
+      });
       setModalOpen(false);
-      fetchData();
+      await fetchData();
     } catch (err) {
       console.error(err);
       Swal.fire({ icon: 'error', title: 'Gagal Menyimpan', text: err.message || 'Terjadi kesalahan sistem.' });
@@ -439,542 +505,875 @@ export default function JadwalGuru() {
     }
   };
 
-  // Delete Schedule
   const handleDelete = (id) => {
     if (!hasCrudAccess) {
       Swal.fire({
         icon: 'error',
         title: 'Akses Ditolak',
-        text: 'Hanya Operator Sekolah, Kepala Sekolah, dan Waka Kurikulum yang dapat menghapus jadwal.'
+        text: 'Hanya Operator Sekolah, Kepala Sekolah, dan Waka Kurikulum yang dapat menghapus jadwal.',
       });
       return;
     }
 
     Swal.fire({
       title: 'Hapus Jadwal?',
-      text: 'Data jadwal pelajaran ini akan dihapus secara permanen!',
+      text: 'Data jadwal mengajar ini akan dihapus secara permanen.',
       icon: 'warning',
       showCancelButton: true,
-      confirmButtonColor: '#ef4444',
-      cancelButtonColor: '#6b7280',
+      confirmButtonColor: '#DC2626',
+      cancelButtonColor: '#64748B',
       confirmButtonText: 'Ya, Hapus',
-      cancelButtonText: 'Batal'
+      cancelButtonText: 'Batal',
     }).then(async (result) => {
-      if (result.isConfirmed) {
-        setIsLoading(true);
-        try {
-          const { error } = await supabase.from('jadwal_pelajaran').delete().eq('id', id);
-          if (error) throw error;
-          Swal.fire({ icon: 'success', title: 'Terhapus!', text: 'Jadwal telah dihapus.', timer: 1500, showConfirmButton: false });
-          fetchData();
-        } catch (err) {
-          console.error(err);
-          Swal.fire({ icon: 'error', title: 'Gagal', text: err.message || 'Gagal menghapus jadwal.' });
-        } finally {
-          setIsLoading(false);
-        }
+      if (!result.isConfirmed) return;
+      setDeletingId(id);
+      try {
+        const { error } = await supabase.from('jadwal_pelajaran').delete().eq('id', id);
+        if (error) throw error;
+        Swal.fire({
+          icon: 'success',
+          title: 'Terhapus',
+          text: 'Jadwal telah dihapus.',
+          timer: 1500,
+          showConfirmButton: false,
+        });
+        await fetchData();
+      } catch (err) {
+        console.error(err);
+        Swal.fire({ icon: 'error', title: 'Gagal', text: err.message || 'Gagal menghapus jadwal.' });
+      } finally {
+        setDeletingId(null);
       }
     });
   };
 
-  // Print Action
-  const handlePrint = () => {
-    window.print();
-  };
+  const hasActiveFilter = Boolean(
+    (hasCrudAccess && selectedFilterGuru) || selectedFilterKelas || sortBy !== 'jam'
+  );
+  const isInitialLoading = isLoading && !hasLoadedOnce;
+  const isRefreshing = isLoading && hasLoadedOnce;
 
-  return (
-    <div className="space-y-6 animate-in fade-in duration-300 pb-12">
-      {/* Print Styles */}
-      <style>{`
-        @media print {
-          body * {
-            visibility: hidden;
-          }
-          #printable-schedule, #printable-schedule * {
-            visibility: visible;
-          }
-          #printable-schedule {
-            position: absolute;
-            left: 0;
-            top: 0;
-            width: 100%;
-          }
-          .no-print {
-            display: none !important;
-          }
-        }
-      `}</style>
+  const renderTimelineCard = (group) => {
+    const isToday = group.hari === hariIniOperasional;
+    const kbmCount = group.items.filter((i) => !i.is_istirahat).length;
 
-      {/* Header Banner */}
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5 md:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-48 h-48 bg-primary/5 rounded-bl-full -z-0 pointer-events-none"></div>
-        <div className="relative z-10">
-          <div className="flex items-center gap-2.5 mb-1">
-            <div className="p-2.5 bg-primary/10 rounded-xl text-primary">
-              <CalendarDays size={24} />
-            </div>
-            <div>
-              <h2 className="text-xl md:text-2xl font-bold text-gray-800">Jadwal Mengajar Guru</h2>
-              <p className="text-gray-500 text-xs md:text-sm">
-                Kelola jadwal pelajaran mingguan, plotting guru pengampu, dan ruang kelas.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2.5 relative z-10 w-full md:w-auto">
-          {/* View Toggle */}
-          <div className="flex items-center bg-gray-100 p-1 rounded-xl border border-gray-200">
-            <button
-              onClick={() => setViewMode('cards')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                viewMode === 'cards' 
-                  ? 'bg-white text-primary shadow-sm' 
-                  : 'text-gray-600 hover:text-gray-900'
-              }`}
-              title="Tampilan Kartu (Responsif)"
-            >
-              <LayoutGrid size={14} /> Kartu
-            </button>
-            <button
-              onClick={() => setViewMode('table')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                viewMode === 'table' 
-                  ? 'bg-white text-primary shadow-sm' 
-                  : 'text-gray-600 hover:text-gray-900'
-              }`}
-              title="Tampilan Tabel"
-            >
-              <ListFilter size={14} /> Tabel
-            </button>
-          </div>
-
-          <button
-            onClick={fetchData}
-            className="bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 px-3.5 py-2 rounded-xl text-xs font-semibold shadow-sm transition flex items-center gap-1.5"
-            title="Refresh Data"
-          >
-            <RefreshCw size={14} className={isLoading ? "animate-spin text-primary" : ""} />
-            <span className="hidden sm:inline">Refresh</span>
-          </button>
-
-          <button
-            onClick={handlePrint}
-            className="bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 px-3.5 py-2 rounded-xl text-xs font-semibold shadow-sm transition flex items-center gap-1.5"
-            title="Cetak Jadwal"
-          >
-            <Printer size={14} />
-            <span className="hidden sm:inline">Cetak</span>
-          </button>
-
-          {hasCrudAccess && (
-            <button
-              onClick={handleOpenAdd}
-              className="bg-primary hover:bg-blue-900 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md shadow-primary/20 transition flex items-center gap-1.5 ml-auto md:ml-0"
-            >
-              <Plus size={16} /> Tambah Jadwal
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Filter Toolbar */}
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-          {/* Filter Guru */}
-          <div className="flex items-center gap-2 bg-gray-50 px-3 py-2 rounded-xl border border-gray-200 text-xs font-medium w-full sm:w-auto">
-            <User size={14} className="text-gray-400 shrink-0" />
-            <span className="text-gray-500 font-semibold uppercase shrink-0">Guru:</span>
-            {hasCrudAccess ? (
-              <select
-                value={selectedFilterGuru}
-                onChange={(e) => setSelectedFilterGuru(e.target.value)}
-                className="bg-transparent font-semibold text-gray-800 outline-none w-full sm:w-auto cursor-pointer"
-              >
-                <option value="">Semua Guru (Tampilkan Semua)</option>
-                {refGuru.map(g => (
-                  <option key={g.id} value={g.id}>{g.nama}</option>
-                ))}
-              </select>
-            ) : (
-              <span className="font-bold text-primary truncate max-w-[200px]">
-                {currentUser?.nama || 'Saya'}
+    return (
+      <section
+        key={group.hari}
+        className="bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-clip print:break-inside-avoid"
+      >
+        <div className="bg-primary px-[16px] sm:px-[26px] py-[16px] flex items-center justify-between gap-[10px]">
+          <div className="flex items-center gap-[10px] min-w-0">
+            <h3 className="text-[20px] leading-[26px] tracking-[-0.01em] font-semibold text-white truncate">
+              Hari {group.hari}
+            </h3>
+            {isToday && (
+              <span className="px-[10px] py-[4px] rounded-full text-[10px] leading-[16px] tracking-[0.04em] uppercase font-bold bg-secondary text-primary shrink-0">
+                Hari Ini
               </span>
             )}
           </div>
-
-          {/* Filter Kelas */}
-          <div className="flex items-center gap-2 bg-gray-50 px-3 py-2 rounded-xl border border-gray-200 text-xs font-medium w-full sm:w-auto">
-            <BookOpen size={14} className="text-gray-400 shrink-0" />
-            <span className="text-gray-500 font-semibold uppercase shrink-0">Kelas:</span>
-            <select
-              value={selectedFilterKelas}
-              onChange={(e) => setSelectedFilterKelas(e.target.value)}
-              className="bg-transparent font-semibold text-gray-800 outline-none w-full sm:w-auto cursor-pointer"
-            >
-              <option value="">Semua Kelas</option>
-              {refKelas.map(k => (
-                <option key={k.id} value={k.id}>{k.nama_kelas}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Filter Urutan */}
-          <div className="flex items-center gap-2 bg-gray-50 px-3 py-2 rounded-xl border border-gray-200 text-xs font-medium w-full sm:w-auto">
-            <ArrowUpDown size={14} className="text-gray-400 shrink-0" />
-            <span className="text-gray-500 font-semibold uppercase shrink-0">Urutkan:</span>
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
-              className="bg-transparent font-semibold text-gray-800 outline-none w-full sm:w-auto cursor-pointer"
-            >
-              <option value="jam">Berdasarkan Jam</option>
-              <option value="kelas">Berdasarkan Kelas</option>
-              <option value="mapel">Berdasarkan Mata Pelajaran</option>
-            </select>
-          </div>
-
-          {(selectedFilterGuru || selectedFilterKelas || sortBy !== 'jam') && (
-            <button
-              onClick={() => {
-                if (hasCrudAccess) setSelectedFilterGuru('');
-                setSelectedFilterKelas('');
-                setSortBy('jam');
-              }}
-              className="text-xs text-gray-400 hover:text-red-500 font-semibold transition underline"
-            >
-              Reset Filter
-            </button>
-          )}
+          <span className="px-[10px] py-[4px] rounded-full text-[13px] font-semibold bg-white/15 text-white tabular-nums shrink-0">
+            {kbmCount} Jam KBM
+          </span>
         </div>
 
-        {/* Quick Info / Permission Pill */}
-        <div className="flex items-center gap-2 shrink-0">
-          {hasCrudAccess ? (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-              <Sparkles size={12} /> Akses Kelola Jadwal
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-600 border border-gray-200">
-              Mode Lihat (Read-Only)
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Day Tabs (Senin - Sabtu & Semua Hari) */}
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-2 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-1.5 min-w-max">
-          {hariList.map((hari) => {
-            const isActive = activeHari === hari;
-            const isToday = hari === hariIniOperasional;
-            const count = dayCounts[hari] || 0;
+        <ul className="divide-y divide-gray-100">
+          {group.items.map((item, idx) => {
+            const isIstirahat = Boolean(item.is_istirahat);
+            const isOngoing = !isIstirahat && isSlotOngoing(item, hariIniOperasional, nowMinutes);
+            const isDeletingThis = deletingId === item.id;
 
             return (
-              <button
-                key={hari}
-                onClick={() => setActiveHari(hari)}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs md:text-sm transition relative ${
-                  isActive
-                    ? 'bg-primary text-white shadow-md shadow-primary/20'
-                    : 'bg-transparent text-gray-600 hover:bg-gray-100'
+              <li
+                key={item.id || idx}
+                className={`px-[16px] sm:px-[26px] py-[16px] flex items-start gap-[16px] transition ${
+                  isIstirahat
+                    ? 'bg-amber-50/70'
+                    : isOngoing
+                      ? 'bg-primaryContainer/40'
+                      : 'bg-white hover:bg-surface/70'
                 }`}
               >
-                <span>{hari}</span>
-                {isToday && (
-                  <span
-                    className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full uppercase tracking-wider ${
-                      isActive ? 'bg-accent text-primary' : 'bg-emerald-100 text-emerald-800'
-                    }`}
-                  >
-                    Hari Ini
-                  </span>
-                )}
-                <span
-                  className={`text-[11px] px-1.5 py-0.5 rounded-full font-semibold ${
-                    isActive ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'
-                  }`}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-
-          {/* Tab Semua Hari */}
-          <button
-            onClick={() => setActiveHari('Semua Hari')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs md:text-sm transition ${
-              activeHari === 'Semua Hari'
-                ? 'bg-primary text-white shadow-md shadow-primary/20'
-                : 'bg-transparent text-gray-600 hover:bg-gray-100'
-            }`}
-          >
-            <span>Semua Hari</span>
-            <span
-              className={`text-[11px] px-1.5 py-0.5 rounded-full font-semibold ${
-                activeHari === 'Semua Hari' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'
-              }`}
-            >
-              {dataJadwal.length}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {/* Main Schedule Display (Cards or Table) */}
-      <div id="printable-schedule">
-        {isLoading ? (
-          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-16 text-center">
-            <RefreshCw size={32} className="animate-spin text-primary mx-auto mb-3" />
-            <p className="text-gray-500 font-medium text-sm">Memuat jadwal pelajaran...</p>
-          </div>
-        ) : filteredJadwal.length === 0 ? (
-          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-12 text-center">
-            <div className="w-16 h-16 bg-gray-50 text-gray-300 rounded-2xl flex items-center justify-center mx-auto mb-4 border border-gray-100">
-              <CalendarDays size={32} />
-            </div>
-            <h3 className="text-base font-bold text-gray-800 mb-1">
-              Tidak ada jadwal {activeHari !== 'Semua Hari' ? `pada hari ${activeHari}` : ''}
-            </h3>
-            <p className="text-gray-400 text-xs max-w-md mx-auto mb-5">
-              {selectedFilterGuru || selectedFilterKelas 
-                ? 'Tidak ada jadwal yang cocok dengan kriteria filter yang dipilih.'
-                : 'Belum ada agenda jadwal mengajar yang terdaftar.'}
-            </p>
-            {hasCrudAccess && (
-              <button
-                onClick={handleOpenAdd}
-                className="inline-flex items-center gap-2 bg-primary hover:bg-blue-900 text-white text-xs font-bold px-4 py-2 rounded-xl transition shadow-sm"
-              >
-                <Plus size={14} /> Tambah Jadwal Sekarang
-              </button>
-            )}
-          </div>
-        ) : viewMode === 'cards' ? (
-          /* Card Grid View (Responsive like Mobile App) */
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {filteredJadwal.map((item) => {
-              const isIstirahat = item.is_istirahat;
-
-              return (
+                {/* Slot Jam Proporsional Golden Ratio */}
                 <div
-                  key={item.id}
-                  className={`relative rounded-2xl p-5 border transition duration-200 flex flex-col justify-between ${
-                    isIstirahat 
-                      ? 'bg-amber-50/60 border-amber-200 shadow-sm' 
-                      : 'bg-white border-gray-100 shadow-sm hover:shadow-md hover:border-primary/20'
+                  className={`shrink-0 w-[54px] h-[54px] rounded-[10px] flex flex-col items-center justify-center tabular-nums ${
+                    isIstirahat
+                      ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                      : isOngoing
+                        ? 'bg-primary text-white'
+                        : 'bg-primaryContainer text-primary'
                   }`}
                 >
-                  {/* Card Header */}
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-3">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {activeHari === 'Semua Hari' && (
-                          <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-gray-100 text-gray-700">
-                            {item.hari}
-                          </span>
-                        )}
-                        <span className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
-                          isIstirahat ? 'bg-amber-200 text-amber-900' : 'bg-primary/10 text-primary'
-                        }`}>
-                          Jam ke-{item.jam_ke}
-                        </span>
-                        <div className="flex items-center gap-1 text-gray-500 text-xs font-medium">
-                          <Clock size={12} className="text-gray-400" />
-                          <span>{item.master_jam?.waktu_mulai ? `${item.master_jam.waktu_mulai.substring(0, 5)} - ${item.master_jam.waktu_selesai?.substring(0, 5)}` : (item.waktu || '-')}</span>
-                        </div>
-                      </div>
+                  {isIstirahat ? (
+                    <Coffee size={18} aria-hidden="true" />
+                  ) : (
+                    <>
+                      <span className="text-[10px] leading-[12px] uppercase tracking-[0.04em] font-semibold opacity-80">
+                        Jam
+                      </span>
+                      <span className="text-[16px] leading-[20px] font-bold mt-[2px]">
+                        {item.jam_ke}
+                      </span>
+                    </>
+                  )}
+                </div>
 
-                      {/* Action buttons (CRUD only for authorized roles) */}
-                      {hasCrudAccess && (
-                        <div className="flex items-center gap-1 shrink-0 no-print">
-                          <button
-                            onClick={() => handleOpenEdit(item)}
-                            className="p-1.5 text-gray-400 hover:text-primary hover:bg-primary/5 rounded-lg transition"
-                            title="Edit Jadwal"
-                          >
-                            <Edit size={15} />
-                          </button>
-                          <button
-                            onClick={() => handleDelete(item.id)}
-                            className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition"
-                            title="Hapus Jadwal"
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
-                      )}
+                {/* Konten Utama Sesi */}
+                <div className="flex-1 min-w-0">
+                  {isIstirahat ? (
+                    <div className="py-[4px]">
+                      <p className="text-[16px] leading-[26px] font-semibold text-amber-800">
+                        Istirahat
+                      </p>
+                      <p className="text-[13px] leading-[21px] text-amber-800/80 font-medium inline-flex items-center gap-[6px] tabular-nums">
+                        <Clock size={13} aria-hidden="true" />
+                        <span>{formatWaktuSlot(item)}</span>
+                      </p>
                     </div>
-
-                    {/* Card Body */}
-                    {isIstirahat ? (
-                      <div className="py-3 text-center">
-                        <span className="text-amber-700 font-extrabold text-sm uppercase tracking-wider bg-amber-100 px-3 py-1 rounded-full">
-                          ☕ ISTIRAHAT
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="space-y-2 mb-4">
-                        <h4 className="font-bold text-gray-800 text-base leading-snug">
+                  ) : (
+                    <div className="space-y-[6px]">
+                      <div className="flex flex-wrap items-center gap-[10px]">
+                        <h4 className="text-[16px] leading-[26px] font-semibold text-[#1A1818]">
                           {item.data_mapel?.nama_mapel || 'Mata Pelajaran Tidak Diketahui'}
                         </h4>
-
-                        {/* Guru Pengampu */}
-                        <div className="flex items-center gap-2 text-gray-600 text-xs font-semibold">
-                          <div className="w-5 h-5 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 shrink-0">
-                            <User size={12} />
-                          </div>
-                          <span className="truncate">{item.data_guru?.nama || '-'}</span>
-                        </div>
+                        {isOngoing && (
+                          <span className="px-[10px] py-[2px] rounded-full text-[10px] leading-[16px] tracking-[0.04em] uppercase font-bold bg-secondary text-primary">
+                            Berlangsung
+                          </span>
+                        )}
                       </div>
-                    )}
-                  </div>
 
-                  {/* Card Footer (Class & Room Badges) */}
-                  {!isIstirahat && (
-                    <div className="pt-3 border-t border-gray-100 flex items-center justify-between gap-2 mt-auto">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="bg-indigo-50 text-indigo-700 font-bold px-2.5 py-1 rounded-lg text-xs border border-indigo-100">
-                          {item.data_kelas?.nama_kelas || '-'}
+                      <div className="flex flex-wrap items-center gap-x-[16px] gap-y-[6px] text-[13px] leading-[21px] text-gray-600">
+                        <span className="inline-flex items-center gap-[6px] font-medium tabular-nums">
+                          <Clock size={13} aria-hidden="true" className="text-gray-400 shrink-0" />
+                          <span>{formatWaktuSlot(item)}</span>
                         </span>
-                        <div className="flex items-center gap-1 text-gray-500 text-xs font-medium">
-                          <MapPin size={12} className="text-gray-400" />
-                          <span>{item.data_kelas?.data_ruang?.nama_ruang || '-'}</span>
-                        </div>
+
+                        <span className="inline-flex items-center gap-[6px] min-w-0">
+                          <User size={13} aria-hidden="true" className="text-gray-400 shrink-0" />
+                          <span className="truncate">
+                            {item.data_guru?.nama || 'Guru belum ditentukan'}
+                          </span>
+                        </span>
+
+                        <span className="inline-flex items-center px-[10px] py-[2px] rounded-full bg-primaryContainer text-primary text-[13px] font-semibold">
+                          Kelas {item.data_kelas?.nama_kelas || '-'}
+                        </span>
+
+                        <span className="inline-flex items-center gap-[6px] min-w-0">
+                          <MapPin size={13} aria-hidden="true" className="text-gray-400 shrink-0" />
+                          <span className="truncate">
+                            {item.data_kelas?.data_ruang?.nama_ruang || 'Ruang belum diatur'}
+                          </span>
+                        </span>
                       </div>
                     </div>
                   )}
                 </div>
+
+                {/* Tombol Aksi Pengelola (Touch Target ≥ 42px) */}
+                {hasCrudAccess && (
+                  <div className="flex items-center gap-[6px] shrink-0 print:hidden">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEdit(item)}
+                      disabled={isDeletingThis}
+                      aria-label={`Edit jadwal ${item.data_mapel?.nama_mapel || 'Istirahat'} jam ke-${item.jam_ke}`}
+                      className="min-w-[42px] min-h-[42px] inline-flex items-center justify-center rounded-[10px] text-gray-600 hover:text-primary hover:bg-primaryContainer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    >
+                      <Edit size={16} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(item.id)}
+                      disabled={isDeletingThis}
+                      aria-label={`Hapus jadwal ${item.data_mapel?.nama_mapel || 'Istirahat'} jam ke-${item.jam_ke}`}
+                      className="min-w-[42px] min-h-[42px] inline-flex items-center justify-center rounded-[10px] text-gray-600 hover:text-red-700 hover:bg-red-50 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 disabled:opacity-50"
+                    >
+                      {isDeletingThis ? (
+                        <Loader2 size={16} className="animate-spin text-red-600" aria-hidden="true" />
+                      ) : (
+                        <Trash2 size={16} aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    );
+  };
+
+  return (
+    <div>
+      {/* STICKY PAGE HEADER (Standar SKILL.md 4B + Action Hierarchy Golden Ratio) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-[16px] mb-[26px] print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-[16px]">
+          <div className="flex items-center gap-[16px] min-w-0">
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <CalendarDays size={20} aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] tracking-[-0.015em] font-bold text-primary truncate">
+                Jadwal Mengajar
+              </h2>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-[2px] truncate">
+                {hasCrudAccess
+                  ? 'Kelola jadwal pelajaran mingguan, guru pengampu, dan ruang kelas.'
+                  : `Jadwal KBM mingguan untuk ${currentUser?.nama || 'Pegawai'}.`}
+              </p>
+            </div>
+          </div>
+
+          {/* Maksimal 1 tombol solid primer (Tambah untuk pengelola; Cetak untuk guru biasa) */}
+          <div className="flex flex-wrap items-center gap-[10px] self-end sm:self-auto">
+            <button
+              type="button"
+              onClick={fetchData}
+              disabled={isLoading}
+              aria-busy={isLoading}
+              className="inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] rounded-[10px] border border-gray-200 bg-white hover:bg-gray-50 text-primary text-[13px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-60"
+            >
+              <RefreshCw size={15} className={isLoading ? 'animate-spin' : ''} aria-hidden="true" />
+              <span>{isRefreshing ? 'Memperbarui...' : 'Muat Ulang'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className={
+                hasCrudAccess
+                  ? 'inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] rounded-[10px] border border-gray-200 bg-white hover:bg-gray-50 text-gray-800 text-[13px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40'
+                  : 'inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] rounded-[10px] bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-semibold shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40'
+              }
+            >
+              <Printer size={15} aria-hidden="true" />
+              <span>Cetak</span>
+            </button>
+
+            {hasCrudAccess && (
+              <button
+                type="button"
+                onClick={handleOpenAdd}
+                className="inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] rounded-[10px] bg-primary hover:bg-primary/90 text-white text-[13px] font-semibold shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                <Plus size={16} aria-hidden="true" />
+                <span>Tambah Jadwal</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <div className="space-y-[26px] pb-[42px]">
+        {/* RINGKASAN KPI PUTIH BERSIH (Skala Golden Ratio: 10px -> 26px -> 13px) */}
+        {!isInitialLoading && (
+          <section
+            aria-label="Ringkasan jadwal mengajar"
+            className="grid grid-cols-1 sm:grid-cols-3 gap-[16px] print:hidden"
+          >
+            <div className="bg-white rounded-[16px] border border-gray-200 p-[16px] sm:px-[26px] shadow-sm">
+              <p className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600">
+                Total Sesi KBM
+              </p>
+              <p className="text-[26px] leading-[34px] tracking-[-0.015em] font-bold text-primary tabular-nums mt-[6px]">
+                {summaryStats.totalSesi}
+              </p>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-[4px]">
+                {activeHari === 'Semua Hari'
+                  ? 'Seluruh hari operasional'
+                  : `Pada hari ${activeHari}`}
+              </p>
+            </div>
+
+            <div className="bg-white rounded-[16px] border border-gray-200 p-[16px] sm:px-[26px] shadow-sm">
+              <p className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600">
+                Kelas Terjadwal
+              </p>
+              <p className="text-[26px] leading-[34px] tracking-[-0.015em] font-bold text-[#1A1818] tabular-nums mt-[6px]">
+                {summaryStats.totalKelas}
+              </p>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-[4px]">
+                Rombongan belajar aktif
+              </p>
+            </div>
+
+            <div className="bg-white rounded-[16px] border border-gray-200 p-[16px] sm:px-[26px] shadow-sm">
+              <p className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600">
+                Mata Pelajaran
+              </p>
+              <p className="text-[26px] leading-[34px] tracking-[-0.015em] font-bold text-[#1A1818] tabular-nums mt-[6px]">
+                {summaryStats.totalMapel}
+              </p>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-[4px]">
+                {hasCrudAccess ? 'Hak akses kelola aktif' : 'Mode lihat jadwal pribadi'}
+              </p>
+            </div>
+          </section>
+        )}
+
+        {/* PANEL FILTER & TAB HARI (<search> landmark + single-row tablist) */}
+        <section
+          aria-label="Filter dan pilihan hari"
+          className="bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-clip print:hidden"
+        >
+          <search className="block p-[16px] sm:px-[26px] border-b border-gray-100">
+            <div className="flex flex-wrap items-end justify-between gap-[16px]">
+              <div className="flex flex-wrap items-end gap-[16px] flex-1 min-w-0">
+                <div className="min-w-[180px] flex-1 sm:flex-none">
+                  <label
+                    htmlFor="filter-jadwal-guru"
+                    className="block text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600 mb-[6px]"
+                  >
+                    Guru Pengampu
+                  </label>
+                  {hasCrudAccess ? (
+                    <div className="relative">
+                      <User
+                        size={15}
+                        aria-hidden="true"
+                        className="absolute left-[12px] top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+                      />
+                      <select
+                        id="filter-jadwal-guru"
+                        value={selectedFilterGuru}
+                        onChange={(e) => setSelectedFilterGuru(e.target.value)}
+                        className="w-full min-h-[42px] bg-gray-50 border border-gray-200 rounded-[10px] pl-[36px] pr-[16px] py-[10px] text-[13px] font-semibold text-gray-800 focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition"
+                      >
+                        <option value="">Semua Guru</option>
+                        {refGuru.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.nama}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="min-h-[42px] bg-surface border border-gray-200 rounded-[10px] px-[16px] py-[10px] text-[13px] font-semibold text-primary flex items-center gap-[8px]">
+                      <User size={15} aria-hidden="true" className="shrink-0" />
+                      <span className="truncate">{currentUser?.nama || 'Saya'}</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="min-w-[155px] flex-1 sm:flex-none">
+                  <label
+                    htmlFor="filter-jadwal-kelas"
+                    className="block text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600 mb-[6px]"
+                  >
+                    Kelas
+                  </label>
+                  <div className="relative">
+                    <BookOpen
+                      size={15}
+                      aria-hidden="true"
+                      className="absolute left-[12px] top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+                    />
+                    <select
+                      id="filter-jadwal-kelas"
+                      value={selectedFilterKelas}
+                      onChange={(e) => setSelectedFilterKelas(e.target.value)}
+                      className="w-full min-h-[42px] bg-gray-50 border border-gray-200 rounded-[10px] pl-[36px] pr-[16px] py-[10px] text-[13px] font-semibold text-gray-800 focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition"
+                    >
+                      <option value="">Semua Kelas</option>
+                      {refKelas.map((k) => (
+                        <option key={k.id} value={k.id}>
+                          {k.nama_kelas}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="min-w-[175px] flex-1 sm:flex-none">
+                  <label
+                    htmlFor="filter-jadwal-urutan"
+                    className="block text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600 mb-[6px]"
+                  >
+                    Urutkan
+                  </label>
+                  <div className="relative">
+                    <ArrowUpDown
+                      size={15}
+                      aria-hidden="true"
+                      className="absolute left-[12px] top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+                    />
+                    <select
+                      id="filter-jadwal-urutan"
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value)}
+                      className="w-full min-h-[42px] bg-gray-50 border border-gray-200 rounded-[10px] pl-[36px] pr-[16px] py-[10px] text-[13px] font-semibold text-gray-800 focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition"
+                    >
+                      <option value="jam">Berdasarkan Jam</option>
+                      <option value="kelas">Berdasarkan Kelas</option>
+                      <option value="mapel">Berdasarkan Mata Pelajaran</option>
+                    </select>
+                  </div>
+                </div>
+
+                {hasActiveFilter && (
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] rounded-[10px] border border-gray-200 bg-white hover:bg-red-50 hover:text-red-700 hover:border-red-200 text-gray-700 text-[13px] font-semibold transition"
+                  >
+                    <RotateCcw size={14} aria-hidden="true" />
+                    <span>Reset</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-[10px] shrink-0">
+                {hasCrudAccess && (
+                  <span className="hidden xl:inline-flex items-center gap-[6px] px-[10px] py-[6px] rounded-full text-[10px] leading-[16px] tracking-[0.04em] uppercase font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    <ShieldCheck size={13} aria-hidden="true" />
+                    <span>Mode Kelola</span>
+                  </span>
+                )}
+
+                <div
+                  role="group"
+                  aria-label="Mode tampilan jadwal"
+                  className="inline-flex items-center bg-surface p-[4px] rounded-[10px] border border-gray-200"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('cards')}
+                    aria-pressed={viewMode === 'cards'}
+                    className={`inline-flex items-center gap-[6px] min-h-[34px] px-[12px] py-[6px] rounded-[6px] text-[13px] font-semibold transition ${
+                      viewMode === 'cards'
+                        ? 'bg-primary text-white shadow-xs'
+                        : 'text-gray-600 hover:text-primary'
+                    }`}
+                  >
+                    <LayoutGrid size={14} aria-hidden="true" />
+                    <span>Timeline</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('table')}
+                    aria-pressed={viewMode === 'table'}
+                    className={`inline-flex items-center gap-[6px] min-h-[34px] px-[12px] py-[6px] rounded-[6px] text-[13px] font-semibold transition ${
+                      viewMode === 'table'
+                        ? 'bg-primary text-white shadow-xs'
+                        : 'text-gray-600 hover:text-primary'
+                    }`}
+                  >
+                    <Table2 size={14} aria-hidden="true" />
+                    <span>Tabel</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </search>
+
+          {/* TAB HARI SINGLE-ROW ACCESSIBLE */}
+          <div
+            role="tablist"
+            aria-label="Pilih hari jadwal mengajar"
+            className="flex items-center gap-[6px] px-[16px] sm:px-[26px] pt-[10px] overflow-x-auto scrollbar-custom scroll-smooth"
+            style={{ scrollSnapType: 'inline proximity' }}
+          >
+            {ALL_TABS.map((hari, idx) => {
+              const selected = activeHari === hari;
+              const isToday = hari === hariIniOperasional;
+              const count = hari === 'Semua Hari' ? totalKbmAllDays : dayCounts[hari] || 0;
+
+              return (
+                <button
+                  key={hari}
+                  ref={(el) => {
+                    tabRefs.current[hari] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`tab-guru-${hari}`}
+                  aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => handleSelectTab(hari)}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                  style={{ scrollSnapAlign: 'start' }}
+                  className={`design-tab-btn flex-none inline-flex items-center gap-[8px] min-h-[42px] px-[16px] py-[10px] text-[13px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-t-[10px] ${
+                    selected
+                      ? 'text-primary bg-primaryContainer/50'
+                      : 'text-gray-600 hover:text-primary hover:bg-surface'
+                  }`}
+                >
+                  <span>{hari}</span>
+                  {isToday && (
+                    <span className="px-[8px] py-[2px] rounded-full text-[10px] leading-[16px] font-bold bg-secondary text-primary">
+                      Hari Ini
+                    </span>
+                  )}
+                  <span
+                    className={`px-[8px] py-[2px] rounded-full text-[10px] leading-[16px] font-bold tabular-nums ${
+                      selected ? 'bg-primary text-white' : 'bg-gray-100 text-gray-700'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
               );
             })}
           </div>
-        ) : (
-          /* Table View */
-          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse whitespace-nowrap">
-                <thead className="bg-gray-50 text-gray-600 uppercase text-xs font-bold border-b border-gray-100">
-                  <tr>
-                    <th className="px-5 py-4">Hari & Jam</th>
-                    <th className="px-5 py-4">Kelas</th>
-                    <th className="px-5 py-4">Mata Pelajaran</th>
-                    <th className="px-5 py-4">Guru Pengampu</th>
-                    <th className="px-5 py-4">Ruang</th>
-                    {hasCrudAccess && <th className="px-5 py-4 text-center no-print">Aksi</th>}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 text-xs md:text-sm">
-                  {filteredJadwal.map((item, idx) => {
-                    const isIstirahat = item.is_istirahat;
+        </section>
 
-                    return (
-                      <tr 
-                        key={idx} 
-                        className={`hover:bg-gray-50 transition ${isIstirahat ? 'bg-amber-50/50' : ''}`}
-                      >
-                        <td className="px-5 py-3.5">
-                          <div className="font-bold text-gray-800 flex items-center gap-2">
-                            <span>{item.hari}</span>
-                            <span className="text-[11px] font-semibold text-primary bg-primary/10 px-2 py-0.5 rounded">
-                              Jam ke-{item.jam_ke}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-gray-400 mt-0.5 flex items-center gap-1">
-                            <Clock size={11} /> {item.master_jam?.waktu_mulai ? `${item.master_jam.waktu_mulai.substring(0, 5)} - ${item.master_jam.waktu_selesai?.substring(0, 5)}` : (item.waktu || '-')}
-                          </div>
-                        </td>
-
-                        <td className="px-5 py-3.5">
-                          {isIstirahat ? (
-                            <span className="text-amber-600 font-bold italic">ISTIRAHAT</span>
-                          ) : (
-                            <span className="bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded text-xs">
-                              {item.data_kelas?.nama_kelas || '-'}
-                            </span>
-                          )}
-                        </td>
-
-                        <td className="px-5 py-3.5 font-bold text-gray-800">
-                          {isIstirahat ? '-' : (item.data_mapel?.nama_mapel || '-')}
-                        </td>
-
-                        <td className="px-5 py-3.5 text-gray-600 font-medium">
-                          {isIstirahat ? '-' : (item.data_guru?.nama || '-')}
-                        </td>
-
-                        <td className="px-5 py-3.5 text-gray-500">
-                          {isIstirahat ? '-' : (item.data_kelas?.data_ruang?.nama_ruang || '-')}
-                        </td>
-
-                        {hasCrudAccess && (
-                          <td className="px-5 py-3.5 text-center no-print">
-                            <div className="flex items-center justify-center gap-1">
-                              <button
-                                onClick={() => handleOpenEdit(item)}
-                                className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition"
-                                title="Edit"
-                              >
-                                <Edit size={14} />
-                              </button>
-                              <button
-                                onClick={() => handleDelete(item.id)}
-                                className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition"
-                                title="Hapus"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </div>
-                          </td>
-                        )}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+        {/* KONTEN UTAMA JADWAL */}
+        <div
+          id="printable-schedule"
+          role="tabpanel"
+          aria-labelledby={`tab-guru-${activeHari}`}
+          aria-busy={isRefreshing}
+          className={`transition-opacity duration-200 ${
+            isRefreshing ? 'opacity-60 pointer-events-none' : ''
+          }`}
+        >
+          {/* Header khusus mode cetak */}
+          <div className="hidden print:block mb-[16px] pb-[10px] border-b-2 border-gray-800">
+            <h1 className="text-[20px] font-bold text-black">
+              Jadwal Mengajar — SMP IT Hidayatul Mubtadi-ien
+            </h1>
+            <p className="text-[13px] text-gray-700 mt-[4px]">
+              Hari: {activeHari}
+              {selectedFilterGuru
+                ? ` • Guru: ${
+                    refGuru.find((g) => g.id?.toString() === selectedFilterGuru.toString())?.nama ||
+                    currentUser?.nama ||
+                    '-'
+                  }`
+                : ' • Semua Guru'}
+              {selectedFilterKelas
+                ? ` • Kelas: ${
+                    refKelas.find((k) => k.id?.toString() === selectedFilterKelas.toString())
+                      ?.nama_kelas || '-'
+                  }`
+                : ''}
+            </p>
           </div>
-        )}
+
+          {isInitialLoading ? (
+            <JadwalGuruSkeleton />
+          ) : filteredJadwal.length === 0 ? (
+            <section className="bg-white rounded-[16px] border border-gray-200 px-[26px] py-[42px] text-center shadow-sm">
+              <div className="w-[54px] h-[54px] bg-surface text-gray-400 rounded-[16px] flex items-center justify-center mx-auto mb-[16px] border border-gray-200">
+                <CalendarDays size={26} aria-hidden="true" />
+              </div>
+              <h3 className="text-[16px] leading-[26px] font-semibold text-[#1A1818]">
+                Tidak ada jadwal {activeHari !== 'Semua Hari' ? `pada hari ${activeHari}` : ''}
+              </h3>
+              <p className="text-[13px] leading-[21px] text-gray-600 max-w-md mx-auto mt-[6px]">
+                {hasActiveFilter
+                  ? 'Tidak ada jadwal yang cocok dengan filter guru atau kelas yang dipilih.'
+                  : 'Belum ada agenda jadwal mengajar yang terdaftar untuk hari ini.'}
+              </p>
+              <div className="mt-[16px] flex flex-wrap items-center justify-center gap-[10px]">
+                {hasActiveFilter && (
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] rounded-[10px] border border-gray-200 bg-white hover:bg-gray-50 text-primary text-[13px] font-semibold transition"
+                  >
+                    <RotateCcw size={14} aria-hidden="true" />
+                    <span>Reset Filter</span>
+                  </button>
+                )}
+                {hasCrudAccess && (
+                  <button
+                    type="button"
+                    onClick={handleOpenAdd}
+                    className="inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] rounded-[10px] bg-primary hover:bg-primary/90 text-white text-[13px] font-semibold shadow-sm transition"
+                  >
+                    <Plus size={15} aria-hidden="true" />
+                    <span>Tambah Jadwal</span>
+                  </button>
+                )}
+              </div>
+            </section>
+          ) : viewMode === 'cards' ? (
+            activeHari !== 'Semua Hari' ? (
+              /* PROPORSI GOLDEN RATIO 61.8% : 38.2% (1.618fr : 1fr) UNTUK FOKUS HARIAN */
+              <div className="grid grid-cols-1 lg:grid-cols-[1.618fr_1fr] gap-[26px] items-start">
+                <div className="min-w-0">{groupedByDay.map(renderTimelineCard)}</div>
+
+                <aside className="bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-clip print:hidden">
+                  <div className="px-[26px] py-[16px] bg-surface border-b border-gray-200">
+                    <h3 className="text-[16px] leading-[26px] font-semibold text-primary">
+                      Distribusi Kelas — {activeHari}
+                    </h3>
+                    <p className="text-[13px] leading-[21px] text-gray-600">
+                      Ringkasan jam mengajar per rombel pada hari aktif.
+                    </p>
+                  </div>
+                  {classBreakdown.length === 0 ? (
+                    <p className="px-[26px] py-[26px] text-[13px] text-gray-500">
+                      Hanya terdapat slot istirahat pada hari ini.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-gray-100">
+                      {classBreakdown.map((row) => (
+                        <li
+                          key={row.kelasName}
+                          className="px-[26px] py-[12px] flex items-center justify-between gap-[10px]"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-semibold text-[#1A1818] truncate">
+                              Kelas {row.kelasName}
+                            </p>
+                            {row.ruang && (
+                              <p className="text-[10px] leading-[16px] text-gray-500 truncate">
+                                {row.ruang}
+                              </p>
+                            )}
+                          </div>
+                          <span className="px-[10px] py-[4px] rounded-full bg-primaryContainer text-primary text-[13px] font-semibold tabular-nums shrink-0">
+                            {row.count} Jam
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </aside>
+              </div>
+            ) : (
+              /* MODE SEMUA HARI: GRID 2 KOLOM LEGA DENGAN KARTU TIMELINE PER HARI */
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-[26px] items-start">
+                {groupedByDay.map(renderTimelineCard)}
+              </div>
+            )
+          ) : (
+            /* TABEL DATA STANDAR SKILL.md 4G (overflow-x-auto lg:overflow-visible agar sticky thead bekerja di desktop) */
+            <section className="bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-clip">
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby="jadwal-guru-table-caption"
+                className="overflow-x-auto lg:overflow-visible print:overflow-visible scrollbar-custom focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                <table className="w-full text-left border-separate border-spacing-0 whitespace-nowrap">
+                  <caption id="jadwal-guru-table-caption" className="sr-only">
+                    Tabel jadwal mengajar guru {activeHari}
+                  </caption>
+                  <thead className="sticky-page-thead bg-primary text-white">
+                    <tr>
+                      <th
+                        scope="col"
+                        className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-center border-b border-indigo-900/40 w-12"
+                      >
+                        No
+                      </th>
+                      <th
+                        scope="col"
+                        className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-left border-b border-indigo-900/40"
+                      >
+                        Hari &amp; Jam
+                      </th>
+                      <th
+                        scope="col"
+                        className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-center border-b border-indigo-900/40"
+                      >
+                        Kelas
+                      </th>
+                      <th
+                        scope="col"
+                        className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-left border-b border-indigo-900/40"
+                      >
+                        Mata Pelajaran
+                      </th>
+                      <th
+                        scope="col"
+                        className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-left border-b border-indigo-900/40"
+                      >
+                        Guru Pengampu
+                      </th>
+                      <th
+                        scope="col"
+                        className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-left border-b border-indigo-900/40"
+                      >
+                        Ruang
+                      </th>
+                      {hasCrudAccess && (
+                        <th
+                          scope="col"
+                          className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-center border-b border-indigo-900/40 print:hidden"
+                        >
+                          Aksi
+                        </th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="text-[13px] leading-[21px]">
+                    {filteredJadwal.map((item, idx) => {
+                      const isIstirahat = Boolean(item.is_istirahat);
+                      const isOngoing =
+                        !isIstirahat && isSlotOngoing(item, hariIniOperasional, nowMinutes);
+                      const isDeletingThis = deletingId === item.id;
+
+                      return (
+                        <tr
+                          key={item.id || idx}
+                          className={`transition ${
+                            isIstirahat
+                              ? 'bg-amber-50/70'
+                              : isOngoing
+                                ? 'bg-primaryContainer/40'
+                                : idx % 2 === 1
+                                  ? 'bg-slate-50/60 hover:bg-primaryContainer/25'
+                                  : 'bg-white hover:bg-primaryContainer/25'
+                          }`}
+                        >
+                          <td className="px-[16px] py-[12px] text-center font-semibold text-gray-500 border-b border-gray-100 tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <th
+                            scope="row"
+                            className="px-[16px] py-[12px] text-left font-normal border-b border-gray-100"
+                          >
+                            <div className="flex items-center gap-[8px]">
+                              <span className="font-semibold text-[#1A1818]">{item.hari}</span>
+                              <span
+                                className={`text-[10px] leading-[16px] font-bold px-[8px] py-[2px] rounded-full tabular-nums ${
+                                  isIstirahat
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-primaryContainer text-primary'
+                                }`}
+                              >
+                                Jam ke-{item.jam_ke}
+                              </span>
+                              {isOngoing && (
+                                <span className="text-[10px] leading-[16px] font-bold px-[8px] py-[2px] rounded-full bg-secondary text-primary">
+                                  Berlangsung
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[13px] text-gray-500 mt-[2px] inline-flex items-center gap-[4px] tabular-nums">
+                              <Clock size={12} aria-hidden="true" />
+                              <span>{formatWaktuSlot(item)}</span>
+                            </div>
+                          </th>
+
+                          <td className="px-[16px] py-[12px] text-center border-b border-gray-100">
+                            {isIstirahat ? (
+                              <span className="inline-flex items-center gap-[4px] px-[10px] py-[4px] rounded-full bg-amber-100 text-amber-800 text-[13px] font-semibold">
+                                <Coffee size={13} aria-hidden="true" />
+                                <span>Istirahat</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex px-[10px] py-[4px] rounded-full bg-primaryContainer text-primary text-[13px] font-semibold">
+                                {item.data_kelas?.nama_kelas || '-'}
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="px-[16px] py-[12px] font-semibold text-[#1A1818] border-b border-gray-100 whitespace-normal">
+                            {isIstirahat ? '-' : item.data_mapel?.nama_mapel || '-'}
+                          </td>
+
+                          <td className="px-[16px] py-[12px] text-gray-700 font-medium border-b border-gray-100 whitespace-normal">
+                            {isIstirahat ? '-' : item.data_guru?.nama || '-'}
+                          </td>
+
+                          <td className="px-[16px] py-[12px] text-gray-600 border-b border-gray-100">
+                            {isIstirahat ? '-' : item.data_kelas?.data_ruang?.nama_ruang || '-'}
+                          </td>
+
+                          {hasCrudAccess && (
+                            <td className="px-[16px] py-[12px] text-center border-b border-gray-100 print:hidden">
+                              <div className="inline-flex items-center justify-center gap-[6px]">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEdit(item)}
+                                  disabled={isDeletingThis}
+                                  aria-label={`Edit jadwal ${item.data_mapel?.nama_mapel || 'Istirahat'} jam ke-${item.jam_ke}`}
+                                  className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center text-primary hover:bg-primaryContainer rounded-[10px] transition"
+                                >
+                                  <Edit size={15} aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDelete(item.id)}
+                                  disabled={isDeletingThis}
+                                  aria-label={`Hapus jadwal ${item.data_mapel?.nama_mapel || 'Istirahat'} jam ke-${item.jam_ke}`}
+                                  className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center text-red-700 hover:bg-red-50 rounded-[10px] transition disabled:opacity-50"
+                                >
+                                  {isDeletingThis ? (
+                                    <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Trash2 size={15} aria-hidden="true" />
+                                  )}
+                                </button>
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+        </div>
       </div>
 
-      {/* Modal Tambah / Edit Jadwal (React Modal) */}
+      {/* MODAL TAMBAH / EDIT JADWAL */}
       {modalOpen && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-jadwal-title"
+          onClick={() => {
+            if (!formSaving) setModalOpen(false);
+          }}
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-[16px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-[16px] max-w-lg w-full shadow-2xl border border-gray-200 overflow-hidden max-h-[92vh] flex flex-col"
+          >
+            <div className="px-[26px] py-[16px] bg-surface border-b border-gray-200 flex items-center justify-between gap-[16px] shrink-0">
               <div>
-                <h3 className="text-lg font-bold text-gray-800">
+                <h3 id="modal-jadwal-title" className="text-[20px] leading-[26px] font-semibold text-primary">
                   {isEditing ? 'Edit Jadwal Mengajar' : 'Tambah Jadwal Mengajar'}
                 </h3>
-                <p className="text-xs text-gray-500">
-                  {isEditing ? 'Perbarui informasi jadwal pelajaran' : 'Tambahkan slot jadwal mengajar baru'}
+                <p className="text-[13px] leading-[21px] text-gray-600 mt-[2px]">
+                  {isEditing
+                    ? 'Perbarui informasi slot jadwal mengajar.'
+                    : 'Tambahkan slot jadwal mengajar baru.'}
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600 p-1.5 rounded-lg hover:bg-gray-100 transition"
+                disabled={formSaving}
+                aria-label="Tutup modal"
+                className="min-w-[42px] min-h-[42px] inline-flex items-center justify-center text-gray-600 hover:text-gray-900 rounded-[10px] hover:bg-gray-200/70 transition disabled:opacity-50"
               >
-                <X size={20} />
+                <X size={18} aria-hidden="true" />
               </button>
             </div>
 
-            {/* Modal Form */}
-            <form onSubmit={handleSaveSchedule} className="space-y-4">
-              {/* Pilihan Hari */}
+            <form onSubmit={handleSaveSchedule} className="p-[26px] space-y-[16px] overflow-y-auto">
               <div>
-                <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Hari</label>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                  {hariList.map(h => (
+                <span className="block text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600 mb-[6px]">
+                  Hari
+                </span>
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-[6px]">
+                  {HARI_LIST.map((h) => (
                     <button
                       type="button"
                       key={h}
+                      disabled={formSaving}
                       onClick={() => setFormData({ ...formData, hari: h })}
-                      className={`py-2 text-xs font-bold rounded-xl transition ${
+                      className={`min-h-[42px] px-[10px] py-[6px] text-[13px] font-semibold rounded-[10px] transition ${
                         formData.hari === h
-                          ? 'bg-primary text-white shadow-sm'
-                          : 'bg-gray-50 text-gray-600 hover:bg-gray-100 border border-gray-200'
+                          ? 'bg-primary text-white shadow-xs'
+                          : 'bg-gray-50 text-gray-700 hover:bg-gray-100 border border-gray-200'
                       }`}
                     >
                       {h}
@@ -983,115 +1382,148 @@ export default function JadwalGuru() {
                 </div>
               </div>
 
-              {/* Master Jam */}
               <div>
-                <label className="block text-xs font-bold text-gray-600 uppercase mb-1">
+                <label
+                  htmlFor="jadwal-master-jam"
+                  className="block text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600 mb-[6px]"
+                >
                   Pilih Jam Pelajaran
                 </label>
                 <select
+                  id="jadwal-master-jam"
                   value={formData.master_jam_id}
                   onChange={(e) => handleMasterJamChange(e.target.value)}
+                  disabled={formSaving}
                   required
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-gray-800 outline-none focus:border-primary focus:bg-white transition"
+                  className="w-full min-h-[42px] bg-gray-50 border border-gray-200 rounded-[10px] px-[16px] py-[10px] text-[13px] font-semibold text-gray-800 outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/20 transition"
                 >
                   <option value="">-- Pilih Jam Pelajaran --</option>
-                  {refMasterJam.map(j => (
+                  {refMasterJam.map((j) => (
                     <option key={j.id} value={j.id}>
-                      {j.nama_jam} ({j.waktu_mulai?.substring(0, 5)} - {j.waktu_selesai?.substring(0, 5)}) {j.is_istirahat ? '☕ [Istirahat]' : ''}
+                      {j.nama_jam} ({j.waktu_mulai?.substring(0, 5)} -{' '}
+                      {j.waktu_selesai?.substring(0, 5)}){j.is_istirahat ? ' [Istirahat]' : ''}
                     </option>
                   ))}
                 </select>
               </div>
 
-              {/* Notice jika jam istirahat */}
               {formData.is_istirahat ? (
-                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex items-center gap-2.5 text-amber-800 text-xs font-medium">
-                  <AlertCircle size={18} className="text-amber-600 shrink-0" />
-                  <span>Slot ini diatur sebagai <strong>Jam Istirahat</strong>. Kelas, Mapel, dan Guru tidak perlu diisi.</span>
+                <div className="bg-amber-50 border border-amber-200 rounded-[10px] p-[16px] flex items-center gap-[10px] text-amber-800 text-[13px] leading-[21px] font-medium">
+                  <AlertCircle size={18} className="text-amber-700 shrink-0" aria-hidden="true" />
+                  <span>
+                    Slot ini diatur sebagai <strong>Jam Istirahat</strong>. Kelas, Mapel, dan Guru
+                    tidak perlu diisi.
+                  </span>
                 </div>
               ) : (
                 <>
-                  {/* Kelas */}
                   <div>
-                    <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Kelas</label>
+                    <label
+                      htmlFor="jadwal-kelas"
+                      className="block text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600 mb-[6px]"
+                    >
+                      Kelas
+                    </label>
                     <select
+                      id="jadwal-kelas"
                       value={formData.kelas_id}
                       onChange={(e) => handleKelasOrMapelChange('kelas_id', e.target.value)}
+                      disabled={formSaving}
                       required
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-gray-800 outline-none focus:border-primary focus:bg-white transition"
+                      className="w-full min-h-[42px] bg-gray-50 border border-gray-200 rounded-[10px] px-[16px] py-[10px] text-[13px] font-semibold text-gray-800 outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/20 transition"
                     >
                       <option value="">-- Pilih Kelas --</option>
-                      {refKelas.map(k => (
-                        <option key={k.id} value={k.id}>{k.nama_kelas}</option>
+                      {refKelas.map((k) => (
+                        <option key={k.id} value={k.id}>
+                          {k.nama_kelas}
+                        </option>
                       ))}
                     </select>
                   </div>
 
-                  {/* Mata Pelajaran */}
                   <div>
-                    <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Mata Pelajaran</label>
+                    <label
+                      htmlFor="jadwal-mapel"
+                      className="block text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600 mb-[6px]"
+                    >
+                      Mata Pelajaran
+                    </label>
                     <select
+                      id="jadwal-mapel"
                       value={formData.mapel_id}
                       onChange={(e) => handleKelasOrMapelChange('mapel_id', e.target.value)}
+                      disabled={formSaving}
                       required
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-gray-800 outline-none focus:border-primary focus:bg-white transition"
+                      className="w-full min-h-[42px] bg-gray-50 border border-gray-200 rounded-[10px] px-[16px] py-[10px] text-[13px] font-semibold text-gray-800 outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/20 transition"
                     >
                       <option value="">-- Pilih Mata Pelajaran --</option>
-                      {refMapel.map(m => (
-                        <option key={m.id} value={m.id}>{m.nama_mapel}</option>
+                      {refMapel.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.nama_mapel}
+                        </option>
                       ))}
                     </select>
                   </div>
 
-                  {/* Guru Pengampu */}
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-bold text-gray-600 uppercase">Guru Pengampu</label>
+                    <div className="flex items-center justify-between mb-[6px]">
+                      <label
+                        htmlFor="jadwal-guru"
+                        className="block text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600"
+                      >
+                        Guru Pengampu
+                      </label>
                       {autoFilledGuru && (
-                        <span className="text-[10px] font-bold text-emerald-600 flex items-center gap-1">
-                          <CheckCircle2 size={12} /> Otomatis dari Pembelajaran
+                        <span className="text-[10px] leading-[16px] font-bold text-emerald-700 inline-flex items-center gap-[4px]">
+                          <CheckCircle2 size={12} aria-hidden="true" />
+                          <span>Otomatis dari Pembelajaran</span>
                         </span>
                       )}
                     </div>
                     <select
+                      id="jadwal-guru"
                       value={formData.guru_id}
                       onChange={(e) => {
                         setFormData({ ...formData, guru_id: e.target.value });
                         setAutoFilledGuru(false);
                       }}
+                      disabled={formSaving}
                       required
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-gray-800 outline-none focus:border-primary focus:bg-white transition"
+                      className="w-full min-h-[42px] bg-gray-50 border border-gray-200 rounded-[10px] px-[16px] py-[10px] text-[13px] font-semibold text-gray-800 outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/20 transition"
                     >
                       <option value="">-- Pilih Guru Pengampu --</option>
-                      {refGuru.map(g => (
-                        <option key={g.id} value={g.id}>{g.nama}</option>
+                      {refGuru.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.nama}
+                        </option>
                       ))}
                     </select>
                   </div>
                 </>
               )}
 
-              {/* Modal Buttons */}
-              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-gray-100">
+              <div className="flex items-center justify-end gap-[10px] pt-[16px] border-t border-gray-100">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
                   disabled={formSaving}
-                  className="px-4 py-2.5 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 text-xs font-bold transition"
+                  className="min-h-[42px] px-[16px] py-[10px] rounded-[10px] border border-gray-200 text-gray-700 hover:bg-gray-100 text-[13px] font-semibold transition disabled:opacity-50"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={formSaving}
-                  className="px-5 py-2.5 rounded-xl bg-primary hover:bg-blue-900 text-white text-xs font-bold shadow-md shadow-primary/20 transition flex items-center gap-2"
+                  aria-busy={formSaving}
+                  className="min-h-[42px] px-[26px] py-[10px] rounded-[10px] bg-primary hover:bg-primary/90 text-white text-[13px] font-semibold shadow-sm transition inline-flex items-center gap-[8px] disabled:opacity-60"
                 >
                   {formSaving ? (
                     <>
-                      <RefreshCw size={14} className="animate-spin" /> Menyimpan...
+                      <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+                      <span>Menyimpan jadwal...</span>
                     </>
                   ) : (
-                    'Simpan Jadwal'
+                    <span>Simpan Jadwal</span>
                   )}
                 </button>
               </div>

@@ -1,20 +1,205 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput, Platform, DeviceEventEmitter, ToastAndroid, Modal, RefreshControl } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  FlatList,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
+  TextInput,
+  Platform,
+  DeviceEventEmitter,
+  ToastAndroid,
+  Modal,
+  RefreshControl,
+  StatusBar,
+  KeyboardAvoidingView,
+  Animated,
+} from 'react-native';
 import { supabase } from '../../services/supabaseClient';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import CryptoJS from 'crypto-js';
 import * as Animatable from 'react-native-animatable';
-import { Clock, Search, QrCode, CheckCircle, AlertCircle, Calendar, FileText, ChevronLeft, ChevronRight, UserCheck, XCircle, PieChart, Filter, Settings, AlertTriangle, Send, Printer, CalendarDays, Eye, X, ShieldAlert, Award, SwitchCamera } from 'lucide-react-native';
+import {
+  Clock,
+  Search,
+  QrCode,
+  CheckCircle,
+  AlertCircle,
+  Calendar,
+  FileText,
+  ChevronLeft,
+  ChevronRight,
+  XCircle,
+  PieChart,
+  Settings,
+  AlertTriangle,
+  Send,
+  Printer,
+  CalendarDays,
+  CalendarOff,
+  Eye,
+  X,
+  ShieldAlert,
+  SwitchCamera,
+  RefreshCw,
+  Edit3,
+  RotateCcw,
+  FileSpreadsheet,
+} from 'lucide-react-native';
 import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import CustomDatePicker from '../components/CustomDatePicker';
 import { Picker } from '@react-native-picker/picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { getOperationalDate, getOperationalDayIndex, getLocalDate } from '../utils/dateUtils';
+import { getLocalDate } from '../utils/dateUtils';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
+import { exportRekapPresensiSiswaMobile } from '../utils/presensiSiswaExcel';
+import {
+  DEFAULT_PENGATURAN_HARI_PRESENSI,
+  fetchPengaturanHariPresensi,
+  checkHariLibur,
+  getJamPulangEfektif,
+  PengaturanHariPresensi,
+} from '../utils/presensiHariHelper';
+
+const BULAN_NAMA_LIST = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+const GOLDEN = {
+  text: { xs: 10, sm: 13, base: 16, md: 20, lg: 26 },
+  leading: { xs: 16, sm: 21, base: 26, md: 26, lg: 34 },
+  space: { '2xs': 4, xs: 6, sm: 10, md: 16, lg: 26, xl: 42 },
+  radius: { sm: 6, md: 10, lg: 16, xl: 26, pill: 9999 },
+} as const;
+
+const MANUAL_STATUS_LIST = ['Sakit', 'Izin', 'Dispensasi', 'Alfa', 'Bolos'] as const;
+
+const MAIN_TABS = [
+  { id: 'scan', label: 'Scan QR', Icon: QrCode },
+  { id: 'manual', label: 'Manual', Icon: Edit3 },
+  { id: 'rekap', label: 'Rekap', Icon: FileText },
+  { id: 'peringatan', label: 'Peringatan', Icon: ShieldAlert },
+] as const;
+
+const REKAP_MODES = [
+  { id: 'harian', label: 'Harian' },
+  { id: 'mingguan', label: 'Mingguan' },
+  { id: 'bulanan', label: 'Bulanan' },
+  { id: 'semester', label: 'Semester' },
+] as const;
+
+const PERINGATAN_MODES = [
+  { id: 'semua', label: 'Semua' },
+  { id: '7_hari', label: '7 Hari (≥3x)' },
+  { id: 'mingguan', label: 'Mingguan (≥3x)' },
+  { id: '30_hari', label: '30 Hari (≥6x)' },
+  { id: 'bulanan', label: 'Bulanan (≥6x)' },
+] as const;
+
+type RekapBucket = 'Hadir' | 'Dispensasi' | 'Terlambat' | 'Sakit' | 'Izin' | 'Bolos' | 'Alfa';
+
+const STATUS_OPTIONS_7: RekapBucket[] = [
+  'Hadir',
+  'Dispensasi',
+  'Terlambat',
+  'Sakit',
+  'Izin',
+  'Bolos',
+  'Alfa',
+];
+
+const REKAP_THEME_MAP: Record<RekapBucket, { bg: string; text: string; border: string }> = {
+  Dispensasi: { bg: '#ECEEFF', text: '#1E257F', border: '#C7D2FE' },
+  Hadir: { bg: '#ECFDF5', text: '#047857', border: '#A7F3D0' },
+  Terlambat: { bg: '#FFFBEB', text: '#92400E', border: '#FDE68A' },
+  Sakit: { bg: '#FFFBEB', text: '#92400E', border: '#FDE68A' },
+  Izin: { bg: '#ECEEFF', text: '#1E257F', border: '#C7D2FE' },
+  Bolos: { bg: '#FEF2F2', text: '#B91C1C', border: '#FECACA' },
+  Alfa: { bg: '#FEF2F2', text: '#B91C1C', border: '#FECACA' },
+};
+
+const SCAN_RESULT_THEME = {
+  success: { border: '#059669', title: '#047857', iconColor: '#059669', Icon: CheckCircle },
+  warning: { border: '#D97706', title: '#92400E', iconColor: '#D97706', Icon: AlertTriangle },
+  info: { border: '#1E257F', title: '#1E257F', iconColor: '#1E257F', Icon: AlertCircle },
+  error: { border: '#DC2626', title: '#B91C1C', iconColor: '#DC2626', Icon: XCircle },
+} as const;
+
+function classifyRekapBucket(status?: string): RekapBucket {
+  const st = (status || '').toLowerCase();
+  if (st.includes('dispensasi')) return 'Dispensasi';
+  if (st.includes('terlambat')) return 'Terlambat';
+  if (st.includes('hadir')) return 'Hadir';
+  if (st.includes('sakit')) return 'Sakit';
+  if (st.includes('izin')) return 'Izin';
+  if (st.includes('bolos')) return 'Bolos';
+  return 'Alfa';
+}
+
+const getRekapStatusTheme = (status?: string) => REKAP_THEME_MAP[classifyRekapBucket(status)];
+
+async function fetchAllPresensiRange({
+  startDate,
+  endDate,
+  selectCols = '*',
+  statuses = null,
+  nipds = null,
+}: {
+  startDate: string;
+  endDate: string;
+  selectCols?: string;
+  statuses?: string[] | null;
+  nipds?: string[] | null;
+}): Promise<any[]> {
+  const PAGE_SIZE = 1000;
+  const allRows: any[] = [];
+  let from = 0;
+
+  while (true) {
+    let query = supabase
+      .from('presensi_siswa')
+      .select(selectCols)
+      .gte('tanggal', startDate)
+      .lte('tanggal', endDate)
+      .order('tanggal', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (statuses && statuses.length > 0) query = query.in('status', statuses);
+    if (nipds && nipds.length > 0 && nipds.length <= 200) query = query.in('nipd', nipds);
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    const chunk = data || [];
+    allRows.push(...chunk);
+    if (chunk.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return allRows;
+}
 
 export default function PresensiSiswa() {
   const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
+  const insets = useSafeAreaInsets();
+  const skeletonAnim = useRef(new Animated.Value(0.45)).current;
+
   const [currentTab, setCurrentTab] = useState<'scan' | 'manual' | 'rekap' | 'peringatan'>('scan');
   const [tanggal, setTanggal] = useState(getLocalDate());
 
@@ -36,52 +221,113 @@ export default function PresensiSiswa() {
 
   // Settings Kedisiplinan & Master Jam Global
   const [jamMasuk, setJamMasuk] = useState('07:00');
+  const [baseJamPulang, setBaseJamPulang] = useState('13:00');
   const [jamPulang, setJamPulang] = useState('13:00');
   const [namaOpsi, setNamaOpsi] = useState('Reguler');
+  const [pengaturanHari, setPengaturanHari] = useState<PengaturanHariPresensi>(
+    DEFAULT_PENGATURAN_HARI_PRESENSI
+  );
+  const [isPengaturanHariLoaded, setIsPengaturanHariLoaded] = useState(false);
+
+  const holidayInfo = useMemo(
+    () => checkHariLibur(tanggal, pengaturanHari),
+    [tanggal, pengaturanHari]
+  );
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(skeletonAnim, { toValue: 1, duration: 750, useNativeDriver: true }),
+        Animated.timing(skeletonAnim, { toValue: 0.45, duration: 750, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [skeletonAnim]);
 
   const fetchActiveMasterJam = async () => {
     try {
-      const { data } = await supabase.from('master_jam_presensi').select('jam_masuk, jam_pulang, tipe_hari').eq('is_active', true).maybeSingle();
+      const [jamRes, hariRes] = await Promise.all([
+        supabase
+          .from('master_jam_presensi')
+          .select('jam_masuk, jam_pulang, tipe_hari')
+          .eq('is_active', true)
+          .maybeSingle(),
+        fetchPengaturanHariPresensi(supabase),
+      ]);
+      const loadedHari = hariRes.data;
+      setPengaturanHari(loadedHari);
+
+      const data = jamRes.data;
       if (data) {
         if (data.jam_masuk) setJamMasuk(data.jam_masuk.substring(0, 5));
-        const isJumat = getOperationalDayIndex() === 5;
-        setJamPulang(isJumat ? '10:40' : (data.jam_pulang ? data.jam_pulang.substring(0, 5) : '13:00'));
+        const basePulang = data.jam_pulang ? data.jam_pulang.substring(0, 5) : '13:00';
+        setBaseJamPulang(basePulang);
+        setJamPulang(getJamPulangEfektif(tanggal, basePulang, loadedHari));
         if (data.tipe_hari) setNamaOpsi(data.tipe_hari);
+      } else {
+        setJamPulang(getJamPulangEfektif(tanggal, '13:00', loadedHari));
       }
     } catch (err) {
       console.log('Error loading active master jam presensi:', err);
+    } finally {
+      setIsPengaturanHariLoaded(true);
     }
   };
 
   useEffect(() => {
     fetchActiveMasterJam();
+    const settingsListener = DeviceEventEmitter.addListener('presensiSettingsUpdated', () => {
+      fetchActiveMasterJam();
+    });
+    return () => settingsListener.remove();
   }, []);
+
+  useEffect(() => {
+    setJamPulang(getJamPulangEfektif(tanggal, baseJamPulang, pengaturanHari));
+  }, [tanggal, baseJamPulang, pengaturanHari]);
 
   // Manual Mode
   const [siswaList, setSiswaList] = useState<any[]>([]);
   const [availableKelas, setAvailableKelas] = useState<string[]>([]);
   const [manualKelas, setManualKelas] = useState('');
   const [isManualLoading, setIsManualLoading] = useState(false);
+  const [hasLoadedManual, setHasLoadedManual] = useState(false);
   const [selectedSiswaIds, setSelectedSiswaIds] = useState<string[]>([]);
   const [manualStatus, setManualStatus] = useState('Sakit');
   const [manualAlasan, setManualAlasan] = useState('');
   const [showManualDatePicker, setShowManualDatePicker] = useState(false);
 
+  const nowMonth = new Date().getMonth() + 1;
+  const nowYear = new Date().getFullYear();
+  const yearOptions = useMemo(() => Array.from({ length: 5 }, (_, i) => nowYear - i), [nowYear]);
+
   // Rekap Advanced Filter State
-  const [rekapFilterMode, setRekapFilterMode] = useState<'harian' | 'mingguan' | 'bulanan' | 'semester'>('harian');
+  const [rekapFilterMode, setRekapFilterMode] = useState<
+    'harian' | 'mingguan' | 'bulanan' | 'semester'
+  >('harian');
   const [rekapTanggal, setRekapTanggal] = useState(getLocalDate());
   const [rekapWeekOffset, setRekapWeekOffset] = useState(0);
-  const [rekapBulan, setRekapBulan] = useState(new Date().getMonth() + 1);
-  const [rekapTahun, setRekapTahun] = useState(new Date().getFullYear());
+  const [rekapBulan, setRekapBulan] = useState(nowMonth);
+  const [rekapTahun, setRekapTahun] = useState(nowYear);
+  const [rekapSemester, setRekapSemester] = useState<'ganjil' | 'genap'>(
+    nowMonth >= 7 ? 'ganjil' : 'genap'
+  );
+  const [rekapTahunSemester, setRekapTahunSemester] = useState(nowYear);
   const [rekapFilterKelas, setRekapFilterKelas] = useState('Semua');
   const [rekapFilterStatus, setRekapFilterStatus] = useState('Semua');
   const [rekapSearch, setRekapSearch] = useState('');
   const [availableRekapKelas, setAvailableRekapKelas] = useState<string[]>([]);
   const [rekapData, setRekapData] = useState<any[]>([]);
+  const [visibleRekapLimit, setVisibleRekapLimit] = useState(60);
   const [isRekapLoading, setIsRekapLoading] = useState(false);
+  const [hasLoadedRekap, setHasLoadedRekap] = useState(false);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
 
   // Peringatan Mode State
-  const [peringatanFilterMode, setPeringatanFilterMode] = useState<'semua' | '7_hari' | 'mingguan' | '30_hari' | 'bulanan'>('semua');
+  const [peringatanFilterMode, setPeringatanFilterMode] = useState<
+    'semua' | '7_hari' | 'mingguan' | '30_hari' | 'bulanan'
+  >('semua');
   const [peringatanWeekOffset, setPeringatanWeekOffset] = useState(0);
   const [peringatanBulan, setPeringatanBulan] = useState(new Date().getMonth() + 1);
   const [peringatanTahun, setPeringatanTahun] = useState(new Date().getFullYear());
@@ -89,7 +335,15 @@ export default function PresensiSiswa() {
   const [peringatanSearch, setPeringatanSearch] = useState('');
   const [peringatanData, setPeringatanData] = useState<any[]>([]);
   const [isPeringatanLoading, setIsPeringatanLoading] = useState(false);
-  const [warningSummary, setWarningSummary] = useState({ totalSiswa: 0, count7Days: 0, count30Days: 0, mingguanCount: 0, bulananCount: 0, totalKasus: 0 });
+  const [hasLoadedPeringatan, setHasLoadedPeringatan] = useState(false);
+  const [warningSummary, setWarningSummary] = useState({
+    totalSiswa: 0,
+    count7Days: 0,
+    count30Days: 0,
+    mingguanCount: 0,
+    bulananCount: 0,
+    totalKasus: 0,
+  });
   const [selectedViolator, setSelectedViolator] = useState<any | null>(null);
 
   // Identitas Lembaga & Kepala Sekolah dari Database
@@ -105,14 +359,14 @@ export default function PresensiSiswa() {
     website: '',
     logo_url: '',
     kepala_sekolah: 'Abdul Manaf, S.Pd',
-    nip_kepsek: '-'
+    nip_kepsek: '-',
   });
   const [dataKepsek, setDataKepsek] = useState({
     nama: 'Abdul Manaf, S.Pd',
     nip: '',
     nuptk: '',
     niy: '',
-    nipLabel: ''
+    nipLabel: '',
   });
 
   const fetchLembagaAndKepsek = async () => {
@@ -156,20 +410,17 @@ export default function PresensiSiswa() {
 
       if (kepsekGuru) {
         let nipLabel = '';
-        if (kepsekGuru.nip && kepsekGuru.nip !== '-') {
-          nipLabel = `NIP. ${kepsekGuru.nip}`;
-        } else if (kepsekGuru.niy && kepsekGuru.niy !== '-') {
-          nipLabel = `NIY. ${kepsekGuru.niy}`;
-        } else if (kepsekGuru.nuptk && kepsekGuru.nuptk !== '-') {
+        if (kepsekGuru.nip && kepsekGuru.nip !== '-') nipLabel = `NIP. ${kepsekGuru.nip}`;
+        else if (kepsekGuru.niy && kepsekGuru.niy !== '-') nipLabel = `NIY. ${kepsekGuru.niy}`;
+        else if (kepsekGuru.nuptk && kepsekGuru.nuptk !== '-')
           nipLabel = `NUPTK. ${kepsekGuru.nuptk}`;
-        }
 
         setDataKepsek({
           nama: kepsekGuru.nama || lemb?.kepala_sekolah || 'Abdul Manaf, S.Pd',
           nip: kepsekGuru.nip || '',
           nuptk: kepsekGuru.nuptk || '',
           niy: kepsekGuru.niy || '',
-          nipLabel
+          nipLabel,
         });
       } else if (lemb?.kepala_sekolah) {
         setDataKepsek({
@@ -177,7 +428,8 @@ export default function PresensiSiswa() {
           nip: lemb.nip_kepsek && lemb.nip_kepsek !== '-' ? lemb.nip_kepsek : '',
           nuptk: '',
           niy: '',
-          nipLabel: lemb.nip_kepsek && lemb.nip_kepsek !== '-' ? `NIP. ${lemb.nip_kepsek}` : ''
+          nipLabel:
+            lemb.nip_kepsek && lemb.nip_kepsek !== '-' ? `NIP. ${lemb.nip_kepsek}` : '',
         });
       }
     } catch (err) {
@@ -185,16 +437,11 @@ export default function PresensiSiswa() {
     }
   };
 
-  const bulanNamaList = [
-    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-  ];
-
   const getWeekRangeByOffset = (offset = 0) => {
     const today = new Date();
     const dayOfWeek = today.getDay() || 7;
     const monday = new Date(today);
-    monday.setDate(today.getDate() - dayOfWeek + 1 + (offset * 7));
+    monday.setDate(today.getDate() - dayOfWeek + 1 + offset * 7);
     const saturday = new Date(monday);
     saturday.setDate(monday.getDate() + 5);
 
@@ -204,7 +451,8 @@ export default function PresensiSiswa() {
   };
 
   const formatWeekRangeLabel = (arg1: any, arg2?: any) => {
-    let monday: Date, saturday: Date;
+    let monday: Date;
+    let saturday: Date;
     if (typeof arg1 === 'number') {
       const range = getWeekRangeByOffset(arg1);
       monday = range.monday;
@@ -215,11 +463,13 @@ export default function PresensiSiswa() {
     }
     if (!monday || !saturday) return '';
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-    return `${monday.getDate()} ${months[monday.getMonth()]} - ${saturday.getDate()} ${months[saturday.getMonth()]} ${saturday.getFullYear()}`;
+    return `${monday.getDate()} ${months[monday.getMonth()]} - ${saturday.getDate()} ${
+      months[saturday.getMonth()]
+    } ${saturday.getFullYear()}`;
   };
 
-  const SECRET_KEY = process.env.EXPO_PUBLIC_KARTU_SISWA_SECRET || "KARTU_SISWA_SECRET";
-  const FONNTE_TOKEN = process.env.EXPO_PUBLIC_FONNTE_TOKEN || "";
+  const SECRET_KEY = process.env.EXPO_PUBLIC_KARTU_SISWA_SECRET || 'KARTU_SISWA_SECRET';
+  const FONNTE_TOKEN = process.env.EXPO_PUBLIC_FONNTE_TOKEN || '';
 
   useEffect(() => {
     if (currentTab === 'manual') fetchSiswaData();
@@ -233,22 +483,62 @@ export default function PresensiSiswa() {
     rekapWeekOffset,
     rekapBulan,
     rekapTahun,
+    rekapSemester,
+    rekapTahunSemester,
     peringatanFilterMode,
     peringatanWeekOffset,
     peringatanBulan,
-    peringatanTahun
+    peringatanTahun,
   ]);
 
-  // Load badge & lembaga on mount
+  useEffect(() => {
+    setVisibleRekapLimit(60);
+  }, [
+    rekapFilterMode,
+    rekapTanggal,
+    rekapWeekOffset,
+    rekapBulan,
+    rekapTahun,
+    rekapSemester,
+    rekapTahunSemester,
+    rekapFilterKelas,
+    rekapFilterStatus,
+    rekapSearch,
+  ]);
+
   useEffect(() => {
     fetchPeringatanData();
     fetchLembagaAndKepsek();
+    (async () => {
+      try {
+        const { data: kelasRows } = await supabase
+          .from('data_kelas')
+          .select('nama_kelas')
+          .order('nama_kelas');
+        if (kelasRows && kelasRows.length > 0) {
+          setAvailableRekapKelas(kelasRows.map((k: any) => String(k.nama_kelas)).filter(Boolean));
+          return;
+        }
+        const { data: siswaRows } = await supabase
+          .from('data_siswa')
+          .select('kelas')
+          .ilike('status_keaktifan', 'aktif');
+        if (siswaRows) {
+          setAvailableRekapKelas(
+            [...new Set(siswaRows.map((s: any) => String(s.kelas)).filter(Boolean))].sort()
+          );
+        }
+      } catch (e) {
+        console.warn('Gagal memuat daftar kelas awal:', e);
+      }
+    })();
   }, []);
 
   useEffect(() => {
     const listener = DeviceEventEmitter.addListener('globalRefresh', () => {
-      console.log('Global refresh triggered in presensi-siswa.tsx');
-      if (Platform.OS === 'android') { ToastAndroid.show('Memperbarui data...', ToastAndroid.SHORT); }
+      if (Platform.OS === 'android') {
+        ToastAndroid.show('Memperbarui data...', ToastAndroid.SHORT);
+      }
       fetchActiveMasterJam();
       if (currentTab === 'manual') fetchSiswaData();
       else if (currentTab === 'rekap') fetchRekapData();
@@ -263,21 +553,22 @@ export default function PresensiSiswa() {
     rekapWeekOffset,
     rekapBulan,
     rekapTahun,
+    rekapSemester,
+    rekapTahunSemester,
     peringatanFilterMode,
     peringatanWeekOffset,
     peringatanBulan,
-    peringatanTahun
+    peringatanTahun,
   ]);
 
-  // Helper Functions
   const timeToMinutes = (timeStr: string) => {
     if (!timeStr) return 0;
     const parts = timeStr.split(':');
-    return (parseInt(parts[0]) * 60) + parseInt(parts[1]);
+    return parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10);
   };
 
   const getTahunAjaranSemester = () => {
-    const d = new Date(tanggal);
+    const d = new Date(`${tanggal}T00:00:00`);
     const m = d.getMonth() + 1;
     const y = d.getFullYear();
     const semester = m >= 7 ? 'Ganjil' : 'Genap';
@@ -285,19 +576,22 @@ export default function PresensiSiswa() {
     return { tahun_ajaran, semester };
   };
 
-
   const sendPushNotification = async (nipd: string, title: string, body: string) => {
     try {
-      const { data } = await supabase.from('user_push_tokens').select('expo_push_token').eq('nipd', nipd).maybeSingle();
+      const { data } = await supabase
+        .from('user_push_tokens')
+        .select('expo_push_token')
+        .eq('nipd', nipd)
+        .maybeSingle();
       if (data && data.expo_push_token) {
         await fetch('https://exp.host/--/api/v2/push/send', {
           method: 'POST',
-          headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
           body: JSON.stringify({
             to: data.expo_push_token,
             sound: 'default',
-            title: title,
-            body: body,
+            title,
+            body,
             data: { route: '/dashboard' },
           }),
         });
@@ -310,9 +604,8 @@ export default function PresensiSiswa() {
   // ===============================
   // SCAN LOGIC
   // ===============================
-
   const toggleCameraFacing = () => {
-    setFacing(prev => (prev === 'back' ? 'front' : 'back'));
+    setFacing((prev) => (prev === 'back' ? 'front' : 'back'));
     setScanned(false);
     setIsProcessing(false);
   };
@@ -330,27 +623,34 @@ export default function PresensiSiswa() {
     setScanResult({ ...result, id: scanId });
     setIsProcessing(false);
     setTimeout(() => {
-      setScanResult(prev => (prev?.id === scanId ? null : prev));
+      setScanResult((prev) => (prev?.id === scanId ? null : prev));
       setScanned(false);
     }, 1000);
   };
 
   const handleBarcodeScanned = async (data: string) => {
     if (scanned || isProcessing) return;
+    if (holidayInfo.isLibur) {
+      showScanResult({
+        type: 'error',
+        title: 'HARI LIBUR — DITUTUP',
+        message: `Tanggal ${tanggal} tercatat sebagai ${holidayInfo.alasan}. Presensi QR dinonaktifkan.`,
+      });
+      return;
+    }
     setScanned(true);
     setIsProcessing(true);
-    console.log('📷 Barcode terdeteksi [' + facing + ']:', data);
 
     let nipd = '';
     try {
       const bytes = CryptoJS.AES.decrypt(data, SECRET_KEY);
       nipd = bytes.toString(CryptoJS.enc.Utf8).trim();
       if (!nipd) throw new Error('Dekripsi kosong');
-    } catch (e) {
+    } catch {
       showScanResult({
         type: 'error',
         title: 'QR TIDAK VALID',
-        message: 'QR Code tidak dikenali atau bukan format resmi aplikasi.'
+        message: 'QR Code tidak dikenali atau bukan format resmi aplikasi.',
       });
       return;
     }
@@ -366,7 +666,7 @@ export default function PresensiSiswa() {
         showScanResult({
           type: 'error',
           title: 'SISWA TIDAK DITEMUKAN',
-          message: `Siswa dengan NIPD ${nipd} tidak ada di database.`
+          message: `Siswa dengan NIPD ${nipd} tidak ada di database.`,
         });
         return;
       }
@@ -380,10 +680,13 @@ export default function PresensiSiswa() {
         .limit(1);
 
       if (errCheck) throw errCheck;
-      const existingData = existingDataList && existingDataList.length > 0 ? existingDataList[0] : null;
+      const existingData =
+        existingDataList && existingDataList.length > 0 ? existingDataList[0] : null;
 
       const now = new Date();
-      const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(
+        now.getMinutes()
+      ).padStart(2, '0')}`;
       const jM = timeToMinutes(jamMasuk);
       const jP = timeToMinutes(jamPulang);
 
@@ -396,19 +699,22 @@ export default function PresensiSiswa() {
           nipd: dataSiswa.nipd,
           nama: dataSiswa.nama,
           kelas: dataSiswa.kelas,
-          tanggal: tanggal,
+          tanggal,
           waktu_masuk: currentTime,
           status: actStatus,
           alasan: '-',
           tahun_ajaran,
-          semester
+          semester,
         };
 
         if (!existingData) {
           const { error: errInsert } = await supabase.from('presensi_siswa').insert(payload);
           if (errInsert) throw errInsert;
         } else {
-          const { error: errUpdate } = await supabase.from('presensi_siswa').update(payload).eq('id', existingData.id);
+          const { error: errUpdate } = await supabase
+            .from('presensi_siswa')
+            .update(payload)
+            .eq('id', existingData.id);
           if (errUpdate) throw errUpdate;
         }
 
@@ -419,22 +725,30 @@ export default function PresensiSiswa() {
           kelas: dataSiswa.kelas,
           waktu: currentTime,
           status: actStatus,
-          message: `Berhasil tap masuk pada ${currentTime} WIB`
+          message: `Berhasil tap masuk pada ${currentTime} WIB`,
         });
 
         if (Platform.OS === 'android') {
           ToastAndroid.show(`Tap Masuk: ${dataSiswa.nama}`, ToastAndroid.SHORT);
         }
-        sendPushNotification(dataSiswa.nipd, 'Tap Masuk Berhasil', `Ananda ${dataSiswa.nama} telah melakukan tap masuk pada ${currentTime} dengan status: ${actStatus}.`);
+        sendPushNotification(
+          dataSiswa.nipd,
+          'Tap Masuk Berhasil',
+          `Ananda ${dataSiswa.nama} telah melakukan tap masuk pada ${currentTime} dengan status: ${actStatus}.`
+        );
       } else {
-        if (existingData.status.includes('Izin') || existingData.status.includes('Sakit') || existingData.status.includes('Dispensasi')) {
+        if (
+          existingData.status.includes('Izin') ||
+          existingData.status.includes('Sakit') ||
+          existingData.status.includes('Dispensasi')
+        ) {
           showScanResult({
             type: 'info',
             title: 'SUDAH DIABSEN',
             nama: dataSiswa.nama,
             kelas: dataSiswa.kelas,
             status: existingData.status,
-            message: `Siswa ini sudah diabsen dengan status "${existingData.status}" hari ini.`
+            message: `Siswa ini sudah diabsen dengan status "${existingData.status}" hari ini.`,
           });
           return;
         }
@@ -447,7 +761,7 @@ export default function PresensiSiswa() {
             kelas: dataSiswa.kelas,
             waktu: existingData.waktu_pulang,
             status: existingData.status,
-            message: `Siswa sudah melakukan Tap Pulang pada ${existingData.waktu_pulang} WIB hari ini.`
+            message: `Siswa sudah melakukan Tap Pulang pada ${existingData.waktu_pulang} WIB hari ini.`,
           });
           return;
         }
@@ -460,7 +774,7 @@ export default function PresensiSiswa() {
               title: 'TAP TERLALU CEPAT',
               nama: dataSiswa.nama,
               kelas: dataSiswa.kelas,
-              message: 'Beri jeda minimal 5 menit dari waktu Tap Masuk sebelumnya.'
+              message: 'Beri jeda minimal 5 menit dari waktu Tap Masuk sebelumnya.',
             });
             return;
           }
@@ -471,7 +785,7 @@ export default function PresensiSiswa() {
               title: 'BELUM WAKTUNYA PULANG',
               nama: dataSiswa.nama,
               kelas: dataSiswa.kelas,
-              message: `Sudah Tap Masuk pada pukul ${existingData.waktu_masuk}. Saat ini belum waktunya Tap Pulang!`
+              message: `Sudah Tap Masuk pada pukul ${existingData.waktu_masuk}. Saat ini belum waktunya Tap Pulang!`,
             });
             return;
           }
@@ -494,13 +808,17 @@ export default function PresensiSiswa() {
             kelas: dataSiswa.kelas,
             waktu: currentTime,
             status: actStatus,
-            message: `Berhasil tap pulang pada ${currentTime} WIB`
+            message: `Berhasil tap pulang pada ${currentTime} WIB`,
           });
 
           if (Platform.OS === 'android') {
             ToastAndroid.show(`Tap Pulang: ${dataSiswa.nama}`, ToastAndroid.SHORT);
           }
-          sendPushNotification(dataSiswa.nipd, 'Tap Pulang Berhasil', `Ananda ${dataSiswa.nama} telah melakukan tap pulang pada ${currentTime}.`);
+          sendPushNotification(
+            dataSiswa.nipd,
+            'Tap Pulang Berhasil',
+            `Ananda ${dataSiswa.nama} telah melakukan tap pulang pada ${currentTime}.`
+          );
         }
       }
     } catch (e: any) {
@@ -508,12 +826,10 @@ export default function PresensiSiswa() {
       showScanResult({
         type: 'error',
         title: 'GAGAL MEMPROSES',
-        message: `Gagal memproses presensi: ${e.message || 'Terjadi kesalahan'}`
+        message: `Gagal memproses presensi: ${e.message || 'Terjadi kesalahan'}`,
       });
     }
   };
-
-
 
   // ===============================
   // MANUAL LOGIC
@@ -534,51 +850,63 @@ export default function PresensiSiswa() {
         .eq('tanggal', tanggal);
       if (errAbsen) throw errAbsen;
 
-      const absenNipds = (dataAbsen || []).map(a => a.nipd);
-      const siswaBelumAbsen = (dataSiswa || []).filter(s => !absenNipds.includes(s.nipd));
+      const absenNipds = (dataAbsen || []).map((a) => a.nipd);
+      const siswaBelumAbsen = (dataSiswa || []).filter((s) => !absenNipds.includes(s.nipd));
 
       setSiswaList(siswaBelumAbsen);
-      const uniqueKelas = [...new Set(siswaBelumAbsen.map(s => s.kelas).filter(Boolean))].sort() as string[];
+      const uniqueKelas = [
+        ...new Set(siswaBelumAbsen.map((s) => s.kelas).filter(Boolean)),
+      ].sort() as string[];
       setAvailableKelas(uniqueKelas);
-      if (uniqueKelas.length > 0 && !manualKelas) setManualKelas(uniqueKelas[0]);
+      if (uniqueKelas.length > 0 && (!manualKelas || !uniqueKelas.includes(manualKelas))) {
+        setManualKelas(uniqueKelas[0]);
+      }
     } catch (e) {
       console.error(e);
     } finally {
       setIsManualLoading(false);
+      setHasLoadedManual(true);
     }
   };
 
   const submitBulkManual = async () => {
-    if (selectedSiswaIds.length === 0) return Alert.alert('Perhatian', 'Pilih minimal 1 siswa.');
+    if (holidayInfo.isLibur) {
+      return Alert.alert(
+        'Hari Libur — Presensi Ditutup',
+        `Tanggal ${tanggal} tercatat sebagai ${holidayInfo.alasan}. Input presensi manual dinonaktifkan.`
+      );
+    }
+    if (selectedSiswaIds.length === 0) {
+      return Alert.alert('Perhatian', 'Pilih minimal 1 siswa.');
+    }
 
     setIsProcessing(true);
     try {
       const { tahun_ajaran, semester } = getTahunAjaranSemester();
-      const now = new Date();
-      const jamSekarang = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
-
-      const selectedSiswaList = siswaList.filter(s => selectedSiswaIds.includes(s.nipd));
-      const payloadArray = selectedSiswaList.map(siswa => ({
+      const selectedSiswaList = siswaList.filter((s) => selectedSiswaIds.includes(s.nipd));
+      const payloadArray = selectedSiswaList.map((siswa) => ({
         nipd: siswa.nipd,
         nama: siswa.nama,
         kelas: siswa.kelas,
-        tanggal: tanggal,
+        tanggal,
         waktu_masuk: null,
         waktu_pulang: null,
         status: manualStatus,
         alasan: manualAlasan || '-',
         tahun_ajaran,
-        semester
+        semester,
       }));
 
-      // Hapus data lama (jika ada) agar tidak bentrok onConflict
-      const nipdList = payloadArray.map(p => p.nipd);
+      const nipdList = payloadArray.map((p) => p.nipd);
       await supabase.from('presensi_siswa').delete().in('nipd', nipdList).eq('tanggal', tanggal);
 
       const { error } = await supabase.from('presensi_siswa').insert(payloadArray);
       if (error) throw error;
 
-      Alert.alert('Berhasil', `Presensi ${manualStatus} untuk ${payloadArray.length} siswa berhasil disimpan.`);
+      Alert.alert(
+        'Berhasil',
+        `Presensi ${manualStatus} untuk ${payloadArray.length} siswa berhasil disimpan.`
+      );
 
       setSelectedSiswaIds([]);
       setManualAlasan('');
@@ -590,18 +918,52 @@ export default function PresensiSiswa() {
     }
   };
 
-  const filteredSiswa = manualKelas ? siswaList.filter(s => String(s.kelas) === manualKelas) : [];
+  const filteredSiswa = useMemo(
+    () => (manualKelas ? siswaList.filter((s) => String(s.kelas) === manualKelas) : []),
+    [siswaList, manualKelas]
+  );
 
   // ===============================
   // REKAP LOGIC
   // ===============================
-  // ===============================
-  // REKAP LOGIC
-  // ===============================
+  const getRekapSemesterBounds = () => {
+    const isGanjil = rekapSemester === 'ganjil';
+    return {
+      semLabel: isGanjil ? 'Ganjil' : 'Genap',
+      taLabel: isGanjil
+        ? `${rekapTahunSemester}/${rekapTahunSemester + 1}`
+        : `${rekapTahunSemester - 1}/${rekapTahunSemester}`,
+      semStart: isGanjil ? `${rekapTahunSemester}-07-01` : `${rekapTahunSemester}-01-01`,
+      semEnd: isGanjil ? `${rekapTahunSemester}-12-31` : `${rekapTahunSemester}-06-30`,
+    };
+  };
+
+  const evaluateBolosStatus = (records: any[]) => {
+    const todayStr = getLocalDate();
+    const now = new Date();
+    const currentMinutes = now.getHours() * 60 + now.getMinutes();
+    const pulangMinutes = timeToMinutes(jamPulang);
+
+    return (records || []).map((d) => {
+      let evalStatus = d.status || '';
+      const isHadirOrTerlambat = /hadir|terlambat/i.test(evalStatus);
+      if (
+        d.waktu_masuk &&
+        !d.waktu_pulang &&
+        isHadirOrTerlambat &&
+        (d.tanggal < todayStr || (d.tanggal === todayStr && currentMinutes > pulangMinutes))
+      ) {
+        evalStatus = 'Bolos';
+      }
+      return { ...d, status: evalStatus };
+    });
+  };
+
   const fetchRekapData = async () => {
     setIsRekapLoading(true);
     try {
-      let startDateStr = '', endDateStr = '';
+      let startDateStr = '';
+      let endDateStr = '';
 
       if (rekapFilterMode === 'harian') {
         startDateStr = rekapTanggal;
@@ -615,93 +977,175 @@ export default function PresensiSiswa() {
         const lastDay = new Date(rekapTahun, rekapBulan, 0);
         startDateStr = getLocalDate(firstDay);
         endDateStr = getLocalDate(lastDay);
-      } else if (rekapFilterMode === 'semester') {
-        const m = new Date().getMonth();
-        const y = new Date().getFullYear();
-        if (m >= 6) {
-          startDateStr = `${y}-07-01`;
-          endDateStr = `${y}-12-31`;
-        } else {
-          startDateStr = `${y}-01-01`;
-          endDateStr = `${y}-06-30`;
-        }
+      } else {
+        ({ semStart: startDateStr, semEnd: endDateStr } = getRekapSemesterBounds());
       }
 
-      let query = supabase.from('presensi_siswa').select('*').order('tanggal', { ascending: false }).order('waktu_masuk', { ascending: false });
-      if (startDateStr && endDateStr) query = query.gte('tanggal', startDateStr).lte('tanggal', endDateStr);
-
-      const { data, error } = await query;
-      if (error) throw error;
-      const todayStr = getLocalDate();
-      const now = new Date();
-      const currentMinutes = now.getHours() * 60 + now.getMinutes();
-      const pulangMinutes = timeToMinutes(jamPulang);
-
-      const finalData = (data || []).map(d => {
-        let evalStatus = d.status || '';
-
-        if (d.waktu_masuk && !d.waktu_pulang) {
-          const isHadirOrTerlambat = evalStatus.includes('Hadir') || evalStatus.includes('Terlambat');
-          const isPastDate = d.tanggal < todayStr;
-          const isPastJamPulang = currentMinutes > pulangMinutes;
-
-          if (isHadirOrTerlambat && (isPastDate || (d.tanggal === todayStr && isPastJamPulang))) {
-            evalStatus = 'Bolos';
-          }
-        }
-
-        return {
-          ...d,
-          status: evalStatus
-        };
+      const rawRows = await fetchAllPresensiRange({
+        startDate: startDateStr,
+        endDate: endDateStr,
       });
 
+      const finalData = evaluateBolosStatus(rawRows);
       setRekapData(finalData);
-
-      const uniqueKelas = [...new Set(finalData.map(d => String(d.kelas)).filter(Boolean))].sort() as string[];
-      setAvailableRekapKelas(uniqueKelas);
+      const uniqueKelas = [
+        ...new Set(finalData.map((d) => String(d.kelas)).filter(Boolean)),
+      ].sort() as string[];
+      if (uniqueKelas.length > 0) {
+        setAvailableRekapKelas((prev) => Array.from(new Set([...prev, ...uniqueKelas])).sort());
+      }
     } catch (e) {
       console.error(e);
     } finally {
       setIsRekapLoading(false);
+      setHasLoadedRekap(true);
     }
   };
 
-  const filteredRekapData = useMemo(() => {
-    return rekapData.filter(d => {
-      if (rekapFilterKelas !== 'Semua' && String(d.kelas) !== rekapFilterKelas) return false;
-      if (rekapFilterStatus !== 'Semua') {
-        if (rekapFilterStatus === 'Hadir' && !d.status.includes('Hadir')) return false;
-        if (rekapFilterStatus === 'Dispensasi' && !d.status.includes('Dispensasi')) return false;
-        if (rekapFilterStatus === 'Terlambat' && !d.status.includes('Terlambat')) return false;
-        if (rekapFilterStatus === 'Bolos' && !(d.status.includes('Bolos') || d.status === 'Alfa')) return false;
-        if (rekapFilterStatus === 'Izin' && !(d.status.includes('Izin') || d.status.includes('Sakit'))) return false;
+  const handleExportRekapExcel = async () => {
+    if (isExportingExcel) return;
+    setIsExportingExcel(true);
+    try {
+      let targetMonth = rekapBulan;
+      let targetYear = rekapTahun;
+
+      if (rekapFilterMode === 'harian') {
+        const d = new Date(`${rekapTanggal}T00:00:00`);
+        if (!Number.isNaN(d.getTime())) {
+          targetMonth = d.getMonth() + 1;
+          targetYear = d.getFullYear();
+        }
+      } else if (rekapFilterMode === 'mingguan') {
+        const { monday } = getWeekRangeByOffset(rekapWeekOffset);
+        targetMonth = monday.getMonth() + 1;
+        targetYear = monday.getFullYear();
+      } else if (rekapFilterMode === 'semester') {
+        targetMonth = rekapSemester === 'ganjil' ? 12 : 6;
+        targetYear = rekapTahunSemester;
       }
-      if (rekapSearch) {
-        const q = rekapSearch.toLowerCase();
+
+      let siswaQuery = supabase
+        .from('data_siswa')
+        .select('nipd, nama, kelas, jenis_kelamin')
+        .ilike('status_keaktifan', 'aktif')
+        .order('kelas')
+        .order('nama');
+      if (rekapFilterKelas !== 'Semua') {
+        siswaQuery = siswaQuery.eq('kelas', rekapFilterKelas);
+      }
+
+      const { data: siswaListExport, error: siswaErr } = await siswaQuery;
+      if (siswaErr) throw siswaErr;
+
+      if (!siswaListExport || siswaListExport.length === 0) {
+        Alert.alert('Informasi', 'Tidak ada data siswa aktif untuk diekspor pada filter ini.');
+        return;
+      }
+
+      const scopedNipds =
+        rekapFilterKelas !== 'Semua'
+          ? siswaListExport.map((s: any) => s.nipd).filter(Boolean)
+          : null;
+
+      let monthlyRecords: any[] = [];
+      let semesterRecords: any[] = [];
+      const { semLabel, taLabel, semStart, semEnd } = getRekapSemesterBounds();
+
+      if (rekapFilterMode === 'semester') {
+        const rawSem = await fetchAllPresensiRange({
+          startDate: semStart,
+          endDate: semEnd,
+          selectCols: 'id, nipd, tanggal, waktu_masuk, waktu_pulang, status',
+          nipds: scopedNipds,
+        });
+        semesterRecords = evaluateBolosStatus(rawSem);
+      } else {
+        const monthStart = getLocalDate(new Date(targetYear, targetMonth - 1, 1));
+        const monthEnd = getLocalDate(new Date(targetYear, targetMonth, 0));
+        const rawMonth = await fetchAllPresensiRange({
+          startDate: monthStart,
+          endDate: monthEnd,
+          selectCols: 'id, nipd, tanggal, waktu_masuk, waktu_pulang, status',
+          nipds: scopedNipds,
+        });
+        monthlyRecords = evaluateBolosStatus(rawMonth);
+      }
+
+      const { data: latestPengaturanHari } = await fetchPengaturanHariPresensi(supabase);
+      setPengaturanHari(latestPengaturanHari);
+
+      await exportRekapPresensiSiswaMobile({
+        mode: rekapFilterMode,
+        bulan1Based: targetMonth,
+        tahun: targetYear,
+        semesterLabel: semLabel,
+        tahunAjaran: taLabel,
+        tahunSemester: rekapTahunSemester,
+        kelasFilter: rekapFilterKelas,
+        siswaList: siswaListExport,
+        monthlyPresensiList: monthlyRecords,
+        semesterPresensiList: semesterRecords,
+        schoolName: dataLembaga?.nama_lembaga || 'SMP IT Hidayatul Mubtadi-ien',
+        pengaturanHari: latestPengaturanHari,
+      });
+    } catch (err: any) {
+      console.error('Gagal ekspor Excel rekap presensi:', err);
+      Alert.alert('Gagal', `Tidak dapat membuat file Excel: ${err?.message || 'Terjadi kesalahan'}`);
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
+
+  const baseFilteredRekap = useMemo(() => {
+    const q = rekapSearch.trim().toLowerCase();
+    return rekapData.filter((d) => {
+      if (rekapFilterKelas !== 'Semua' && String(d.kelas) !== rekapFilterKelas) return false;
+      if (q) {
         const mNama = (d.nama || '').toLowerCase().includes(q);
-        const mNipd = (d.nipd || '').includes(q);
+        const mNipd = String(d.nipd || '').includes(q);
         if (!mNama && !mNipd) return false;
       }
       return true;
     });
-  }, [rekapData, rekapFilterKelas, rekapFilterStatus, rekapSearch]);
+  }, [rekapData, rekapFilterKelas, rekapSearch]);
 
-  let rHadir = 0, rDispensasi = 0, rIzin = 0, rTerlambat = 0, rBolos = 0;
-  filteredRekapData.forEach(d => {
-    const st = d.status || '';
-    if (st.includes('Dispensasi')) rDispensasi++;
-    else if (st.includes('Hadir')) rHadir++;
-    else if (st.includes('Izin') || st.includes('Sakit')) rIzin++;
-    else if (st.includes('Terlambat')) rTerlambat++;
-    else if (st.includes('Bolos') || st === 'Alfa') rBolos++;
-  });
+  const rekapCounts = useMemo(() => {
+    const counts: Record<RekapBucket, number> = {
+      Hadir: 0,
+      Dispensasi: 0,
+      Terlambat: 0,
+      Sakit: 0,
+      Izin: 0,
+      Bolos: 0,
+      Alfa: 0,
+    };
+    baseFilteredRekap.forEach((d) => {
+      counts[classifyRekapBucket(d.status)] += 1;
+    });
+    return counts;
+  }, [baseFilteredRekap]);
+
+  const filteredRekapData = useMemo(() => {
+    if (rekapFilterStatus === 'Semua') return baseFilteredRekap;
+    return baseFilteredRekap.filter((d) => classifyRekapBucket(d.status) === rekapFilterStatus);
+  }, [baseFilteredRekap, rekapFilterStatus]);
+
+  const visibleRekapData = useMemo(
+    () => filteredRekapData.slice(0, visibleRekapLimit),
+    [filteredRekapData, visibleRekapLimit]
+  );
 
   const classOptions = useMemo(() => {
     const set = new Set<string>();
-    availableKelas.forEach(k => { if (k) set.add(String(k)); });
-    availableRekapKelas.forEach(k => { if (k) set.add(String(k)); });
-    peringatanData.forEach(p => { if (p.kelas) set.add(String(p.kelas)); });
+    availableKelas.forEach((k) => {
+      if (k) set.add(String(k));
+    });
+    availableRekapKelas.forEach((k) => {
+      if (k) set.add(String(k));
+    });
+    peringatanData.forEach((p) => {
+      if (p.kelas) set.add(String(p.kelas));
+    });
     return Array.from(set).sort();
   }, [availableKelas, availableRekapKelas, peringatanData]);
 
@@ -714,39 +1158,32 @@ export default function PresensiSiswa() {
       const todayObj = new Date();
       const todayStr = getLocalDate(todayObj);
 
-      // Rentang 7 Hari Terakhir
       const d7 = new Date(todayObj);
       d7.setDate(todayObj.getDate() - 6);
       const start7Str = getLocalDate(d7);
 
-      // Rentang 30 Hari Terakhir
       const d30 = new Date(todayObj);
       d30.setDate(todayObj.getDate() - 29);
       const start30Str = getLocalDate(d30);
 
-      // Periode Bulan terpilih
       const firstDayMonth = new Date(peringatanTahun, peringatanBulan - 1, 1);
       const lastDayMonth = new Date(peringatanTahun, peringatanBulan, 0);
       const monthStartStr = getLocalDate(firstDayMonth);
       const monthEndStr = getLocalDate(lastDayMonth);
 
-      // Periode Minggu terpilih (Senin - Sabtu)
-      const { startStr: weekStartStr, endStr: weekEndStr } = getWeekRangeByOffset(peringatanWeekOffset);
+      const { startStr: weekStartStr, endStr: weekEndStr } =
+        getWeekRangeByOffset(peringatanWeekOffset);
 
       const allStarts = [start7Str, start30Str, weekStartStr, monthStartStr].sort();
       const allEnds = [todayStr, weekEndStr, monthEndStr].sort();
       const minDate = allStarts[0];
       const maxDate = allEnds[allEnds.length - 1];
 
-      const { data: rawPresensi, error: errPresensi } = await supabase
-        .from('presensi_siswa')
-        .select('*')
-        .in('status', ['Terlambat', 'Bolos', 'Alfa', 'Hadir (Blm Pulang)'])
-        .gte('tanggal', minDate)
-        .lte('tanggal', maxDate)
-        .order('tanggal', { ascending: false });
-
-      if (errPresensi) throw errPresensi;
+      const rawPresensi = await fetchAllPresensiRange({
+        startDate: minDate,
+        endDate: maxDate,
+        statuses: ['Terlambat', 'Bolos', 'Alfa', 'Hadir (Blm Pulang)'],
+      });
 
       const { data: siswaData } = await supabase
         .from('data_siswa')
@@ -754,32 +1191,36 @@ export default function PresensiSiswa() {
         .ilike('status_keaktifan', 'aktif');
 
       const siswaMap: Record<string, any> = {};
-      (siswaData || []).forEach(s => { siswaMap[s.nipd] = s; });
+      (siswaData || []).forEach((s) => {
+        siswaMap[s.nipd] = s;
+      });
 
       const now = new Date();
       const currentMinutes = now.getHours() * 60 + now.getMinutes();
       const pulangMinutes = timeToMinutes(jamPulang);
 
-      const evaluasiList = (rawPresensi || []).map(d => {
-        let st = d.status;
-        if (st === 'Hadir (Blm Pulang)') {
-          const isPastDate = d.tanggal < todayStr;
-          const isPastJamPulang = currentMinutes > pulangMinutes;
-          if (isPastDate || (d.tanggal === todayStr && isPastJamPulang)) {
-            st = 'Bolos';
+      const evaluasiList = (rawPresensi || [])
+        .map((d) => {
+          let st = d.status;
+          if (st === 'Hadir (Blm Pulang)') {
+            const isPastDate = d.tanggal < todayStr;
+            const isPastJamPulang = currentMinutes > pulangMinutes;
+            if (isPastDate || (d.tanggal === todayStr && isPastJamPulang)) {
+              st = 'Bolos';
+            }
           }
-        }
-        return {
-          ...d,
-          status: st,
-          nama: siswaMap[d.nipd]?.nama || d.nama || 'Siswa',
-          kelas: siswaMap[d.nipd]?.kelas || d.kelas || '-',
-          wa_ortu: siswaMap[d.nipd]?.wa_ortu || ''
-        };
-      }).filter(d => ['Terlambat', 'Bolos', 'Alfa'].includes(d.status));
+          return {
+            ...d,
+            status: st,
+            nama: siswaMap[d.nipd]?.nama || d.nama || 'Siswa',
+            kelas: siswaMap[d.nipd]?.kelas || d.kelas || '-',
+            wa_ortu: siswaMap[d.nipd]?.wa_ortu || '',
+          };
+        })
+        .filter((d) => ['Terlambat', 'Bolos', 'Alfa'].includes(d.status));
 
       const violatorMap: Record<string, any> = {};
-      evaluasiList.forEach(p => {
+      evaluasiList.forEach((p) => {
         if (!violatorMap[p.nipd]) {
           violatorMap[p.nipd] = {
             nipd: p.nipd,
@@ -790,18 +1231,30 @@ export default function PresensiSiswa() {
             violationsWeek: [],
             violations7Days: [],
             violations30Days: [],
-            allViolations: []
+            allViolations: [],
           };
         }
-        if (p.tanggal >= monthStartStr && p.tanggal <= monthEndStr) violatorMap[p.nipd].violationsMonth.push(p);
-        if (p.tanggal >= weekStartStr && p.tanggal <= weekEndStr) violatorMap[p.nipd].violationsWeek.push(p);
-        if (p.tanggal >= start7Str && p.tanggal <= todayStr) violatorMap[p.nipd].violations7Days.push(p);
-        if (p.tanggal >= start30Str && p.tanggal <= todayStr) violatorMap[p.nipd].violations30Days.push(p);
+        if (p.tanggal >= monthStartStr && p.tanggal <= monthEndStr) {
+          violatorMap[p.nipd].violationsMonth.push(p);
+        }
+        if (p.tanggal >= weekStartStr && p.tanggal <= weekEndStr) {
+          violatorMap[p.nipd].violationsWeek.push(p);
+        }
+        if (p.tanggal >= start7Str && p.tanggal <= todayStr) {
+          violatorMap[p.nipd].violations7Days.push(p);
+        }
+        if (p.tanggal >= start30Str && p.tanggal <= todayStr) {
+          violatorMap[p.nipd].violations30Days.push(p);
+        }
         violatorMap[p.nipd].allViolations.push(p);
       });
 
-      let result: any[] = [];
-      let mCount = 0, bCount = 0, count7DaysTotal = 0, count30DaysTotal = 0, totalKasus = 0;
+      const result: any[] = [];
+      let mCount = 0;
+      let bCount = 0;
+      let count7DaysTotal = 0;
+      let count30DaysTotal = 0;
+      let totalKasus = 0;
 
       Object.values(violatorMap).forEach((v: any) => {
         const countMinggu = v.violationsWeek.length;
@@ -820,7 +1273,12 @@ export default function PresensiSiswa() {
         if (is30Days) count30DaysTotal++;
 
         if (isMingguan || isBulanan || is7Days || is30Days) {
-          const candidateLists = [v.violations30Days, v.violationsMonth, v.violations7Days, v.violationsWeek];
+          const candidateLists = [
+            v.violations30Days,
+            v.violationsMonth,
+            v.violations7Days,
+            v.violationsWeek,
+          ];
           candidateLists.sort((a, b) => b.length - a.length);
           const vList = candidateLists[0] || v.allViolations;
 
@@ -829,13 +1287,11 @@ export default function PresensiSiswa() {
           const jmlAlfa = vList.filter((x: any) => x.status === 'Alfa').length;
           totalKasus += vList.length;
 
-          let levelPeringatan = '';
+          let levelPeringatan = 'Peringatan Kedisiplinan';
           if (isBulanan || is30Days) {
             levelPeringatan = 'Peringatan Bulanan (≥6x)';
           } else if (isMingguan || is7Days) {
             levelPeringatan = 'Peringatan Mingguan (≥3x)';
-          } else {
-            levelPeringatan = 'Peringatan Kedisiplinan';
           }
 
           result.push({
@@ -856,7 +1312,7 @@ export default function PresensiSiswa() {
             jmlBolos,
             jmlAlfa,
             totalPelanggaran: Math.max(countBulan, countMinggu, count7Days, count30Days),
-            violationsList: v.allViolations
+            violationsList: v.allViolations,
           });
         }
       });
@@ -870,24 +1326,26 @@ export default function PresensiSiswa() {
         count30Days: count30DaysTotal,
         mingguanCount: mCount,
         bulananCount: bCount,
-        totalKasus
+        totalKasus,
       });
-
     } catch (e) {
       console.error(e);
     } finally {
       setIsPeringatanLoading(false);
+      setHasLoadedPeringatan(true);
     }
   };
 
   const filteredPeringatanData = useMemo(() => {
-    return peringatanData.filter(item => {
+    return peringatanData.filter((item) => {
       if (peringatanFilterMode === '7_hari' && !item.is7Days) return false;
       if (peringatanFilterMode === '30_hari' && !item.is30Days) return false;
       if (peringatanFilterMode === 'mingguan' && !item.isMingguan) return false;
       if (peringatanFilterMode === 'bulanan' && !item.isBulanan) return false;
 
-      if (peringatanFilterKelas !== 'Semua' && String(item.kelas) !== peringatanFilterKelas) return false;
+      if (peringatanFilterKelas !== 'Semua' && String(item.kelas) !== peringatanFilterKelas) {
+        return false;
+      }
 
       if (peringatanSearch) {
         const q = peringatanSearch.toLowerCase();
@@ -907,36 +1365,44 @@ export default function PresensiSiswa() {
       Alert.alert('Gagal', 'Nomor WA orang tua tidak ditemukan.');
       return;
     }
-    Alert.alert('Kirim SP', `Kirim Surat Peringatan via WA ke ortu ${siswa.nama} (${siswa.wa_ortu})?`, [
-      { text: 'Batal', style: 'cancel' },
-      {
-        text: 'Kirim', onPress: () => {
-          let noWa = (siswa.wa_ortu || '').toString().replace(/\D/g, '');
-          if (noWa.startsWith('0')) noWa = '62' + noWa.substring(1);
-          const formData = new FormData();
-          formData.append('target', noWa);
-          formData.append('message', text);
-          fetch('https://api.fonnte.com/send', {
-            method: 'POST',
-            headers: { 'Authorization': FONNTE_TOKEN },
-            body: formData
-          }).then(() => Alert.alert('Berhasil', 'Surat Peringatan telah dikirim via WhatsApp.'))
-            .catch(() => Alert.alert('Gagal', 'Terjadi kesalahan pengiriman WA.'));
-        }
-      }
-    ]);
+    Alert.alert(
+      'Kirim SP',
+      `Kirim Surat Peringatan via WA ke ortu ${siswa.nama} (${siswa.wa_ortu})?`,
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Kirim',
+          onPress: () => {
+            let noWa = (siswa.wa_ortu || '').toString().replace(/\D/g, '');
+            if (noWa.startsWith('0')) noWa = '62' + noWa.substring(1);
+            const formData = new FormData();
+            formData.append('target', noWa);
+            formData.append('message', text);
+            fetch('https://api.fonnte.com/send', {
+              method: 'POST',
+              headers: { Authorization: FONNTE_TOKEN },
+              body: formData,
+            })
+              .then(() => Alert.alert('Berhasil', 'Surat Peringatan telah dikirim via WhatsApp.'))
+              .catch(() => Alert.alert('Gagal', 'Terjadi kesalahan pengiriman WA.'));
+          },
+        },
+      ]
+    );
   };
 
   const handleCetakSuratPeringatan = async (siswa: any) => {
     let Print;
     try {
       Print = require('expo-print');
-    } catch (e) {
-      Alert.alert('Update Diperlukan', 'Fitur cetak membutuhkan build APK terbaru. Silakan jalankan "eas build".');
+    } catch {
+      Alert.alert(
+        'Update Diperlukan',
+        'Fitur cetak membutuhkan build APK terbaru. Silakan jalankan "eas build".'
+      );
       return;
     }
 
-    // Pastikan data lembaga & kepala sekolah mutakhir dari database
     let currentLembaga = dataLembaga;
     let currentKepsek = dataKepsek;
     try {
@@ -962,7 +1428,13 @@ export default function PresensiSiswa() {
           if (g.nip && g.nip !== '-') nipLabel = `NIP. ${g.nip}`;
           else if (g.niy && g.niy !== '-') nipLabel = `NIY. ${g.niy}`;
           else if (g.nuptk && g.nuptk !== '-') nipLabel = `NUPTK. ${g.nuptk}`;
-          currentKepsek = { nama: g.nama, nip: g.nip || '', nuptk: g.nuptk || '', niy: g.niy || '', nipLabel };
+          currentKepsek = {
+            nama: g.nama,
+            nip: g.nip || '',
+            nuptk: g.nuptk || '',
+            niy: g.niy || '',
+            nipLabel,
+          };
           setDataKepsek(currentKepsek);
         }
       }
@@ -971,8 +1443,7 @@ export default function PresensiSiswa() {
     }
 
     const d = new Date();
-    const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-    const tglSekarang = `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
+    const tglSekarang = `${d.getDate()} ${BULAN_NAMA_LIST[d.getMonth()]} ${d.getFullYear()}`;
 
     const html = `
       <!DOCTYPE html>
@@ -982,16 +1453,10 @@ export default function PresensiSiswa() {
           <style>
             @page { size: A4 portrait; margin: 15mm; }
             body { font-family: 'Times New Roman', serif; color: #111; line-height: 1.5; padding: 15px; }
-            .kop { text-align: center; border-bottom: 3px double #111; padding-bottom: 8px; margin-bottom: 16px; }
-            .kop h3 { margin: 0; font-size: 14px; text-transform: uppercase; font-weight: bold; }
-            .kop h2 { margin: 2px 0; font-size: 20px; text-transform: uppercase; font-weight: bold; color: #1e1b4b; }
-            .kop p { margin: 1px 0; font-size: 11px; color: #4b5563; }
-            .title { font-size: 14px; font-weight: bold; text-decoration: underline; text-align: center; margin: 12px 0; }
             .content { font-size: 12px; text-align: justify; }
             .table { margin-left: 15px; margin-bottom: 12px; font-size: 12px; }
             .table td { padding: 2px 4px; }
             .rekap-box { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px; margin: 10px 0; font-size: 12px; }
-            .signatures { margin-top: 30px; display: flex; justify-content: space-between; text-align: center; font-size: 11px; }
           </style>
         </head>
         <body>
@@ -1006,11 +1471,23 @@ export default function PresensiSiswa() {
                   <div style="font-size: 19px; font-weight: 900; text-transform: uppercase; color: #000; letter-spacing: 0.5px; margin: 3px 0; white-space: nowrap;">${(currentLembaga.nama_lembaga || 'SMP IT HIDAYATUL MUBTADI-IEN').toUpperCase()}</div>
                   <div style="font-size: 12px; font-weight: bold; color: #222; white-space: nowrap;">NPSN: ${currentLembaga.npsn || '70004822'}</div>
                   <div style="font-size: 10.5px; color: #333; margin-top: 2px; white-space: nowrap;">${currentLembaga.alamat || 'Dusun Sukaseneng RT 025 RW 010 Desa Compreng Kec. Compreng Kab. Subang'}${currentLembaga.kode_pos ? ` - Kode Pos ${currentLembaga.kode_pos}` : ''}</div>
-                  ${(currentLembaga.telepon || currentLembaga.email || currentLembaga.website) ? `
-                    <div style="font-size: 9.5px; color: #444; margin-top: 2px; white-space: nowrap;">
-                      ${[currentLembaga.telepon ? `Telp: ${currentLembaga.telepon}` : '', currentLembaga.email ? `Email: ${currentLembaga.email}` : '', (currentLembaga.website || '').replace(/^https?:\/\//i, '').replace(/\/$/, '') ? `Website: ${(currentLembaga.website || '').replace(/^https?:\/\//i, '').replace(/\/$/, '')}` : ''].filter(Boolean).join(' • ')}
-                    </div>
-                  ` : ''}
+                  ${
+                    currentLembaga.telepon || currentLembaga.email || currentLembaga.website
+                      ? `<div style="font-size: 9.5px; color: #444; margin-top: 2px; white-space: nowrap;">${[
+                          currentLembaga.telepon ? `Telp: ${currentLembaga.telepon}` : '',
+                          currentLembaga.email ? `Email: ${currentLembaga.email}` : '',
+                          (currentLembaga.website || '')
+                            .replace(/^https?:\/\//i, '')
+                            .replace(/\/$/, '')
+                            ? `Website: ${(currentLembaga.website || '')
+                                .replace(/^https?:\/\//i, '')
+                                .replace(/\/$/, '')}`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' • ')}</div>`
+                      : ''
+                  }
                 </td>
                 <td width="75">&nbsp;</td>
               </tr>
@@ -1043,7 +1520,7 @@ export default function PresensiSiswa() {
 
             <p><i>Assalamu'alaikum Warahmatullahi Wabarakatuh,</i></p>
             <p>Dengan hormat, sehubungan dengan evaluasi ketertiban dan kedisiplinan belajar di ${currentLembaga.nama_lembaga || 'SMP IT Hidayatul Mubtadi-ien'}, bersama surat ini kami memberitahukan bahwa ananda yang bersangkutan telah tercatat melakukan pelanggaran disiplin kehadiran sebagai berikut:</p>
-            
+
             <div class="rekap-box">
               <ul>
                 ${siswa.jmlTerlambat > 0 ? `<li>Terlambat Masuk Sekolah: <b>${siswa.jmlTerlambat} kali</b></li>` : ''}
@@ -1058,7 +1535,7 @@ export default function PresensiSiswa() {
               <tr><td width="110">Hari / Tanggal</td><td width="10">:</td><td>Senin s.d. Kamis (Jam Kerja Sekolah)</td></tr>
               <tr><td>Waktu</td><td>:</td><td>08.00 - 11.00 WIB</td></tr>
               <tr><td>Tempat</td><td>:</td><td>Ruang BK ${currentLembaga.nama_lembaga || 'SMP IT Hidayatul Mubtadi-ien'}</td></tr>
-              <tr><td>Menemui</td><td>:</td><td>Guru BK & Wali Kelas</td></tr>
+              <tr><td>Menemui</td><td>:</td><td>Guru BK &amp; Wali Kelas</td></tr>
             </table>
 
             <p>Demikian surat ini kami sampaikan. Atas kerja sama dan perhatian Bapak/Ibu, kami ucapkan terima kasih.</p>
@@ -1097,274 +1574,588 @@ export default function PresensiSiswa() {
     }
   };
 
+  const headerSubtitle = useMemo(() => {
+    if (currentTab === 'scan') return `${namaOpsi} • Masuk ${jamMasuk} | Pulang ${jamPulang}`;
+    if (currentTab === 'manual') return `Input manual • Tanggal ${tanggal}`;
+    if (currentTab === 'rekap') return 'Rekap & analisis kehadiran siswa';
+    return 'Monitoring pelanggaran kedisiplinan siswa';
+  }, [currentTab, namaOpsi, jamMasuk, jamPulang, tanggal]);
+
+  const allManualSelected =
+    filteredSiswa.length > 0 && selectedSiswaIds.length === filteredSiswa.length;
+
+  const bottomSafePad = Math.max(insets.bottom, GOLDEN.space.md) + GOLDEN.space.lg;
+
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.headerRow}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}><ChevronLeft color="#fff" size={24} /></TouchableOpacity>
-          <Text style={styles.headerTitle}>Presensi Siswa</Text>
-          <TouchableOpacity onPress={() => router.push('/master-jam-presensi' as any)} style={styles.settingsBtn}>
-            <Settings color="#fff" size={22} />
-          </TouchableOpacity>
+      <StatusBar barStyle="light-content" backgroundColor="#1E257F" />
+
+      {/* FIXED SOLID HEADER (Standar SKILL.md 4B — Stack Screen) */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + GOLDEN.space.sm, 44) }]}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.headerIconBtn}
+          activeOpacity={0.75}
+          hitSlop={8}
+          accessibilityLabel="Kembali"
+        >
+          <ChevronLeft color="#FFFFFF" size={24} />
+        </TouchableOpacity>
+
+        <View style={styles.headerTextWrap}>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            Presensi Siswa
+          </Text>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>
+            {headerSubtitle}
+          </Text>
         </View>
 
-        <View style={styles.tabWrapper}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabContainer}>
-            <TouchableOpacity style={[styles.tabBtn, currentTab === 'scan' && styles.tabBtnActive]} onPress={() => setCurrentTab('scan')}>
-              <QrCode size={16} color={currentTab === 'scan' ? '#2a2c87' : '#9ca3af'} />
-              <Text style={[styles.tabText, currentTab === 'scan' && styles.tabTextActive]}>Scan QR</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.tabBtn, currentTab === 'manual' && styles.tabBtnActive]} onPress={() => setCurrentTab('manual')}>
-              <CheckCircle size={16} color={currentTab === 'manual' ? '#2a2c87' : '#9ca3af'} />
-              <Text style={[styles.tabText, currentTab === 'manual' && styles.tabTextActive]}>Manual</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.tabBtn, currentTab === 'rekap' && styles.tabBtnActive]} onPress={() => setCurrentTab('rekap')}>
-              <FileText size={16} color={currentTab === 'rekap' ? '#2a2c87' : '#9ca3af'} />
-              <Text style={[styles.tabText, currentTab === 'rekap' && styles.tabTextActive]}>Rekap</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.tabBtn, currentTab === 'peringatan' && styles.tabBtnActive]} onPress={() => setCurrentTab('peringatan')}>
-              <AlertTriangle size={16} color={currentTab === 'peringatan' ? '#2a2c87' : '#9ca3af'} />
-              <Text style={[styles.tabText, currentTab === 'peringatan' && styles.tabTextActive]}>Peringatan</Text>
-              {warningSummary.totalSiswa > 0 && (
-                <View style={styles.tabBadge}>
-                  <Text style={styles.tabBadgeText}>{warningSummary.totalSiswa}</Text>
-                </View>
-              )}
-            </TouchableOpacity>
-          </ScrollView>
-        </View>
+        <TouchableOpacity
+          onPress={() => router.push('/master-jam-presensi' as any)}
+          style={styles.headerActionBtn}
+          activeOpacity={0.75}
+          hitSlop={8}
+          accessibilityLabel="Master opsi jam presensi"
+        >
+          <Settings color="#FFFFFF" size={19} />
+        </TouchableOpacity>
       </View>
 
-      {/* TAB SCAN */}
-      {currentTab === 'scan' && (
-        <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
-          style={styles.scanScroll}
-          contentContainerStyle={styles.scanScrollContent}
-          showsVerticalScrollIndicator={false}
+      {/* TAB BAR BERSIH DI BODY (Di Luar Header Biru — SKILL.md 4B) */}
+      <View style={styles.tabBarWrap}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.tabBarContent}
         >
-          <TouchableOpacity onPress={() => router.push('/master-jam-presensi' as any)} style={styles.infoBar}>
-            <Clock size={16} color="#1E257F" />
-            <Text style={styles.infoBarText}>
-              Opsi: <Text style={{ fontWeight: '700' }}>{namaOpsi}</Text> (Masuk: {jamMasuk} | Pulang: {jamPulang})
-            </Text>
-            <Settings size={14} color="#6b7280" />
-          </TouchableOpacity>
+          {MAIN_TABS.map(({ id, label, Icon }) => {
+            const active = currentTab === id;
+            const isDanger = id === 'peringatan';
+            const iconColor = isDanger ? '#B91C1C' : active ? '#1E257F' : '#6C757D';
 
-          {!permission?.granted ? (
-            <View style={styles.permissionBox}>
-              <Text style={{ textAlign: 'center', marginBottom: 16 }}>Aplikasi membutuhkan akses kamera untuk memindai kartu absen.</Text>
-              <TouchableOpacity style={styles.btnPrimary} onPress={requestPermission}>
-                <Text style={styles.btnPrimaryText}>Izinkan Kamera</Text>
+            return (
+              <TouchableOpacity
+                key={id}
+                style={[
+                  styles.tabItem,
+                  active && (isDanger ? styles.tabItemActiveDanger : styles.tabItemActive),
+                ]}
+                onPress={() => setCurrentTab(id)}
+                activeOpacity={0.8}
+              >
+                <Icon size={16} color={iconColor} />
+                <Text
+                  style={[
+                    styles.tabItemText,
+                    active && styles.tabItemTextActive,
+                    isDanger && styles.tabItemTextDanger,
+                  ]}
+                >
+                  {label}
+                </Text>
+                {isDanger && warningSummary.totalSiswa > 0 && (
+                  <View style={styles.tabBadge}>
+                    <Text style={styles.tabBadgeText}>{warningSummary.totalSiswa}</Text>
+                  </View>
+                )}
               </TouchableOpacity>
-            </View>
-          ) : (
-            <View style={styles.cameraWrapper}>
-              <CameraView
-                style={StyleSheet.absoluteFill}
-                facing={facing}
-                barcodeScannerSettings={{
-                  barcodeTypes: ['qr'],
-                }}
-                onBarcodeScanned={scanned ? undefined : ({ data }) => {
-                  if (data) handleBarcodeScanned(data);
-                }}
-                onMountError={(e) => console.warn('Camera Mount Error:', e.message)}
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      <KeyboardAvoidingView
+        style={styles.flexOne}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        {/* ================= TAB 1: SCAN QR ================= */}
+        {currentTab === 'scan' && (
+          <ScrollView
+            style={styles.flexOne}
+            contentContainerStyle={[styles.scanScrollContent, { paddingBottom: bottomSafePad }]}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={
+              <RefreshControl
+                refreshing={pullRefreshing}
+                onRefresh={onPullRefresh}
+                colors={['#1E257F']}
+                tintColor="#1E257F"
               />
-              <View style={styles.overlayContainer} pointerEvents="box-none">
-                {/* Floating camera switch button on camera */}
+            }
+          >
+            <TouchableOpacity
+              onPress={() => router.push('/master-jam-presensi' as any)}
+              style={styles.scheduleCard}
+              activeOpacity={0.8}
+            >
+              <View style={styles.scheduleIconBox}>
+                <Clock size={18} color="#1E257F" />
+              </View>
+              <View style={styles.flexOne}>
+                <Text style={styles.scheduleTitle} numberOfLines={1}>
+                  Opsi Jam: {namaOpsi}
+                </Text>
+                <Text style={styles.scheduleSub}>
+                  Masuk ≤ {jamMasuk} WIB • Pulang ≥ {jamPulang} WIB
+                </Text>
+              </View>
+              <Settings size={16} color="#6C757D" />
+            </TouchableOpacity>
+
+            {!isPengaturanHariLoaded ? (
+              <View style={styles.permissionCard}>
+                <Animated.View
+                  style={[
+                    {
+                      width: '100%',
+                      height: 220,
+                      borderRadius: GOLDEN.radius.md,
+                      backgroundColor: '#E2E8F0',
+                    },
+                    { opacity: skeletonAnim },
+                  ]}
+                />
+                <Text style={styles.permissionDesc}>Memeriksa jadwal hari berangkat &amp; libur...</Text>
+              </View>
+            ) : holidayInfo.isLibur ? (
+              <View style={styles.holidayBlockCard}>
+                <View style={styles.holidayIconCircle}>
+                  <CalendarOff size={28} color="#B91C1C" />
+                </View>
+                <Text style={styles.holidayBlockTitle}>Presensi Ditutup — Hari Libur</Text>
+                <Text style={styles.holidayBlockDesc}>
+                  Tanggal {tanggal} tercatat sebagai {holidayInfo.alasan}. Pemindaian QR
+                  dinonaktifkan agar tidak ada presensi tercatat pada hari libur.
+                </Text>
                 <TouchableOpacity
-                  style={styles.cameraFloatingFlipBtn}
-                  onPress={toggleCameraFacing}
+                  style={styles.holidayManageBtn}
+                  onPress={() => router.push('/master-jam-presensi' as any)}
+                  activeOpacity={0.85}
+                >
+                  <Settings size={15} color="#B91C1C" />
+                  <Text style={styles.holidayManageBtnText}>Kelola Hari &amp; Libur</Text>
+                </TouchableOpacity>
+              </View>
+            ) : !permission?.granted ? (
+              <View style={styles.permissionCard}>
+                <QrCode size={40} color="#CBD5E1" />
+                <Text style={styles.permissionTitle}>Izin Kamera Diperlukan</Text>
+                <Text style={styles.permissionDesc}>
+                  Aplikasi membutuhkan akses kamera untuk memindai kartu pelajar siswa.
+                </Text>
+                <TouchableOpacity
+                  style={styles.primaryBtn}
+                  onPress={requestPermission}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.primaryBtnText}>Izinkan Akses Kamera</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={styles.cameraCard}>
+                <View style={styles.cameraWrapper}>
+                  <CameraView
+                    style={StyleSheet.absoluteFill}
+                    facing={facing}
+                    barcodeScannerSettings={{
+                      barcodeTypes: ['qr'],
+                    }}
+                    onBarcodeScanned={
+                      scanned
+                        ? undefined
+                        : ({ data }) => {
+                            if (data) handleBarcodeScanned(data);
+                          }
+                    }
+                    onMountError={(e) => console.warn('Camera Mount Error:', e.message)}
+                  />
+                  <View style={styles.overlayContainer} pointerEvents="box-none">
+                    <TouchableOpacity
+                      style={styles.cameraFloatingFlipBtn}
+                      onPress={toggleCameraFacing}
+                      activeOpacity={0.8}
+                      hitSlop={8}
+                    >
+                      <SwitchCamera size={18} color="#FFFFFF" />
+                    </TouchableOpacity>
+
+                    <View style={styles.maskRow} pointerEvents="none">
+                      <View style={styles.maskSide} />
+                    </View>
+                    <View style={styles.maskCenterRow} pointerEvents="none">
+                      <View style={styles.maskSide} />
+                      <View style={styles.transparentHole}>
+                        <View style={[styles.corner, styles.cornerTL]} />
+                        <View style={[styles.corner, styles.cornerTR]} />
+                        <View style={[styles.corner, styles.cornerBL]} />
+                        <View style={[styles.corner, styles.cornerBR]} />
+
+                        {!isProcessing && (
+                          <Animatable.View
+                            animation={{
+                              0: { translateY: 0 },
+                              0.5: { translateY: 220 },
+                              1: { translateY: 0 },
+                            }}
+                            iterationCount="infinite"
+                            duration={3000}
+                            easing="linear"
+                            style={styles.scanLaser}
+                          />
+                        )}
+                      </View>
+                      <View style={styles.maskSide} />
+                    </View>
+                    <View style={styles.maskRow} pointerEvents="none">
+                      <View style={styles.maskSide} />
+                    </View>
+                  </View>
+                </View>
+
+                <View style={styles.scanStatusRow}>
+                  <View style={styles.scanReadyDot} />
+                  <Text style={styles.scanStatusText}>
+                    Kamera aktif • Arahkan QR Kartu Pelajar ke bingkai
+                  </Text>
+                </View>
+              </View>
+            )}
+          </ScrollView>
+        )}
+
+        {/* ================= TAB 2: INPUT MANUAL ================= */}
+        {currentTab === 'manual' && (
+          <View style={styles.flexOne}>
+            <FlatList
+              data={isManualLoading && !hasLoadedManual ? [] : filteredSiswa}
+              keyExtractor={(item) => String(item.nipd)}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={[styles.listContainer, { paddingBottom: bottomSafePad }]}
+              refreshControl={
+                <RefreshControl
+                  refreshing={pullRefreshing}
+                  onRefresh={onPullRefresh}
+                  colors={['#1E257F']}
+                  tintColor="#1E257F"
+                />
+              }
+              ListHeaderComponent={
+                <View style={styles.manualHeaderStack}>
+                  {holidayInfo.isLibur && (
+                    <View style={styles.holidayBannerCard}>
+                      <CalendarOff size={18} color="#B91C1C" />
+                      <View style={styles.flexOne}>
+                        <Text style={styles.holidayBannerTitle}>
+                          Presensi Manual Ditutup — Hari Libur
+                        </Text>
+                        <Text style={styles.holidayBannerDesc}>
+                          {tanggal} tercatat sebagai {holidayInfo.alasan}. Ubah tanggal atau atur
+                          hari libur di Master Jam &amp; Hari Presensi.
+                        </Text>
+                      </View>
+                    </View>
+                  )}
+
+                  {/* Kartu Kontrol Manual */}
+                  <View style={styles.whiteCard}>
+                    <View style={styles.cardRowBetween}>
+                      <View style={styles.rowCenterGap}>
+                        <Calendar size={16} color="#1E257F" />
+                        <Text style={styles.cardSectionLabel}>Tanggal: {tanggal}</Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.secondaryPillBtn}
+                        onPress={() => setShowManualDatePicker(true)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.secondaryPillText}>Ubah Tanggal</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    {/* Pilih Kelas */}
+                    <Text style={styles.fieldLabel}>Pilih Kelas</Text>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.chipRow}
+                    >
+                      {availableKelas.map((k) => {
+                        const active = manualKelas === k;
+                        return (
+                          <TouchableOpacity
+                            key={k}
+                            style={[styles.filterChip, active && styles.filterChipActive]}
+                            onPress={() => {
+                              setManualKelas(k);
+                              setSelectedSiswaIds([]);
+                            }}
+                            activeOpacity={0.8}
+                          >
+                            <Text
+                              style={[
+                                styles.filterChipText,
+                                active && styles.filterChipTextActive,
+                              ]}
+                            >
+                              Kelas {k}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+
+                    {/* Pilih Status */}
+                    <Text style={styles.fieldLabel}>Status Presensi</Text>
+                    <View style={styles.statusChipWrap}>
+                      {MANUAL_STATUS_LIST.map((s) => {
+                        const active = manualStatus === s;
+                        return (
+                          <TouchableOpacity
+                            key={s}
+                            style={[styles.filterChip, active && styles.filterChipActive]}
+                            onPress={() => setManualStatus(s)}
+                            activeOpacity={0.8}
+                          >
+                            <Text
+                              style={[
+                                styles.filterChipText,
+                                active && styles.filterChipTextActive,
+                              ]}
+                            >
+                              {s}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+
+                    <Text style={styles.fieldLabel}>Keterangan Tambahan (Opsional)</Text>
+                    <TextInput
+                      style={styles.inputField}
+                      placeholder="Contoh: Sakit demam, izin acara keluarga..."
+                      placeholderTextColor="#94A3B8"
+                      value={manualAlasan}
+                      onChangeText={setManualAlasan}
+                    />
+
+                    <TouchableOpacity
+                      style={[
+                        styles.primaryBtn,
+                        (holidayInfo.isLibur || selectedSiswaIds.length === 0 || isProcessing) &&
+                          styles.primaryBtnDisabled,
+                      ]}
+                      onPress={submitBulkManual}
+                      disabled={holidayInfo.isLibur || selectedSiswaIds.length === 0 || isProcessing}
+                      activeOpacity={0.85}
+                    >
+                      {isProcessing ? (
+                        <View style={styles.rowCenterGap}>
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                          <Text style={styles.primaryBtnText}>Menyimpan presensi...</Text>
+                        </View>
+                      ) : (
+                        <Text style={styles.primaryBtnText}>
+                          Simpan {manualStatus} ({selectedSiswaIds.length} Siswa)
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Bar Pilih Semua */}
+                  <View style={styles.selectAllBar}>
+                    <TouchableOpacity
+                      style={styles.selectAllTouch}
+                      onPress={() => {
+                        if (allManualSelected) setSelectedSiswaIds([]);
+                        else setSelectedSiswaIds(filteredSiswa.map((s) => s.nipd));
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      <View style={[styles.checkbox, allManualSelected && styles.checkboxActive]}>
+                        {allManualSelected && <CheckCircle color="#FFFFFF" size={14} />}
+                      </View>
+                      <Text style={styles.selectAllText}>
+                        {allManualSelected ? 'Batal Pilih Semua' : 'Pilih Semua'}
+                      </Text>
+                    </TouchableOpacity>
+                    <Text style={styles.countMetaText}>{filteredSiswa.length} belum absen</Text>
+                  </View>
+                </View>
+              }
+              renderItem={({ item, index }) => {
+                const isSelected = selectedSiswaIds.includes(item.nipd);
+                return (
+                  <TouchableOpacity
+                    style={[
+                      styles.siswaRow,
+                      index === 0 && styles.siswaRowFirst,
+                      index === filteredSiswa.length - 1 && styles.siswaRowLast,
+                      index > 0 && styles.rowDivider,
+                      isSelected && styles.siswaRowSelected,
+                    ]}
+                    onPress={() => {
+                      if (isSelected) {
+                        setSelectedSiswaIds((prev) => prev.filter((id) => id !== item.nipd));
+                      } else {
+                        setSelectedSiswaIds((prev) => [...prev, item.nipd]);
+                      }
+                    }}
+                    activeOpacity={0.78}
+                  >
+                    <View style={[styles.checkbox, isSelected && styles.checkboxActive]}>
+                      {isSelected && <CheckCircle color="#FFFFFF" size={14} />}
+                    </View>
+                    <View style={styles.flexOne}>
+                      <Text style={styles.siswaName} numberOfLines={1}>
+                        {item.nama}
+                      </Text>
+                      <Text style={styles.siswaSub}>{item.nipd}</Text>
+                    </View>
+                    {isSelected && (
+                      <View style={styles.selectedTag}>
+                        <Text style={styles.selectedTagText}>{manualStatus}</Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                );
+              }}
+              ListEmptyComponent={
+                isManualLoading && !hasLoadedManual ? (
+                  <View style={styles.whiteCard}>
+                    {[0, 1, 2, 3, 4].map((i) => (
+                      <Animated.View
+                        key={i}
+                        style={[
+                          styles.skeletonRow,
+                          i > 0 && styles.rowDivider,
+                          { opacity: skeletonAnim },
+                        ]}
+                      >
+                        <View style={styles.skeletonBoxSq} />
+                        <View style={{ flex: 1, gap: 6 }}>
+                          <View style={[styles.skeletonLine, { width: '65%' }]} />
+                          <View style={[styles.skeletonLine, { width: '38%' }]} />
+                        </View>
+                      </Animated.View>
+                    ))}
+                  </View>
+                ) : (
+                  <View style={styles.emptyCard}>
+                    <CheckCircle size={38} color="#CBD5E1" />
+                    <Text style={styles.emptyTitle}>Semua Siswa Sudah Tercatat</Text>
+                    <Text style={styles.emptyDesc}>
+                      Tidak ada siswa kelas {manualKelas || '-'} yang belum absen pada {tanggal}.
+                    </Text>
+                  </View>
+                )
+              }
+            />
+
+            {showManualDatePicker && (
+              <DateTimePicker
+                value={new Date(`${tanggal}T00:00:00`)}
+                mode="date"
+                display="default"
+                accentColor="#1E257F"
+                textColor="#1E257F"
+                onChange={(event, selectedDate) => {
+                  setShowManualDatePicker(false);
+                  if (event.type === 'set' && selectedDate) {
+                    setTanggal(getLocalDate(selectedDate));
+                  }
+                }}
+              />
+            )}
+          </View>
+        )}
+
+        {/* ================= TAB 3: REKAP DATA ================= */}
+        {currentTab === 'rekap' && (
+          <ScrollView
+            style={styles.flexOne}
+            contentContainerStyle={[styles.listContainer, { paddingBottom: bottomSafePad }]}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={
+              <RefreshControl
+                refreshing={pullRefreshing}
+                onRefresh={onPullRefresh}
+                colors={['#1E257F']}
+                tintColor="#1E257F"
+              />
+            }
+          >
+            {/* Kartu Filter Rekap */}
+            <View style={styles.whiteCard}>
+              <View style={styles.cardRowBetween}>
+                <View style={styles.rowCenterGap}>
+                  <PieChart color="#1E257F" size={18} />
+                  <Text style={styles.cardHeading}>Filter Rekap Kehadiran</Text>
+                </View>
+                <TouchableOpacity
+                  onPress={fetchRekapData}
+                  disabled={isRekapLoading}
+                  style={styles.secondaryPillBtn}
                   activeOpacity={0.8}
                 >
-                  <SwitchCamera size={18} color="#FFFFFF" />
-                </TouchableOpacity>
-
-                {/* Dark Masking */}
-                <View style={styles.maskRow} pointerEvents="none">
-                  <View style={styles.maskSide} />
-                </View>
-                <View style={styles.maskCenterRow} pointerEvents="none">
-                  <View style={styles.maskSide} />
-                  <View style={styles.transparentHole}>
-                    {/* Corner Brackets */}
-                    <View style={[styles.corner, styles.cornerTL]} />
-                    <View style={[styles.corner, styles.cornerTR]} />
-                    <View style={[styles.corner, styles.cornerBL]} />
-                    <View style={[styles.corner, styles.cornerBR]} />
-
-                    {/* Animated Scanning Line */}
-                    {!isProcessing && (
-                      <Animatable.View
-                        animation={{
-                          0: { translateY: 0 },
-                          0.5: { translateY: 220 },
-                          1: { translateY: 0 }
-                        }}
-                        iterationCount="infinite"
-                        duration={3000}
-                        easing="linear"
-                        style={styles.scanLaser}
-                      />
-                    )}
-                  </View>
-                  <View style={styles.maskSide} />
-                </View>
-                <View style={styles.maskRow} pointerEvents="none">
-                  <View style={styles.maskSide} />
-                </View>
-              </View>
-            </View>
-          )}
-
-          {/* Placeholder Status Siap Memindai */}
-          <View style={styles.resultPlaceholder}>
-            <QrCode size={18} color="#1E257F" style={{ marginRight: 8 }} />
-            <Text style={styles.resultPlaceholderText}>Kamera Aktif • Siap memindai kartu QR siswa</Text>
-          </View>
-
-          <View style={{ height: 40 }} />
-        </ScrollView>
-      )}
-
-      {/* TAB MANUAL */}
-      {currentTab === 'manual' && (
-        <View style={styles.contentManual}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.kelasSelector}>
-            {availableKelas.map(k => (
-              <TouchableOpacity key={k} style={[styles.chip, manualKelas === k && styles.chipActive]} onPress={() => setManualKelas(k)}>
-                <Text style={[styles.chipText, manualKelas === k && styles.chipTextActive]}>Kelas {k}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-
-          {isManualLoading ? (
-            <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
-          ) : (
-            <>
-              <View style={styles.bulkActionBox}>
-                <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-                  {['Sakit', 'Izin', 'Dispensasi', 'Alfa', 'Bolos'].map(s => (
-                    <TouchableOpacity key={s} style={[styles.chipStatus, manualStatus === s && styles.chipStatusActive]} onPress={() => setManualStatus(s)}>
-                      <Text style={[styles.chipStatusText, manualStatus === s && styles.chipStatusTextActive]}>{s}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-                <TextInput style={styles.inputField} placeholder="Keterangan opsional..." value={manualAlasan} onChangeText={setManualAlasan} />
-                <TouchableOpacity style={styles.btnPrimary} onPress={submitBulkManual} disabled={isProcessing}>
-                  {isProcessing ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnPrimaryText}>Simpan {selectedSiswaIds.length} Siswa</Text>}
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={{ flex: 1 }} contentContainerStyle={styles.siswaList}>
-                <TouchableOpacity style={styles.selectAllBtn} onPress={() => {
-                  if (selectedSiswaIds.length === filteredSiswa.length && filteredSiswa.length > 0) setSelectedSiswaIds([]);
-                  else setSelectedSiswaIds(filteredSiswa.map(s => s.nipd));
-                }}>
-                  <CheckCircle color={selectedSiswaIds.length === filteredSiswa.length && filteredSiswa.length > 0 ? '#10b981' : '#9ca3af'} size={20} />
-                  <Text style={{ marginLeft: 8, fontWeight: 'bold', color: '#4b5563' }}>Pilih Semua</Text>
-                </TouchableOpacity>
-
-                {filteredSiswa.map(s => (
-                  <TouchableOpacity key={s.nipd} style={styles.siswaCard} onPress={() => {
-                    if (selectedSiswaIds.includes(s.nipd)) setSelectedSiswaIds(selectedSiswaIds.filter(id => id !== s.nipd));
-                    else setSelectedSiswaIds([...selectedSiswaIds, s.nipd]);
-                  }}>
-                    <View style={[styles.checkbox, selectedSiswaIds.includes(s.nipd) && styles.checkboxActive]}>
-                      {selectedSiswaIds.includes(s.nipd) && <CheckCircle color="#fff" size={16} />}
-                    </View>
-                    <View>
-                      <Text style={styles.siswaName}>{s.nama}</Text>
-                      <Text style={styles.siswaSub}>{s.nipd}</Text>
-                    </View>
-                  </TouchableOpacity>
-                ))}
-                {filteredSiswa.length === 0 && <Text style={{ textAlign: 'center', marginTop: 20, color: '#9ca3af' }}>Semua siswa di kelas ini sudah diabsen hari ini.</Text>}
-              </ScrollView>
-            </>
-          )}
-
-          <TouchableOpacity style={[styles.fab, { left: 24, right: 'auto', bottom: 100, backgroundColor: '#1E257F' }]} onPress={() => setShowManualDatePicker(true)}>
-            <Calendar color="#FFFFFF" size={28} />
-          </TouchableOpacity>
-          {showManualDatePicker && (
-            <DateTimePicker
-              value={new Date(tanggal)}
-              mode="date"
-              display="default"
-              accentColor="#1E257F"
-              textColor="#1E257F"
-              onChange={(event, selectedDate) => {
-                setShowManualDatePicker(false);
-                if (event.type === 'set' && selectedDate) {
-                  setTanggal(getLocalDate(selectedDate));
-                }
-              }}
-            />
-          )}
-        </View>
-      )}
-
-      {/* TAB REKAP */}
-      {currentTab === 'rekap' && (
-        <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.contentRekapScroll} contentContainerStyle={{ paddingBottom: 60 }}>
-          <View style={styles.rekapHeaderCard}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <PieChart color="#2a2c87" size={20} />
-                <Text style={styles.rekapHeaderTitle}>Rekap & Analisis Kehadiran</Text>
-              </View>
-              <TouchableOpacity onPress={fetchRekapData} disabled={isRekapLoading} style={styles.refreshBtnSmall}>
-                <Text style={styles.refreshBtnSmallText}>{isRekapLoading ? 'Memuat...' : 'Segarkan'}</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Mode Filter Toggle: Harian | Mingguan | Bulanan | Semester */}
-            <View style={styles.rekapModeContainer}>
-              {(['harian', 'mingguan', 'bulanan', 'semester'] as const).map((mode) => (
-                <TouchableOpacity
-                  key={mode}
-                  style={[styles.rekapModeBtn, rekapFilterMode === mode && styles.rekapModeBtnActive]}
-                  onPress={() => setRekapFilterMode(mode)}
-                >
-                  <Text style={[styles.rekapModeBtnText, rekapFilterMode === mode && styles.rekapModeBtnTextActive]}>
-                    {mode === 'harian' ? 'Harian' : mode === 'mingguan' ? 'Mingguan' : mode === 'bulanan' ? 'Bulanan' : 'Semester'}
+                  <RefreshCw size={12} color="#1E257F" />
+                  <Text style={styles.secondaryPillText}>
+                    {isRekapLoading ? 'Memuat...' : 'Segarkan'}
                   </Text>
                 </TouchableOpacity>
-              ))}
-            </View>
+              </View>
 
-            {/* Sub Controls Tanggal / Periode Sesuai Mode */}
-            <View style={{ marginTop: 12 }}>
+              <View style={styles.segmentTrack}>
+                {REKAP_MODES.map((mode) => {
+                  const active = rekapFilterMode === mode.id;
+                  return (
+                    <TouchableOpacity
+                      key={mode.id}
+                      style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+                      onPress={() => setRekapFilterMode(mode.id)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                        {mode.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
               {rekapFilterMode === 'harian' && (
-                <View>
-                  <CustomDatePicker
-                    value={rekapTanggal}
-                    onChange={(d) => setRekapTanggal(d)}
-                  />
-                </View>
+                <CustomDatePicker value={rekapTanggal} onChange={(d) => setRekapTanggal(d)} />
               )}
 
               {rekapFilterMode === 'mingguan' && (
                 <View style={styles.navigatorRow}>
                   <TouchableOpacity
-                    onPress={() => setRekapWeekOffset(prev => prev - 1)}
+                    onPress={() => setRekapWeekOffset((prev) => prev - 1)}
                     style={styles.navArrowBtn}
+                    hitSlop={6}
                   >
-                    <ChevronLeft size={18} color="#4b5563" />
+                    <ChevronLeft size={18} color="#1E257F" />
                   </TouchableOpacity>
                   <View style={styles.navLabelContainer}>
-                    <CalendarDays size={15} color="#2a2c87" />
-                    <Text style={styles.navLabelText}>{formatWeekRangeLabel(rekapWeekOffset)}</Text>
+                    <CalendarDays size={14} color="#1E257F" />
+                    <Text style={styles.navLabelText}>
+                      {formatWeekRangeLabel(rekapWeekOffset)}
+                    </Text>
                   </View>
                   <TouchableOpacity
-                    onPress={() => setRekapWeekOffset(prev => prev + 1)}
+                    onPress={() => setRekapWeekOffset((prev) => prev + 1)}
                     style={styles.navArrowBtn}
+                    hitSlop={6}
                   >
-                    <ChevronRight size={18} color="#4b5563" />
+                    <ChevronRight size={18} color="#1E257F" />
                   </TouchableOpacity>
                   {rekapWeekOffset !== 0 && (
-                    <TouchableOpacity onPress={() => setRekapWeekOffset(0)} style={styles.resetNavBtn}>
+                    <TouchableOpacity
+                      onPress={() => setRekapWeekOffset(0)}
+                      style={styles.resetNavBtn}
+                    >
                       <Text style={styles.resetNavBtnText}>Pekan Ini</Text>
                     </TouchableOpacity>
                   )}
@@ -1372,15 +2163,20 @@ export default function PresensiSiswa() {
               )}
 
               {rekapFilterMode === 'bulanan' && (
-                <View style={{ flexDirection: 'row', gap: 8 }}>
+                <View style={styles.twoColRow}>
                   <View style={[styles.pickerWrapper, { flex: 2 }]}>
                     <Picker
                       selectedValue={rekapBulan}
                       onValueChange={(val) => setRekapBulan(Number(val))}
-                      style={{ color: '#1f2937' }}
+                      style={{ color: '#1A1818' }}
                     >
-                      {bulanNamaList.map((bln, idx) => (
-                        <Picker.Item key={idx + 1} label={bln} value={idx + 1} style={{ fontSize: 13 }} />
+                      {BULAN_NAMA_LIST.map((bln, idx) => (
+                        <Picker.Item
+                          key={idx + 1}
+                          label={bln}
+                          value={idx + 1}
+                          style={{ fontSize: 13 }}
+                        />
                       ))}
                     </Picker>
                   </View>
@@ -1388,9 +2184,9 @@ export default function PresensiSiswa() {
                     <Picker
                       selectedValue={rekapTahun}
                       onValueChange={(val) => setRekapTahun(Number(val))}
-                      style={{ color: '#1f2937' }}
+                      style={{ color: '#1A1818' }}
                     >
-                      {[2024, 2025, 2026, 2027].map(y => (
+                      {yearOptions.map((y) => (
                         <Picker.Item key={y} label={String(y)} value={y} style={{ fontSize: 13 }} />
                       ))}
                     </Picker>
@@ -1399,550 +2195,726 @@ export default function PresensiSiswa() {
               )}
 
               {rekapFilterMode === 'semester' && (
-                <View style={styles.semesterInfoCard}>
-                  <FileText size={16} color="#2a2c87" />
-                  <Text style={styles.semesterInfoText}>
-                    Semester Aktif: {new Date().getMonth() >= 6 ? 'Semester Ganjil (Jul - Des)' : 'Semester Genap (Jan - Jun)'}
-                  </Text>
+                <View style={styles.twoColRow}>
+                  <View style={[styles.pickerWrapper, { flex: 1.4 }]}>
+                    <Picker
+                      selectedValue={rekapSemester}
+                      onValueChange={(val) => setRekapSemester(val as 'ganjil' | 'genap')}
+                      style={{ color: '#1A1818' }}
+                    >
+                      <Picker.Item label="Ganjil (Jul - Des)" value="ganjil" style={{ fontSize: 13 }} />
+                      <Picker.Item label="Genap (Jan - Jun)" value="genap" style={{ fontSize: 13 }} />
+                    </Picker>
+                  </View>
+                  <View style={[styles.pickerWrapper, { flex: 1 }]}>
+                    <Picker
+                      selectedValue={rekapTahunSemester}
+                      onValueChange={(val) => setRekapTahunSemester(Number(val))}
+                      style={{ color: '#1A1818' }}
+                    >
+                      {yearOptions.map((y) => (
+                        <Picker.Item
+                          key={y}
+                          label={rekapSemester === 'ganjil' ? `${y}/${y + 1}` : `${y - 1}/${y}`}
+                          value={y}
+                          style={{ fontSize: 13 }}
+                        />
+                      ))}
+                    </Picker>
+                  </View>
                 </View>
               )}
-            </View>
 
-            {/* Filter Kelas & Status */}
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-              <View style={[styles.pickerWrapper, { flex: 1 }]}>
-                <Picker
-                  selectedValue={rekapFilterKelas}
-                  onValueChange={(v) => setRekapFilterKelas(v)}
-                  style={{ color: '#1f2937' }}
-                >
-                  <Picker.Item label="Semua Kelas" value="Semua" style={{ fontSize: 13 }} />
-                  {classOptions.map(k => (
-                    <Picker.Item key={k} label={`Kelas ${k}`} value={k} style={{ fontSize: 13 }} />
-                  ))}
-                </Picker>
-              </View>
-
-              <View style={[styles.pickerWrapper, { flex: 1 }]}>
-                <Picker
-                  selectedValue={rekapFilterStatus}
-                  onValueChange={(v) => setRekapFilterStatus(v)}
-                  style={{ color: '#1f2937' }}
-                >
-                  <Picker.Item label="Semua Status" value="Semua" style={{ fontSize: 13 }} />
-                  <Picker.Item label="Hadir" value="Hadir" style={{ fontSize: 13 }} />
-                  <Picker.Item label="Dispensasi" value="Dispensasi" style={{ fontSize: 13 }} />
-                  <Picker.Item label="Terlambat" value="Terlambat" style={{ fontSize: 13 }} />
-                  <Picker.Item label="Bolos / Alfa" value="Bolos" style={{ fontSize: 13 }} />
-                  <Picker.Item label="Izin / Sakit" value="Izin" style={{ fontSize: 13 }} />
-                </Picker>
-              </View>
-            </View>
-
-            {/* Search Input */}
-            <View style={styles.searchBar}>
-              <Search size={16} color="#9ca3af" />
-              <TextInput
-                style={styles.searchInput}
-                placeholder="Cari nama atau NIPD siswa..."
-                value={rekapSearch}
-                onChangeText={setRekapSearch}
-              />
-              {rekapSearch ? (
-                <TouchableOpacity onPress={() => setRekapSearch('')}>
-                  <X size={16} color="#9ca3af" />
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          </View>
-
-          {/* 5 Stat KPI Boxes (Termasuk Dispensasi) */}
-          <View style={styles.statsGrid}>
-            <View style={[styles.statBox, { backgroundColor: '#ecfdf5', borderColor: '#d1fae5' }]}>
-              <View>
-                <Text style={[styles.statLabel, { color: '#059669' }]}>HADIR</Text>
-                <Text style={styles.statValue}>{rHadir}</Text>
-              </View>
-              <CheckCircle size={26} color="#10b981" />
-            </View>
-            <View style={[styles.statBox, { backgroundColor: '#f0f9ff', borderColor: '#bae6fd' }]}>
-              <View>
-                <Text style={[styles.statLabel, { color: '#0284c7' }]}>DISPENSASI</Text>
-                <Text style={styles.statValue}>{rDispensasi}</Text>
-              </View>
-              <Award size={26} color="#0284c7" />
-            </View>
-            <View style={[styles.statBox, { backgroundColor: '#fff7ed', borderColor: '#ffedd5' }]}>
-              <View>
-                <Text style={[styles.statLabel, { color: '#ea580c' }]}>IZIN/SAKIT</Text>
-                <Text style={styles.statValue}>{rIzin}</Text>
-              </View>
-              <AlertCircle size={26} color="#f97316" />
-            </View>
-            <View style={[styles.statBox, { backgroundColor: '#fefce8', borderColor: '#fef08a' }]}>
-              <View>
-                <Text style={[styles.statLabel, { color: '#ca8a04' }]}>TERLAMBAT</Text>
-                <Text style={styles.statValue}>{rTerlambat}</Text>
-              </View>
-              <Clock size={26} color="#eab308" />
-            </View>
-            <View style={[styles.statBox, { backgroundColor: '#fef2f2', borderColor: '#fee2e2' }]}>
-              <View>
-                <Text style={[styles.statLabel, { color: '#dc2626' }]}>BOLOS/ALFA</Text>
-                <Text style={styles.statValue}>{rBolos}</Text>
-              </View>
-              <XCircle size={26} color="#ef4444" />
-            </View>
-          </View>
-
-          {/* List of Rekap Presensi */}
-          <View style={styles.rekapListContainer}>
-            {isRekapLoading ? (
-              <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 24 }} />
-            ) : filteredRekapData.length === 0 ? (
-              <View style={styles.emptyBox}>
-                <Text style={styles.emptyText}>Tidak ada data presensi pada filter ini.</Text>
-              </View>
-            ) : (
-              filteredRekapData.map(d => {
-                const st = d.status || '';
-                const isHadir = st.includes('Hadir');
-                const isTelat = st.includes('Terlambat');
-                const isBolosAlfa = st.includes('Bolos') || st === 'Alfa';
-
-                return (
-                  <View key={d.id} style={styles.rekapCard}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.rekapName}>{d.nama}</Text>
-                      <Text style={styles.rekapSub}>
-                        Kelas {d.kelas} • NIPD: {d.nipd || '-'}
-                      </Text>
-                      <Text style={styles.rekapDate}>
-                        Tanggal: {d.tanggal}
-                      </Text>
-                    </View>
-                    <View style={{ alignItems: 'flex-end', justifyContent: 'center' }}>
-                      <View style={[
-                        styles.statusPill,
-                        isHadir ? { backgroundColor: '#ecfdf5', borderColor: '#a7f3d0' } :
-                          isTelat ? { backgroundColor: '#fef9c3', borderColor: '#fde047' } :
-                            isBolosAlfa ? { backgroundColor: '#fef2f2', borderColor: '#fecaca' } :
-                              { backgroundColor: '#fff7ed', borderColor: '#fed7aa' }
-                      ]}>
-                        <Text style={[
-                          styles.statusPillText,
-                          isHadir ? { color: '#059669' } :
-                            isTelat ? { color: '#ca8a04' } :
-                              isBolosAlfa ? { color: '#dc2626' } :
-                                { color: '#ea580c' }
-                        ]}>
-                          {d.status}
-                        </Text>
-                      </View>
-                      <Text style={styles.timeSubText}>
-                        {d.waktu_masuk ? `${d.waktu_masuk.substring(0, 5)}` : '-'} / {d.waktu_pulang ? `${d.waktu_pulang.substring(0, 5)}` : '-'}
-                      </Text>
-                      {d.alasan && d.alasan !== '-' ? (
-                        <Text style={styles.alasanSubText}>{d.alasan}</Text>
-                      ) : null}
-                    </View>
-                  </View>
-                );
-              })
-            )}
-          </View>
-        </ScrollView>
-      )}
-
-      {/* TAB PERINGATAN */}
-      {currentTab === 'peringatan' && (
-        <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.contentRekapScroll} contentContainerStyle={{ paddingBottom: 60 }}>
-          {/* Header Banner */}
-          <View style={styles.warningBanner}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-              <ShieldAlert size={16} color="#fff" />
-              <Text style={styles.warningBannerBadge}>SISTEM MONITORING KEDISIPLINAN</Text>
-            </View>
-            <Text style={styles.warningBannerTitle}>Peringatan Disiplin Siswa</Text>
-            <Text style={styles.warningBannerDesc}>
-              Siswa melanggar ≥ 3x dlm seminggu / 7 hari atau ≥ 6x dlm sebulan / 30 hari (Alfa, Bolos, Terlambat) terjaring otomatis.
-            </Text>
-            <TouchableOpacity onPress={fetchPeringatanData} disabled={isPeringatanLoading} style={styles.warningBannerBtn}>
-              <Text style={styles.warningBannerBtnText}>{isPeringatanLoading ? 'Memproses...' : 'Segarkan Evaluasi'}</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* 6 KPI Stat Cards */}
-          <View style={styles.statsGrid}>
-            <View style={[styles.statBox, { backgroundColor: '#fef2f2', borderColor: '#fee2e2' }]}>
-              <View>
-                <Text style={[styles.statLabel, { color: '#dc2626' }]}>TOTAL SISWA</Text>
-                <Text style={styles.statValue}>{warningSummary.totalSiswa}</Text>
-              </View>
-              <ShieldAlert size={28} color="#ef4444" />
-            </View>
-            <View style={[styles.statBox, { backgroundColor: '#fffbeb', borderColor: '#fef3c7' }]}>
-              <View>
-                <Text style={[styles.statLabel, { color: '#d97706' }]}>7 HARI (≥3x)</Text>
-                <Text style={styles.statValue}>{warningSummary.count7Days}</Text>
-              </View>
-              <AlertTriangle size={28} color="#f59e0b" />
-            </View>
-            <View style={[styles.statBox, { backgroundColor: '#fefce8', borderColor: '#fef08a' }]}>
-              <View>
-                <Text style={[styles.statLabel, { color: '#ca8a04' }]}>MINGGUAN (≥3x)</Text>
-                <Text style={styles.statValue}>{warningSummary.mingguanCount}</Text>
-              </View>
-              <AlertTriangle size={28} color="#eab308" />
-            </View>
-            <View style={[styles.statBox, { backgroundColor: '#fff1f2', borderColor: '#ffe4e6' }]}>
-              <View>
-                <Text style={[styles.statLabel, { color: '#e11d48' }]}>30 HARI (≥6x)</Text>
-                <Text style={styles.statValue}>{warningSummary.count30Days}</Text>
-              </View>
-              <AlertCircle size={28} color="#f43f5e" />
-            </View>
-            <View style={[styles.statBox, { backgroundColor: '#faf5ff', borderColor: '#f3e8ff' }]}>
-              <View>
-                <Text style={[styles.statLabel, { color: '#9333ea' }]}>BULANAN (≥6x)</Text>
-                <Text style={styles.statValue}>{warningSummary.bulananCount}</Text>
-              </View>
-              <AlertCircle size={28} color="#a855f7" />
-            </View>
-            <View style={[styles.statBox, { backgroundColor: '#eef2ff', borderColor: '#e0e7ff' }]}>
-              <View>
-                <Text style={[styles.statLabel, { color: '#4f46e5' }]}>TOTAL KASUS</Text>
-                <Text style={styles.statValue}>{warningSummary.totalKasus}</Text>
-              </View>
-              <PieChart size={28} color="#6366f1" />
-            </View>
-          </View>
-
-          {/* Filter Toolbar Card */}
-          <View style={styles.rekapHeaderCard}>
-            <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#374151', marginBottom: 8 }}>Filter Periode Peringatan:</Text>
-
-            {/* Filter Mode Chips */}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 4 }}>
-              {[
-                { id: 'semua', label: 'Semua' },
-                { id: '7_hari', label: '7 Hari (≥3x)' },
-                { id: 'mingguan', label: 'Mingguan (≥3x)' },
-                { id: '30_hari', label: '30 Hari (≥6x)' },
-                { id: 'bulanan', label: 'Bulanan (≥6x)' }
-              ].map(tab => (
-                <TouchableOpacity
-                  key={tab.id}
-                  style={[styles.chipPeringatan, peringatanFilterMode === tab.id && styles.chipPeringatanActive]}
-                  onPress={() => setPeringatanFilterMode(tab.id as any)}
-                >
-                  <Text style={[styles.chipPeringatanText, peringatanFilterMode === tab.id && styles.chipPeringatanTextActive]}>
-                    {tab.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-
-            {/* Dynamic Period Navigator */}
-            {peringatanFilterMode === '7_hari' && (
-              <View style={styles.rollingInfoBadge}>
-                <Calendar size={14} color="#d97706" />
-                <Text style={styles.rollingInfoText}>Rolling 7 Hari Terakhir s.d. Hari Ini (Batas ≥ 3 kali)</Text>
-              </View>
-            )}
-
-            {peringatanFilterMode === '30_hari' && (
-              <View style={[styles.rollingInfoBadge, { backgroundColor: '#ffe4e6', borderColor: '#fecdd3' }]}>
-                <Calendar size={14} color="#e11d48" />
-                <Text style={[styles.rollingInfoText, { color: '#9f1239' }]}>Rolling 30 Hari Terakhir s.d. Hari Ini (Batas ≥ 6 kali)</Text>
-              </View>
-            )}
-
-            {peringatanFilterMode === 'mingguan' && (
-              <View style={[styles.navigatorRow, { marginTop: 10 }]}>
-                <TouchableOpacity
-                  onPress={() => setPeringatanWeekOffset(prev => prev - 1)}
-                  style={styles.navArrowBtn}
-                >
-                  <ChevronLeft size={18} color="#4b5563" />
-                </TouchableOpacity>
-                <View style={styles.navLabelContainer}>
-                  <CalendarDays size={15} color="#d97706" />
-                  <Text style={[styles.navLabelText, { color: '#92400e' }]}>{formatWeekRangeLabel(peringatanWeekOffset)}</Text>
+              <View style={styles.twoColRow}>
+                <View style={[styles.pickerWrapper, styles.flexOne]}>
+                  <Picker
+                    selectedValue={rekapFilterKelas}
+                    onValueChange={(v) => setRekapFilterKelas(v)}
+                    style={{ color: '#1A1818' }}
+                  >
+                    <Picker.Item label="Semua Kelas" value="Semua" style={{ fontSize: 13 }} />
+                    {classOptions.map((k) => (
+                      <Picker.Item
+                        key={k}
+                        label={`Kelas ${k}`}
+                        value={k}
+                        style={{ fontSize: 13 }}
+                      />
+                    ))}
+                  </Picker>
                 </View>
-                <TouchableOpacity
-                  onPress={() => setPeringatanWeekOffset(prev => prev + 1)}
-                  style={styles.navArrowBtn}
-                >
-                  <ChevronRight size={18} color="#4b5563" />
-                </TouchableOpacity>
-                {peringatanWeekOffset !== 0 && (
-                  <TouchableOpacity onPress={() => setPeringatanWeekOffset(0)} style={styles.resetNavBtn}>
-                    <Text style={styles.resetNavBtnText}>Pekan Ini</Text>
+
+                <View style={[styles.pickerWrapper, styles.flexOne]}>
+                  <Picker
+                    selectedValue={rekapFilterStatus}
+                    onValueChange={(v) => setRekapFilterStatus(v)}
+                    style={{ color: '#1A1818' }}
+                  >
+                    <Picker.Item label="Semua Status" value="Semua" style={{ fontSize: 13 }} />
+                    {STATUS_OPTIONS_7.map((st) => (
+                      <Picker.Item key={st} label={st} value={st} style={{ fontSize: 13 }} />
+                    ))}
+                  </Picker>
+                </View>
+              </View>
+
+              <View style={styles.searchBar}>
+                <Search size={16} color="#94A3B8" />
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="Cari nama atau NIPD siswa..."
+                  placeholderTextColor="#94A3B8"
+                  value={rekapSearch}
+                  onChangeText={setRekapSearch}
+                />
+                {rekapSearch ? (
+                  <TouchableOpacity onPress={() => setRekapSearch('')} hitSlop={8}>
+                    <X size={16} color="#64748B" />
                   </TouchableOpacity>
+                ) : null}
+              </View>
+
+              <TouchableOpacity
+                onPress={handleExportRekapExcel}
+                disabled={isExportingExcel}
+                style={[styles.exportExcelBtn, isExportingExcel && styles.exportExcelBtnDisabled]}
+                activeOpacity={0.85}
+              >
+                {isExportingExcel ? (
+                  <View style={styles.rowCenterGap}>
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                    <Text style={styles.exportExcelBtnText}>Menyiapkan Excel...</Text>
+                  </View>
+                ) : (
+                  <View style={styles.rowCenterGap}>
+                    <FileSpreadsheet size={16} color="#FFFFFF" />
+                    <Text style={styles.exportExcelBtnText}>Ekspor Excel Rekap Presensi</Text>
+                  </View>
                 )}
-              </View>
-            )}
-
-            {peringatanFilterMode === 'bulanan' && (
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-                <View style={[styles.pickerWrapper, { flex: 2 }]}>
-                  <Picker
-                    selectedValue={peringatanBulan}
-                    onValueChange={(val) => setPeringatanBulan(Number(val))}
-                    style={{ color: '#1f2937' }}
-                  >
-                    {bulanNamaList.map((bln, idx) => (
-                      <Picker.Item key={idx + 1} label={bln} value={idx + 1} style={{ fontSize: 13 }} />
-                    ))}
-                  </Picker>
-                </View>
-                <View style={[styles.pickerWrapper, { flex: 1 }]}>
-                  <Picker
-                    selectedValue={peringatanTahun}
-                    onValueChange={(val) => setPeringatanTahun(Number(val))}
-                    style={{ color: '#1f2937' }}
-                  >
-                    {[2024, 2025, 2026, 2027].map(y => (
-                      <Picker.Item key={y} label={String(y)} value={y} style={{ fontSize: 13 }} />
-                    ))}
-                  </Picker>
-                </View>
-              </View>
-            )}
-
-            {/* Filter Kelas */}
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-              <View style={[styles.pickerWrapper, { flex: 1 }]}>
-                <Picker
-                  selectedValue={peringatanFilterKelas}
-                  onValueChange={(v) => setPeringatanFilterKelas(v)}
-                  style={{ color: '#1f2937' }}
-                >
-                  <Picker.Item label="Semua Kelas" value="Semua" style={{ fontSize: 13 }} />
-                  {classOptions.map(k => (
-                    <Picker.Item key={k} label={`Kelas ${k}`} value={k} style={{ fontSize: 13 }} />
-                  ))}
-                </Picker>
-              </View>
-            </View>
-
-            {/* Search Bar */}
-            <View style={styles.searchBar}>
-              <Search size={16} color="#9ca3af" />
-              <TextInput
-                style={styles.searchInput}
-                placeholder="Cari siswa terperingatkan..."
-                value={peringatanSearch}
-                onChangeText={setPeringatanSearch}
-              />
-              {peringatanSearch ? (
-                <TouchableOpacity onPress={() => setPeringatanSearch('')}>
-                  <X size={16} color="#9ca3af" />
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          </View>
-
-          {/* List of Violators */}
-          <View style={styles.rekapListContainer}>
-            {isPeringatanLoading ? (
-              <ActivityIndicator size="large" color="#dc2626" style={{ marginTop: 24 }} />
-            ) : filteredPeringatanData.length === 0 ? (
-              <View style={styles.emptyBox}>
-                <CheckCircle size={42} color="#10b981" />
-                <Text style={[styles.emptyText, { fontWeight: 'bold', color: '#1f2937', marginTop: 8 }]}>Tidak Ada Pelanggaran Disiplin</Text>
-                <Text style={{ fontSize: 12, color: '#6b7280', textAlign: 'center', marginTop: 4 }}>
-                  Tidak ada siswa yang mencapai ambang batas pelanggaran pada filter ini.
-                </Text>
-              </View>
-            ) : (
-              filteredPeringatanData.map((d) => (
-                <View key={d.nipd} style={styles.violatorCard}>
-                  {/* Top Row: Name & Level Badge */}
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.violatorName}>{d.nama}</Text>
-                      <Text style={styles.violatorSub}>Kelas {d.kelas} • NIPD: {d.nipd}</Text>
-                      {d.wa_ortu ? (
-                        <Text style={styles.violatorWa}>WA: {d.wa_ortu}</Text>
-                      ) : (
-                        <Text style={[styles.violatorWa, { color: '#9ca3af', fontStyle: 'italic' }]}>Tanpa No WA</Text>
-                      )}
-                    </View>
-                    <View style={styles.spLevelBadge}>
-                      <Text style={styles.spLevelBadgeText}>{d.levelPeringatan}</Text>
-                    </View>
-                  </View>
-
-                  {/* Threshold Indicators */}
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginVertical: 8 }}>
-                    {d.is7Days && (
-                      <View style={[styles.triggerPill, { backgroundColor: '#fef3c7', borderColor: '#fde68a' }]}>
-                        <Text style={[styles.triggerPillText, { color: '#b45309' }]}>7 Hari: {d.count7Days}x</Text>
-                      </View>
-                    )}
-                    {d.isMingguan && (
-                      <View style={[styles.triggerPill, { backgroundColor: '#fef9c3', borderColor: '#fef08a' }]}>
-                        <Text style={[styles.triggerPillText, { color: '#a16207' }]}>Mingguan: {d.countMinggu}x</Text>
-                      </View>
-                    )}
-                    {d.is30Days && (
-                      <View style={[styles.triggerPill, { backgroundColor: '#ffe4e6', borderColor: '#fecdd3' }]}>
-                        <Text style={[styles.triggerPillText, { color: '#be123c' }]}>30 Hari: {d.count30Days}x</Text>
-                      </View>
-                    )}
-                    {d.isBulanan && (
-                      <View style={[styles.triggerPill, { backgroundColor: '#f3e8ff', borderColor: '#e9d5ff' }]}>
-                        <Text style={[styles.triggerPillText, { color: '#7e22ce' }]}>Bulanan: {d.countBulan}x</Text>
-                      </View>
-                    )}
-                  </View>
-
-                  {/* Violation Count Row */}
-                  <View style={styles.violationCountsRow}>
-                    <View style={[styles.miniBadge, { backgroundColor: '#fefce8', borderColor: '#fef08a' }]}>
-                      <Text style={[styles.miniBadgeText, { color: '#a16207' }]}>Telat: {d.jmlTerlambat}</Text>
-                    </View>
-                    <View style={[styles.miniBadge, { backgroundColor: '#fff7ed', borderColor: '#ffedd5' }]}>
-                      <Text style={[styles.miniBadgeText, { color: '#c2410c' }]}>Bolos: {d.jmlBolos}</Text>
-                    </View>
-                    <View style={[styles.miniBadge, { backgroundColor: '#fef2f2', borderColor: '#fee2e2' }]}>
-                      <Text style={[styles.miniBadgeText, { color: '#b91c1c' }]}>Alfa: {d.jmlAlfa}</Text>
-                    </View>
-                    <View style={[styles.miniBadge, { backgroundColor: '#f3f4f6', borderColor: '#e5e7eb', marginLeft: 'auto' }]}>
-                      <Text style={[styles.miniBadgeText, { color: '#374151', fontWeight: 'bold' }]}>Total: {d.totalPelanggaran}x</Text>
-                    </View>
-                  </View>
-
-                  {/* Action Buttons Row */}
-                  <View style={styles.violatorActionRow}>
-                    <TouchableOpacity
-                      onPress={() => setSelectedViolator(d)}
-                      style={styles.actionBtnGray}
-                    >
-                      <Eye size={14} color="#374151" />
-                      <Text style={styles.actionBtnGrayText}>Log</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      onPress={() => handleCetakSuratPeringatan(d)}
-                      style={styles.actionBtnIndigo}
-                    >
-                      <Printer size={14} color="#4338ca" />
-                      <Text style={styles.actionBtnIndigoText}>Surat</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      onPress={() => sendSPWA(d)}
-                      style={styles.actionBtnGreen}
-                    >
-                      <Send size={14} color="#fff" />
-                      <Text style={styles.actionBtnGreenText}>Kirim SP</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ))
-            )}
-          </View>
-        </ScrollView>
-      )}
-
-      {/* MODAL DETAIL LOG PELANGGARAN */}
-      <Modal
-        visible={!!selectedViolator}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSelectedViolator(null)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            {/* Modal Header */}
-            <View style={styles.modalHeader}>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', gap: 6, marginBottom: 2 }}>
-                  <Text style={styles.modalHeaderSubtitle}>LOG PELANGGARAN</Text>
-                  <Text style={[styles.modalHeaderSubtitle, { color: '#fef08a' }]}>KELAS {selectedViolator?.kelas}</Text>
-                </View>
-                <Text style={styles.modalHeaderTitle}>{selectedViolator?.nama}</Text>
-                <Text style={styles.modalHeaderNipd}>
-                  NIPD: {selectedViolator?.nipd} {selectedViolator?.wa_ortu ? `• WA: ${selectedViolator?.wa_ortu}` : ''}
-                </Text>
-              </View>
-              <TouchableOpacity onPress={() => setSelectedViolator(null)} style={styles.modalCloseBtn}>
-                <X size={20} color="#fff" />
               </TouchableOpacity>
             </View>
 
-            {/* Mini Summary Grid */}
-            <View style={styles.modalSummaryGrid}>
-              <View style={[styles.modalSummaryBox, { backgroundColor: '#fefce8' }]}>
-                <Text style={[styles.modalSummaryLabel, { color: '#ca8a04' }]}>TERLAMBAT</Text>
-                <Text style={[styles.modalSummaryValue, { color: '#a16207' }]}>{selectedViolator?.jmlTerlambat || 0}</Text>
+            {/* 7 Kartu KPI Seragam Putih (Grid Adaptif 4+3 — selaras Presensi Saya & Excel) */}
+            <View style={styles.kpiGridWrap}>
+              {(
+                [
+                  [
+                    { key: 'Hadir' as RekapBucket, label: 'HADIR', color: '#047857' },
+                    { key: 'Dispensasi' as RekapBucket, label: 'DISPEN', color: '#1E257F' },
+                    { key: 'Terlambat' as RekapBucket, label: 'TELAT', color: '#92400E' },
+                    { key: 'Sakit' as RekapBucket, label: 'SAKIT', color: '#92400E' },
+                  ],
+                  [
+                    { key: 'Izin' as RekapBucket, label: 'IZIN', color: '#1A1818' },
+                    { key: 'Bolos' as RekapBucket, label: 'BOLOS', color: '#B91C1C' },
+                    { key: 'Alfa' as RekapBucket, label: 'ALFA', color: '#B91C1C' },
+                  ],
+                ] as const
+              ).map((rowItems, rowIdx) => (
+                <View key={rowIdx} style={styles.twoColRow}>
+                  {rowItems.map((item) => (
+                    <TouchableOpacity
+                      key={item.key}
+                      style={[
+                        styles.kpiCard,
+                        rekapFilterStatus === item.key && styles.kpiCardSelected,
+                      ]}
+                      onPress={() =>
+                        setRekapFilterStatus((prev) => (prev === item.key ? 'Semua' : item.key))
+                      }
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.kpiLabel} numberOfLines={1}>
+                        {item.label}
+                      </Text>
+                      <Text style={[styles.kpiValue, { color: item.color }]}>
+                        {rekapCounts[item.key]}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ))}
+            </View>
+
+            {/* Daftar Rekap Presensi (Section Card + Hairline Dividers) */}
+            <View style={styles.sectionCard}>
+              <View style={styles.sectionHeader}>
+                <View style={styles.sectionHeaderLeft}>
+                  <View style={styles.sectionIconBox}>
+                    <FileText size={17} color="#1E257F" />
+                  </View>
+                  <View style={styles.flexOne}>
+                    <Text style={styles.sectionTitle}>Daftar Presensi</Text>
+                    <Text style={styles.sectionSubtitle}>
+                      {filteredRekapData.length} data ditampilkan
+                    </Text>
+                  </View>
+                </View>
+                {(rekapFilterKelas !== 'Semua' ||
+                  rekapFilterStatus !== 'Semua' ||
+                  rekapSearch !== '') && (
+                  <TouchableOpacity
+                    style={styles.secondaryPillBtn}
+                    onPress={() => {
+                      setRekapFilterKelas('Semua');
+                      setRekapFilterStatus('Semua');
+                      setRekapSearch('');
+                    }}
+                  >
+                    <RotateCcw size={12} color="#1E257F" />
+                    <Text style={styles.secondaryPillText}>Reset</Text>
+                  </TouchableOpacity>
+                )}
               </View>
-              <View style={[styles.modalSummaryBox, { backgroundColor: '#fff7ed' }]}>
-                <Text style={[styles.modalSummaryLabel, { color: '#ea580c' }]}>BOLOS</Text>
-                <Text style={[styles.modalSummaryValue, { color: '#c2410c' }]}>{selectedViolator?.jmlBolos || 0}</Text>
+
+              {isRekapLoading && !hasLoadedRekap ? (
+                <View style={styles.skeletonList}>
+                  {[0, 1, 2, 3, 4].map((i) => (
+                    <Animated.View
+                      key={i}
+                      style={[
+                        styles.skeletonRow,
+                        i > 0 && styles.rowDivider,
+                        { opacity: skeletonAnim },
+                      ]}
+                    >
+                      <View style={{ flex: 1, gap: 6 }}>
+                        <View style={[styles.skeletonLine, { width: '60%' }]} />
+                        <View style={[styles.skeletonLine, { width: '42%' }]} />
+                      </View>
+                      <View style={styles.skeletonBadge} />
+                    </Animated.View>
+                  ))}
+                </View>
+              ) : filteredRekapData.length === 0 ? (
+                <View style={styles.emptyBox}>
+                  <FileText size={38} color="#CBD5E1" />
+                  <Text style={styles.emptyTitle}>Tidak Ada Data Presensi</Text>
+                  <Text style={styles.emptyDesc}>
+                    Belum ada catatan presensi pada periode dan filter yang dipilih.
+                  </Text>
+                </View>
+              ) : (
+                <View style={isRekapLoading ? styles.dimmed : undefined}>
+                  {visibleRekapData.map((d, idx) => {
+                    const theme = getRekapStatusTheme(d.status || '');
+                    return (
+                      <View
+                        key={d.id || idx}
+                        style={[styles.rekapRow, idx > 0 && styles.rowDivider]}
+                      >
+                        <View style={styles.flexOne}>
+                          <Text style={styles.rekapName} numberOfLines={1}>
+                            {d.nama}
+                          </Text>
+                          <Text style={styles.rekapSub}>
+                            Kelas {d.kelas} • NIPD: {d.nipd || '-'}
+                          </Text>
+                          <Text style={styles.rekapDate}>{d.tanggal}</Text>
+                        </View>
+                        <View style={styles.rekapRightCol}>
+                          <View
+                            style={[
+                              styles.statusPill,
+                              { backgroundColor: theme.bg, borderColor: theme.border },
+                            ]}
+                          >
+                            <Text style={[styles.statusPillText, { color: theme.text }]}>
+                              {d.status}
+                            </Text>
+                          </View>
+                          <Text style={styles.timeSubText}>
+                            {d.waktu_masuk ? d.waktu_masuk.substring(0, 5) : '-'} /{' '}
+                            {d.waktu_pulang ? d.waktu_pulang.substring(0, 5) : '-'}
+                          </Text>
+                          {d.alasan && d.alasan !== '-' ? (
+                            <Text style={styles.alasanSubText} numberOfLines={1}>
+                              {d.alasan}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </View>
+                    );
+                  })}
+                  {filteredRekapData.length > visibleRekapLimit && (
+                    <View style={styles.loadMoreWrap}>
+                      <TouchableOpacity
+                        style={styles.secondaryPillBtn}
+                        onPress={() => setVisibleRekapLimit((prev) => prev + 60)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.secondaryPillText}>
+                          Tampilkan 60 Berikutnya ({filteredRekapData.length - visibleRekapLimit}{' '}
+                          tersisa)
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </View>
+              )}
+            </View>
+          </ScrollView>
+        )}
+
+        {/* ================= TAB 4: PERINGATAN DISIPLIN ================= */}
+        {currentTab === 'peringatan' && (
+          <ScrollView
+            style={styles.flexOne}
+            contentContainerStyle={[styles.listContainer, { paddingBottom: bottomSafePad }]}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={
+              <RefreshControl
+                refreshing={pullRefreshing}
+                onRefresh={onPullRefresh}
+                colors={['#1E257F']}
+                tintColor="#1E257F"
+              />
+            }
+          >
+            {/* Kartu Info Ambang Pelanggaran (Bersih, Tanpa Banner Neon) */}
+            <View style={styles.alertInfoCard}>
+              <View style={styles.alertInfoHeader}>
+                <View style={styles.alertIconBox}>
+                  <ShieldAlert size={18} color="#B91C1C" />
+                </View>
+                <View style={styles.flexOne}>
+                  <Text style={styles.alertInfoTitle}>Monitoring Ambang Disiplin</Text>
+                  <Text style={styles.alertInfoDesc}>
+                    Otomatis menjaring siswa dengan pelanggaran ≥ 3x (7 hari/pekan) atau ≥ 6x (30
+                    hari/bulan).
+                  </Text>
+                </View>
               </View>
-              <View style={[styles.modalSummaryBox, { backgroundColor: '#fef2f2' }]}>
-                <Text style={[styles.modalSummaryLabel, { color: '#dc2626' }]}>ALFA</Text>
-                <Text style={[styles.modalSummaryValue, { color: '#b91c1c' }]}>{selectedViolator?.jmlAlfa || 0}</Text>
+              <TouchableOpacity
+                onPress={fetchPeringatanData}
+                disabled={isPeringatanLoading}
+                style={styles.alertRefreshBtn}
+                activeOpacity={0.8}
+              >
+                <RefreshCw size={13} color="#B91C1C" />
+                <Text style={styles.alertRefreshBtnText}>
+                  {isPeringatanLoading ? 'Mengevaluasi...' : 'Segarkan Evaluasi'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* 6 Kartu KPI Seragam Putih (Grid 2×3 Rapi) */}
+            <View style={styles.kpiGridWrap}>
+              {[
+                [
+                  { label: 'TOTAL SISWA', value: warningSummary.totalSiswa, color: '#B91C1C' },
+                  { label: '7 HARI (≥3x)', value: warningSummary.count7Days, color: '#92400E' },
+                ],
+                [
+                  { label: 'MINGGUAN (≥3x)', value: warningSummary.mingguanCount, color: '#92400E' },
+                  { label: '30 HARI (≥6x)', value: warningSummary.count30Days, color: '#B91C1C' },
+                ],
+                [
+                  { label: 'BULANAN (≥6x)', value: warningSummary.bulananCount, color: '#B91C1C' },
+                  { label: 'TOTAL KASUS', value: warningSummary.totalKasus, color: '#1E257F' },
+                ],
+              ].map((pair, rowIdx) => (
+                <View key={rowIdx} style={styles.twoColRow}>
+                  {pair.map((card) => (
+                    <View key={card.label} style={styles.kpiCard}>
+                      <Text style={styles.kpiLabel}>{card.label}</Text>
+                      <Text style={[styles.kpiValue, { color: card.color }]}>{card.value}</Text>
+                    </View>
+                  ))}
+                </View>
+              ))}
+            </View>
+
+            {/* Kartu Filter Peringatan */}
+            <View style={styles.whiteCard}>
+              <Text style={styles.fieldLabelNoTop}>Filter Periode Peringatan</Text>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipRow}
+              >
+                {PERINGATAN_MODES.map((tab) => {
+                  const active = peringatanFilterMode === tab.id;
+                  return (
+                    <TouchableOpacity
+                      key={tab.id}
+                      style={[styles.filterChip, active && styles.filterChipActive]}
+                      onPress={() => setPeringatanFilterMode(tab.id)}
+                      activeOpacity={0.8}
+                    >
+                      <Text
+                        style={[styles.filterChipText, active && styles.filterChipTextActive]}
+                      >
+                        {tab.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              {peringatanFilterMode === '7_hari' && (
+                <View style={styles.rollingInfoBadge}>
+                  <Calendar size={14} color="#92400E" />
+                  <Text style={styles.rollingInfoText}>
+                    Rolling 7 Hari Terakhir s.d. Hari Ini (Batas ≥ 3 kali)
+                  </Text>
+                </View>
+              )}
+
+              {peringatanFilterMode === '30_hari' && (
+                <View style={styles.rollingDangerBadge}>
+                  <Calendar size={14} color="#B91C1C" />
+                  <Text style={styles.rollingDangerText}>
+                    Rolling 30 Hari Terakhir s.d. Hari Ini (Batas ≥ 6 kali)
+                  </Text>
+                </View>
+              )}
+
+              {peringatanFilterMode === 'mingguan' && (
+                <View style={styles.navigatorRow}>
+                  <TouchableOpacity
+                    onPress={() => setPeringatanWeekOffset((prev) => prev - 1)}
+                    style={styles.navArrowBtn}
+                    hitSlop={6}
+                  >
+                    <ChevronLeft size={18} color="#1E257F" />
+                  </TouchableOpacity>
+                  <View style={styles.navLabelContainer}>
+                    <CalendarDays size={14} color="#1E257F" />
+                    <Text style={styles.navLabelText}>
+                      {formatWeekRangeLabel(peringatanWeekOffset)}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => setPeringatanWeekOffset((prev) => prev + 1)}
+                    style={styles.navArrowBtn}
+                    hitSlop={6}
+                  >
+                    <ChevronRight size={18} color="#1E257F" />
+                  </TouchableOpacity>
+                  {peringatanWeekOffset !== 0 && (
+                    <TouchableOpacity
+                      onPress={() => setPeringatanWeekOffset(0)}
+                      style={styles.resetNavBtn}
+                    >
+                      <Text style={styles.resetNavBtnText}>Pekan Ini</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
+
+              {peringatanFilterMode === 'bulanan' && (
+                <View style={styles.twoColRow}>
+                  <View style={[styles.pickerWrapper, { flex: 2 }]}>
+                    <Picker
+                      selectedValue={peringatanBulan}
+                      onValueChange={(val) => setPeringatanBulan(Number(val))}
+                      style={{ color: '#1A1818' }}
+                    >
+                      {BULAN_NAMA_LIST.map((bln, idx) => (
+                        <Picker.Item
+                          key={idx + 1}
+                          label={bln}
+                          value={idx + 1}
+                          style={{ fontSize: 13 }}
+                        />
+                      ))}
+                    </Picker>
+                  </View>
+                  <View style={[styles.pickerWrapper, { flex: 1 }]}>
+                    <Picker
+                      selectedValue={peringatanTahun}
+                      onValueChange={(val) => setPeringatanTahun(Number(val))}
+                      style={{ color: '#1A1818' }}
+                    >
+                      {yearOptions.map((y) => (
+                        <Picker.Item key={y} label={String(y)} value={y} style={{ fontSize: 13 }} />
+                      ))}
+                    </Picker>
+                  </View>
+                </View>
+              )}
+
+              <View style={styles.pickerWrapper}>
+                <Picker
+                  selectedValue={peringatanFilterKelas}
+                  onValueChange={(v) => setPeringatanFilterKelas(v)}
+                  style={{ color: '#1A1818' }}
+                >
+                  <Picker.Item label="Semua Kelas" value="Semua" style={{ fontSize: 13 }} />
+                  {classOptions.map((k) => (
+                    <Picker.Item
+                      key={k}
+                      label={`Kelas ${k}`}
+                      value={k}
+                      style={{ fontSize: 13 }}
+                    />
+                  ))}
+                </Picker>
+              </View>
+
+              <View style={styles.searchBar}>
+                <Search size={16} color="#94A3B8" />
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="Cari siswa terperingatkan..."
+                  placeholderTextColor="#94A3B8"
+                  value={peringatanSearch}
+                  onChangeText={setPeringatanSearch}
+                />
+                {peringatanSearch ? (
+                  <TouchableOpacity onPress={() => setPeringatanSearch('')} hitSlop={8}>
+                    <X size={16} color="#64748B" />
+                  </TouchableOpacity>
+                ) : null}
               </View>
             </View>
 
-            {/* Violation List */}
-            <ScrollView style={{ maxHeight: 280, padding: 16 }}>
-              <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#1f2937', marginBottom: 8 }}>
-                Riwayat Kejadian Terdata:
-              </Text>
+            {/* Daftar Siswa Terjaring Peringatan */}
+            {isPeringatanLoading && !hasLoadedPeringatan ? (
+              <View style={styles.whiteCard}>
+                {[0, 1, 2].map((i) => (
+                  <Animated.View
+                    key={i}
+                    style={[
+                      styles.skeletonRow,
+                      i > 0 && styles.rowDivider,
+                      { opacity: skeletonAnim },
+                    ]}
+                  >
+                    <View style={{ flex: 1, gap: 6 }}>
+                      <View style={[styles.skeletonLine, { width: '55%' }]} />
+                      <View style={[styles.skeletonLine, { width: '75%' }]} />
+                    </View>
+                    <View style={styles.skeletonBadge} />
+                  </Animated.View>
+                ))}
+              </View>
+            ) : filteredPeringatanData.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <CheckCircle size={40} color="#CBD5E1" />
+                <Text style={styles.emptyTitle}>Tidak Ada Pelanggaran Disiplin</Text>
+                <Text style={styles.emptyDesc}>
+                  Tidak ada siswa yang mencapai ambang batas pelanggaran pada filter saat ini.
+                </Text>
+              </View>
+            ) : (
+              <View style={[styles.violatorStack, isPeringatanLoading && styles.dimmed]}>
+                {filteredPeringatanData.map((d) => (
+                  <View key={d.nipd} style={styles.violatorCard}>
+                    <View style={styles.violatorTopRow}>
+                      <View style={styles.flexOne}>
+                        <Text style={styles.violatorName}>{d.nama}</Text>
+                        <Text style={styles.violatorSub}>
+                          Kelas {d.kelas} • NIPD: {d.nipd}
+                        </Text>
+                        {d.wa_ortu ? (
+                          <Text style={styles.violatorWa}>WA Ortu: {d.wa_ortu}</Text>
+                        ) : (
+                          <Text style={styles.violatorWaMuted}>Tanpa kontak WA</Text>
+                        )}
+                      </View>
+                      <View
+                        style={[
+                          styles.spLevelBadge,
+                          d.isBulanan || d.is30Days
+                            ? styles.spLevelDanger
+                            : styles.spLevelWarning,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.spLevelBadgeText,
+                            d.isBulanan || d.is30Days
+                              ? styles.spLevelDangerText
+                              : styles.spLevelWarningText,
+                          ]}
+                        >
+                          {d.levelPeringatan}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.triggerRow}>
+                      {d.is7Days && (
+                        <View style={styles.triggerAmber}>
+                          <Text style={styles.triggerAmberText}>7 Hari: {d.count7Days}x</Text>
+                        </View>
+                      )}
+                      {d.isMingguan && (
+                        <View style={styles.triggerAmber}>
+                          <Text style={styles.triggerAmberText}>Mingguan: {d.countMinggu}x</Text>
+                        </View>
+                      )}
+                      {d.is30Days && (
+                        <View style={styles.triggerRed}>
+                          <Text style={styles.triggerRedText}>30 Hari: {d.count30Days}x</Text>
+                        </View>
+                      )}
+                      {d.isBulanan && (
+                        <View style={styles.triggerRed}>
+                          <Text style={styles.triggerRedText}>Bulanan: {d.countBulan}x</Text>
+                        </View>
+                      )}
+                    </View>
+
+                    <View style={styles.violationCountsRow}>
+                      <View style={styles.miniAmber}>
+                        <Text style={styles.miniAmberText}>Telat: {d.jmlTerlambat}</Text>
+                      </View>
+                      <View style={styles.miniRed}>
+                        <Text style={styles.miniRedText}>Bolos: {d.jmlBolos}</Text>
+                      </View>
+                      <View style={styles.miniRed}>
+                        <Text style={styles.miniRedText}>Alfa: {d.jmlAlfa}</Text>
+                      </View>
+                      <View style={styles.miniNeutral}>
+                        <Text style={styles.miniNeutralText}>Total: {d.totalPelanggaran}x</Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.violatorActionRow}>
+                      <TouchableOpacity
+                        onPress={() => setSelectedViolator(d)}
+                        style={styles.actionBtnOutline}
+                        activeOpacity={0.8}
+                      >
+                        <Eye size={14} color="#1A1818" />
+                        <Text style={styles.actionBtnOutlineText}>Log</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        onPress={() => handleCetakSuratPeringatan(d)}
+                        style={styles.actionBtnBrand}
+                        activeOpacity={0.8}
+                      >
+                        <Printer size={14} color="#1E257F" />
+                        <Text style={styles.actionBtnBrandText}>Surat</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        onPress={() => sendSPWA(d)}
+                        style={styles.actionBtnEmerald}
+                        activeOpacity={0.8}
+                      >
+                        <Send size={14} color="#FFFFFF" />
+                        <Text style={styles.actionBtnEmeraldText}>Kirim WA</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
+          </ScrollView>
+        )}
+      </KeyboardAvoidingView>
+
+      {/* BOTTOM SHEET: DETAIL LOG PELANGGARAN (Standar SKILL.md 4H) */}
+      <Modal
+        visible={Boolean(selectedViolator)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelectedViolator(null)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <TouchableOpacity
+            style={styles.sheetDismissArea}
+            activeOpacity={1}
+            onPress={() => setSelectedViolator(null)}
+          />
+          <View style={styles.sheetCard}>
+            <View style={styles.sheetHeader}>
+              <View style={styles.flexOne}>
+                <Text style={styles.sheetEyebrow}>
+                  LOG PELANGGARAN • KELAS {selectedViolator?.kelas}
+                </Text>
+                <Text style={styles.sheetTitle} numberOfLines={1}>
+                  {selectedViolator?.nama}
+                </Text>
+                <Text style={styles.sheetSub}>
+                  NIPD: {selectedViolator?.nipd}
+                  {selectedViolator?.wa_ortu ? ` • WA: ${selectedViolator?.wa_ortu}` : ''}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setSelectedViolator(null)}
+                style={styles.sheetCloseBtn}
+                hitSlop={8}
+              >
+                <X size={20} color="#FFFFFF" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.sheetSummaryRow}>
+              <View style={styles.sheetSummaryBox}>
+                <Text style={styles.sheetSummaryLabel}>TERLAMBAT</Text>
+                <Text style={[styles.sheetSummaryValue, { color: '#92400E' }]}>
+                  {selectedViolator?.jmlTerlambat || 0}
+                </Text>
+              </View>
+              <View style={styles.sheetSummaryBox}>
+                <Text style={styles.sheetSummaryLabel}>BOLOS</Text>
+                <Text style={[styles.sheetSummaryValue, { color: '#B91C1C' }]}>
+                  {selectedViolator?.jmlBolos || 0}
+                </Text>
+              </View>
+              <View style={styles.sheetSummaryBox}>
+                <Text style={styles.sheetSummaryLabel}>ALFA</Text>
+                <Text style={[styles.sheetSummaryValue, { color: '#B91C1C' }]}>
+                  {selectedViolator?.jmlAlfa || 0}
+                </Text>
+              </View>
+            </View>
+
+            <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetScrollBody}>
+              <Text style={styles.sheetListHeading}>Riwayat Kejadian Terdata</Text>
               {selectedViolator?.violationsList && selectedViolator.violationsList.length > 0 ? (
-                selectedViolator.violationsList.map((v: any, idx: number) => (
-                  <View key={idx} style={styles.violationItemCard}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#111827' }}>{v.tanggal}</Text>
-                      <View style={[
-                        styles.violationItemTag,
-                        v.status === 'Terlambat' ? { backgroundColor: '#fef9c3' } :
-                          v.status === 'Bolos' ? { backgroundColor: '#fee2e2' } :
-                            { backgroundColor: '#ffe4e6' }
-                      ]}>
-                        <Text style={[
-                          styles.violationItemTagText,
-                          v.status === 'Terlambat' ? { color: '#a16207' } :
-                            v.status === 'Bolos' ? { color: '#b91c1c' } :
-                              { color: '#be123c' }
-                        ]}>
+                selectedViolator.violationsList.map((v: any, idx: number) => {
+                  const isTelat = v.status === 'Terlambat';
+                  return (
+                    <View key={idx} style={[styles.logItemRow, idx > 0 && styles.rowDivider]}>
+                      <View style={styles.flexOne}>
+                        <Text style={styles.logItemDate}>{v.tanggal}</Text>
+                        <Text style={styles.logItemTime}>
+                          Jam: {v.waktu_masuk ? v.waktu_masuk.substring(0, 5) : '-'} s.d.{' '}
+                          {v.waktu_pulang ? v.waktu_pulang.substring(0, 5) : '-'}
+                        </Text>
+                        {v.alasan && v.alasan !== '-' ? (
+                          <Text style={styles.logItemAlasan}>{v.alasan}</Text>
+                        ) : null}
+                      </View>
+                      <View style={[styles.logTag, isTelat ? styles.miniAmber : styles.miniRed]}>
+                        <Text style={isTelat ? styles.miniAmberText : styles.miniRedText}>
                           {v.status}
                         </Text>
                       </View>
                     </View>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
-                      <Text style={{ fontSize: 11, color: '#6b7280' }}>
-                        Jam: {v.waktu_masuk ? v.waktu_masuk.substring(0, 5) : '-'} s.d. {v.waktu_pulang ? v.waktu_pulang.substring(0, 5) : '-'}
-                      </Text>
-                      {v.alasan && v.alasan !== '-' && (
-                        <Text style={{ fontSize: 11, color: '#9ca3af', fontStyle: 'italic' }}>{v.alasan}</Text>
-                      )}
-                    </View>
-                  </View>
-                ))
+                  );
+                })
               ) : (
-                <Text style={{ color: '#9ca3af', textAlign: 'center', marginVertical: 16 }}>Tidak ada rincian riwayat.</Text>
+                <Text style={styles.emptyDesc}>Tidak ada rincian riwayat.</Text>
               )}
             </ScrollView>
 
-            {/* Modal Footer Actions */}
-            <View style={styles.modalFooter}>
+            <View
+              style={[
+                styles.sheetFooter,
+                { paddingBottom: Math.max(insets.bottom, 16) },
+              ]}
+            >
               <TouchableOpacity
                 onPress={() => {
                   const s = selectedViolator;
                   setSelectedViolator(null);
                   handleCetakSuratPeringatan(s);
                 }}
-                style={styles.modalFooterBtnIndigo}
+                style={styles.actionBtnBrand}
+                activeOpacity={0.8}
               >
-                <Printer size={15} color="#4338ca" />
-                <Text style={styles.modalFooterBtnIndigoText}>Cetak Surat</Text>
+                <Printer size={15} color="#1E257F" />
+                <Text style={styles.actionBtnBrandText}>Cetak Surat</Text>
               </TouchableOpacity>
 
               {selectedViolator?.wa_ortu ? (
@@ -1952,28 +2924,30 @@ export default function PresensiSiswa() {
                     setSelectedViolator(null);
                     sendSPWA(s);
                   }}
-                  style={styles.modalFooterBtnGreen}
+                  style={styles.actionBtnEmerald}
+                  activeOpacity={0.8}
                 >
-                  <Send size={15} color="#fff" />
-                  <Text style={styles.modalFooterBtnGreenText}>Kirim WA</Text>
+                  <Send size={15} color="#FFFFFF" />
+                  <Text style={styles.actionBtnEmeraldText}>Kirim WA</Text>
                 </TouchableOpacity>
               ) : null}
 
               <TouchableOpacity
                 onPress={() => setSelectedViolator(null)}
-                style={styles.modalFooterBtnClose}
+                style={styles.actionBtnOutline}
+                activeOpacity={0.8}
               >
-                <Text style={styles.modalFooterBtnCloseText}>Tutup</Text>
+                <Text style={styles.actionBtnOutlineText}>Tutup</Text>
               </TouchableOpacity>
             </View>
           </View>
         </View>
       </Modal>
 
-      {/* ================= MODAL FLOATING HASIL SCAN & LOADING TEPAT DI TENGAH-TENGAH LAYAR ================= */}
+      {/* FLOATING CENTER OVERLAY HASIL SCAN & LOADING */}
       <Modal
-        visible={(!!scanResult || isProcessing) && currentTab === 'scan'}
-        transparent={true}
+        visible={(Boolean(scanResult) || isProcessing) && currentTab === 'scan'}
+        transparent
         animationType="fade"
         onRequestClose={() => {
           setScanResult(null);
@@ -1991,292 +2965,1562 @@ export default function PresensiSiswa() {
             }
           }}
         >
-          <TouchableOpacity activeOpacity={1} style={{ width: '100%', maxWidth: 360, alignItems: 'center' }}>
+          <TouchableOpacity
+            activeOpacity={1}
+            style={{ width: '100%', maxWidth: 360, alignItems: 'center' }}
+          >
             {isProcessing ? (
               <Animatable.View animation="zoomIn" duration={250} style={styles.floatingLoadingCard}>
                 <ActivityIndicator size="large" color="#1E257F" style={{ marginBottom: 14 }} />
                 <Text style={styles.floatingLoadingTitle}>Memproses Presensi Siswa...</Text>
-                <Text style={styles.floatingLoadingSubtitle}>Menyimpan catatan presensi ke sistem</Text>
+                <Text style={styles.floatingLoadingSubtitle}>
+                  Menyimpan catatan presensi ke sistem
+                </Text>
               </Animatable.View>
             ) : scanResult ? (
-              <Animatable.View
-                key={scanResult.id || scanResult.title + (scanResult.nama || '')}
-                animation="zoomIn"
-                duration={300}
-                style={[
-                  styles.floatingResultCard,
-                  scanResult.type === 'success' && styles.floatingCardSuccess,
-                  scanResult.type === 'warning' && styles.floatingCardWarning,
-                  scanResult.type === 'info' && styles.floatingCardInfo,
-                  scanResult.type === 'error' && styles.floatingCardError,
-                ]}
-              >
-                {/* Big Centered Status Icon */}
-                <View style={styles.floatingIconContainer}>
-                  {scanResult.type === 'success' && <CheckCircle size={56} color="#059669" />}
-                  {scanResult.type === 'warning' && <AlertTriangle size={56} color="#D97706" />}
-                  {scanResult.type === 'info' && <AlertCircle size={56} color="#2563EB" />}
-                  {scanResult.type === 'error' && <XCircle size={56} color="#DC2626" />}
-                </View>
-
-                {/* Status Title */}
-                <Text style={[
-                  styles.floatingResultTitle,
-                  scanResult.type === 'success' && { color: '#059669' },
-                  scanResult.type === 'warning' && { color: '#D97706' },
-                  scanResult.type === 'info' && { color: '#2563EB' },
-                  scanResult.type === 'error' && { color: '#DC2626' },
-                ]}>
-                  {scanResult.title}
-                </Text>
-
-                {/* Nama Siswa */}
-                {scanResult.nama ? (
-                  <Text style={styles.floatingNamaSiswa} numberOfLines={2}>
-                    {scanResult.nama}
-                  </Text>
-                ) : null}
-
-                {/* Meta Badges: Kelas, Status, Waktu */}
-                <View style={styles.floatingMetaRow}>
-                  {scanResult.kelas ? (
-                    <View style={styles.floatingMetaBadge}>
-                      <Text style={styles.floatingMetaBadgeText}>Kelas {scanResult.kelas}</Text>
+              (() => {
+                const theme = SCAN_RESULT_THEME[scanResult.type];
+                const ResultIcon = theme.Icon;
+                const isHadirStatus = Boolean(scanResult.status?.includes('Hadir'));
+                return (
+                  <Animatable.View
+                    key={scanResult.id || scanResult.title + (scanResult.nama || '')}
+                    animation="zoomIn"
+                    duration={300}
+                    style={[styles.floatingResultCard, { borderColor: theme.border }]}
+                  >
+                    <View style={styles.floatingIconContainer}>
+                      <ResultIcon size={54} color={theme.iconColor} />
                     </View>
-                  ) : null}
-                  {scanResult.status ? (
-                    <View style={[
-                      styles.floatingMetaBadge,
-                      scanResult.status.includes('Hadir') ? { backgroundColor: '#D1FAE5' } : { backgroundColor: '#FEF3C7' }
-                    ]}>
-                      <Text style={[
-                        styles.floatingMetaBadgeText,
-                        scanResult.status.includes('Hadir') ? { color: '#065F46' } : { color: '#92400E' }
-                      ]}>
-                        {scanResult.status}
+
+                    <Text style={[styles.floatingResultTitle, { color: theme.title }]}>
+                      {scanResult.title}
+                    </Text>
+
+                    {scanResult.nama ? (
+                      <Text style={styles.floatingNamaSiswa} numberOfLines={2}>
+                        {scanResult.nama}
                       </Text>
-                    </View>
-                  ) : null}
-                  {scanResult.waktu ? (
-                    <View style={styles.floatingTimeBadge}>
-                      <Clock size={13} color="#1E257F" style={{ marginRight: 4 }} />
-                      <Text style={styles.floatingTimeText}>{scanResult.waktu} WIB</Text>
-                    </View>
-                  ) : null}
-                </View>
+                    ) : null}
 
-                {/* Pesan Keterangan */}
-                {scanResult.message ? (
-                  <Text style={styles.floatingMessageText}>{scanResult.message}</Text>
-                ) : null}
-              </Animatable.View>
+                    <View style={styles.floatingMetaRow}>
+                      {scanResult.kelas ? (
+                        <View style={styles.floatingMetaBadge}>
+                          <Text style={styles.floatingMetaBadgeText}>Kelas {scanResult.kelas}</Text>
+                        </View>
+                      ) : null}
+                      {scanResult.status ? (
+                        <View
+                          style={[
+                            styles.floatingMetaBadge,
+                            { backgroundColor: isHadirStatus ? '#ECFDF5' : '#FFFBEB' },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.floatingMetaBadgeText,
+                              { color: isHadirStatus ? '#047857' : '#92400E' },
+                            ]}
+                          >
+                            {scanResult.status}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {scanResult.waktu ? (
+                        <View style={styles.floatingTimeBadge}>
+                          <Clock size={13} color="#1E257F" style={{ marginRight: 4 }} />
+                          <Text style={styles.floatingTimeText}>{scanResult.waktu} WIB</Text>
+                        </View>
+                      ) : null}
+                    </View>
+
+                    {scanResult.message ? (
+                      <Text style={styles.floatingMessageText}>{scanResult.message}</Text>
+                    ) : null}
+                  </Animatable.View>
+                );
+              })()
             ) : null}
           </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
-
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f3f4f6' },
-  header: { backgroundColor: '#2a2c87', paddingTop: 50, paddingBottom: 16, paddingHorizontal: 20 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
-  backBtn: { marginRight: 16 },
-  headerTitle: { fontSize: 22, fontWeight: 'bold', color: '#fff' },
-  settingsBtn: { padding: 4, marginLeft: 'auto' },
-  tabWrapper: { backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 12 },
-  tabContainer: { flexDirection: 'row', padding: 4, gap: 8 },
-  tabBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10, paddingHorizontal: 16, borderRadius: 8, gap: 6 },
-  tabBtnActive: { backgroundColor: '#fff' },
-  tabText: { color: '#9ca3af', fontWeight: 'bold', fontSize: 13 },
-  tabTextActive: { color: '#2a2c87' },
-
-  content: { flex: 1, alignItems: 'center', paddingTop: 16 },
-  scanScroll: { flex: 1 },
-  scanScrollContent: { alignItems: 'center', paddingTop: 16, paddingHorizontal: 16 },
-  infoBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#e0e7ff', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, gap: 8, marginBottom: 14, borderWidth: 1, borderColor: '#c7d2fe', width: 320, maxWidth: '100%' },
-  infoBarText: { fontSize: 13, color: '#1e1b4b', flex: 1 },
-  permissionBox: { padding: 24, backgroundColor: '#fff', borderRadius: 16, marginHorizontal: 20 },
-  btnPrimary: { backgroundColor: '#1E257F', paddingVertical: 14, borderRadius: 12, alignItems: 'center' },
-  btnPrimaryText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
-
-  cameraWrapper: { width: 320, height: 380, borderRadius: 24, overflow: 'hidden', position: 'relative' },
-  camera: { flex: 1 },
-  cameraFloatingFlipBtn: { position: 'absolute', top: 12, right: 12, zIndex: 10, backgroundColor: 'rgba(0,0,0,0.5)', width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
-  overlayContainer: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
-  maskRow: { flex: 1 },
-  maskCenterRow: { flexDirection: 'row', height: 220 },
-  maskSide: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)' },
-  transparentHole: { width: 220, height: 220, backgroundColor: 'transparent', position: 'relative' },
-  corner: { position: 'absolute', width: 30, height: 30, borderColor: '#10b981' },
-  cornerTL: { top: 0, left: 0, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: 12 },
-  cornerTR: { top: 0, right: 0, borderTopWidth: 4, borderRightWidth: 4, borderTopRightRadius: 12 },
-  cornerBL: { bottom: 0, left: 0, borderBottomWidth: 4, borderLeftWidth: 4, borderBottomLeftRadius: 12 },
-  cornerBR: { bottom: 0, right: 0, borderBottomWidth: 4, borderRightWidth: 4, borderBottomRightRadius: 12 },
-  scanLaser: { width: '100%', height: 2, backgroundColor: '#10b981', shadowColor: '#10b981', shadowOffset: { width: 0, height: 0 }, shadowOpacity: 1, shadowRadius: 4, elevation: 4 },
-
-  loadingInfoContainer: { width: 320, maxWidth: '100%', backgroundColor: '#ECEEFF', borderColor: '#C7D2FE', borderWidth: 1, paddingVertical: 10, paddingHorizontal: 16, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 14, marginBottom: 8 },
-  loadingInfoText: { color: '#1E257F', fontWeight: '700', fontSize: 13 },
-
-  resultPlaceholder: { width: 320, maxWidth: '100%', paddingVertical: 14, paddingHorizontal: 16, backgroundColor: '#FFFFFF', borderRadius: 14, borderWidth: 1, borderColor: '#C7D2FE', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 12 },
-  resultPlaceholderText: { fontSize: 13, color: '#1E257F', fontWeight: '600' },
-
-  // FLOATING CENTER OVERLAY & RESULT CARD STYLES
-  floatingCenterOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0, 0, 0, 0.65)', justifyContent: 'center', alignItems: 'center', padding: 24, zIndex: 99999, elevation: 25 },
-  floatingLoadingCard: { width: '100%', maxWidth: 340, backgroundColor: '#FFFFFF', borderRadius: 24, paddingVertical: 32, paddingHorizontal: 24, alignItems: 'center', elevation: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.25, shadowRadius: 16 },
-  floatingLoadingTitle: { fontSize: 17, fontWeight: '800', color: '#1E257F', marginBottom: 4 },
-  floatingLoadingSubtitle: { fontSize: 13, color: '#6B7280' },
-
-  floatingResultCard: { width: '100%', maxWidth: 360, backgroundColor: '#FFFFFF', borderRadius: 24, padding: 24, alignItems: 'center', borderWidth: 2, elevation: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.3, shadowRadius: 20 },
-  floatingCardSuccess: { borderColor: '#10B981' },
-  floatingCardWarning: { borderColor: '#F59E0B' },
-  floatingCardInfo: { borderColor: '#3B82F6' },
-  floatingCardError: { borderColor: '#EF4444' },
-  floatingIconContainer: { marginBottom: 12 },
-  floatingResultTitle: { fontSize: 18, fontWeight: '800', letterSpacing: 0.5, textAlign: 'center', marginBottom: 8 },
-  floatingNamaSiswa: { fontSize: 20, fontWeight: 'bold', color: '#111827', textAlign: 'center', marginBottom: 12 },
-  floatingMetaRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginBottom: 12 },
-  floatingMetaBadge: { backgroundColor: '#F3F4F6', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
-  floatingMetaBadgeText: { fontSize: 12, fontWeight: '700', color: '#374151' },
-  floatingTimeBadge: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#EEF2FF', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
-  floatingTimeText: { fontSize: 12, fontWeight: '700', color: '#1E257F' },
-  floatingMessageText: { fontSize: 13, color: '#4B5563', textAlign: 'center', lineHeight: 18, marginBottom: 4 },
-
-
-  processingBadge: { position: 'absolute', bottom: 40, backgroundColor: '#10b981', paddingHorizontal: 20, paddingVertical: 12, borderRadius: 30, flexDirection: 'row', alignItems: 'center' },
-
-  contentManual: { flex: 1 },
-  kelasSelector: { maxHeight: 50, paddingHorizontal: 16, marginTop: 16 },
-  chip: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, backgroundColor: '#e5e7eb', marginRight: 8, height: 36, justifyContent: 'center' },
-  chipActive: { backgroundColor: '#2a2c87' },
-  chipText: { fontSize: 14, color: '#4b5563', fontWeight: '500' },
-  chipTextActive: { color: '#fff' },
-
-  bulkActionBox: { backgroundColor: '#fff', padding: 16, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
-  chipStatus: { flex: 1, paddingVertical: 8, borderRadius: 8, backgroundColor: '#f3f4f6', alignItems: 'center' },
-  chipStatusActive: { backgroundColor: '#eef2ff', borderWidth: 1, borderColor: '#4f46e5' },
-  chipStatusText: { fontSize: 13, color: '#6b7280', fontWeight: '500' },
-  chipStatusTextActive: { color: '#4f46e5', fontWeight: 'bold' },
-  inputField: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 8, padding: 10, marginBottom: 12 },
-
-  siswaList: { padding: 16, paddingBottom: 40 },
-  selectAllBtn: { flexDirection: 'row', alignItems: 'center', marginBottom: 16, backgroundColor: '#fff', padding: 12, borderRadius: 12 },
-  siswaCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', padding: 16, borderRadius: 12, marginBottom: 8 },
-  checkbox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: '#d1d5db', marginRight: 16, justifyContent: 'center', alignItems: 'center' },
-  checkboxActive: { backgroundColor: '#10b981', borderColor: '#10b981' },
-  siswaName: { fontSize: 15, fontWeight: 'bold', color: '#1f2937' },
-  siswaSub: { fontSize: 12, color: '#6b7280' },
-
-  tabBadge: { position: 'absolute', top: -4, right: -4, backgroundColor: '#ef4444', borderRadius: 10, minWidth: 18, height: 18, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4, borderWidth: 1.5, borderColor: '#fff' },
-  tabBadgeText: { color: '#fff', fontSize: 10, fontWeight: 'bold' },
-
-  contentRekapScroll: { flex: 1, backgroundColor: '#f3f4f6' },
-  rekapHeaderCard: { backgroundColor: '#fff', marginHorizontal: 16, marginTop: 16, padding: 16, borderRadius: 18, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 3, elevation: 2 },
-  rekapHeaderTitle: { fontSize: 16, fontWeight: 'bold', color: '#1f2937' },
-  refreshBtnSmall: { backgroundColor: '#f3f4f6', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
-  refreshBtnSmallText: { fontSize: 11, fontWeight: 'bold', color: '#4b5563' },
-
-  rekapModeContainer: { flexDirection: 'row', backgroundColor: '#f3f4f6', padding: 4, borderRadius: 12, gap: 4 },
-  rekapModeBtn: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 8 },
-  rekapModeBtnActive: { backgroundColor: '#fff', elevation: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 2 },
-  rekapModeBtnText: { fontSize: 12, fontWeight: '600', color: '#6b7280' },
-  rekapModeBtnTextActive: { color: '#2a2c87', fontWeight: 'bold' },
-
-  navigatorRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4 },
-  navArrowBtn: { padding: 6 },
-  navLabelContainer: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  navLabelText: { fontSize: 12, fontWeight: 'bold', color: '#2a2c87' },
-  resetNavBtn: { backgroundColor: '#e0e7ff', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  resetNavBtnText: { fontSize: 10, fontWeight: 'bold', color: '#2a2c87' },
-
-  pickerWrapper: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, height: 48, justifyContent: 'center' },
-  semesterInfoCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#e0e7ff', padding: 12, borderRadius: 12, gap: 8 },
-  semesterInfoText: { fontSize: 12, color: '#1e1b4b', fontWeight: '600' },
-
-  searchBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, paddingHorizontal: 12, height: 44, marginTop: 10, gap: 8 },
-  searchInput: { flex: 1, fontSize: 13, color: '#1f2937', paddingVertical: 0 },
-
-  statsGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 16, marginTop: 12, gap: 10 },
-  statBox: { width: '48%', borderWidth: 1, padding: 12, borderRadius: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  statLabel: { fontSize: 10, fontWeight: 'bold', marginBottom: 2 },
-  statValue: { fontSize: 22, fontWeight: 'bold', color: '#1f2937' },
-
-  rekapListContainer: { paddingHorizontal: 16, marginTop: 12 },
-  emptyBox: { backgroundColor: '#fff', borderRadius: 16, padding: 32, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#e5e7eb', marginTop: 8 },
-  emptyText: { fontSize: 13, color: '#6b7280' },
-
-  rekapCard: { flexDirection: 'row', backgroundColor: '#fff', padding: 14, borderRadius: 14, marginBottom: 10, borderWidth: 1, borderColor: '#e5e7eb', elevation: 1 },
-  rekapName: { fontSize: 14, fontWeight: 'bold', color: '#111827' },
-  rekapSub: { fontSize: 12, color: '#6b7280', marginTop: 2 },
-  rekapDate: { fontSize: 11, color: '#9ca3af', marginTop: 2 },
-  statusPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, borderWidth: 1, marginBottom: 4 },
-  statusPillText: { fontSize: 11, fontWeight: 'bold' },
-  timeSubText: { fontSize: 11, color: '#4b5563', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontWeight: '600' },
-  alasanSubText: { fontSize: 10, color: '#9ca3af', fontStyle: 'italic', marginTop: 2 },
-
-  warningBanner: { backgroundColor: '#dc2626', marginHorizontal: 16, marginTop: 16, padding: 16, borderRadius: 18, shadowColor: '#dc2626', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 4 },
-  warningBannerBadge: { color: 'rgba(255,255,255,0.9)', fontSize: 10, fontWeight: 'bold', letterSpacing: 0.5 },
-  warningBannerTitle: { color: '#fff', fontSize: 18, fontWeight: 'bold', marginTop: 2 },
-  warningBannerDesc: { color: 'rgba(255,255,255,0.85)', fontSize: 11, lineHeight: 16, marginTop: 4 },
-  warningBannerBtn: { backgroundColor: '#fff', alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, marginTop: 10 },
-  warningBannerBtnText: { color: '#dc2626', fontSize: 11, fontWeight: 'bold' },
-
-  chipPeringatan: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: '#f3f4f6' },
-  chipPeringatanActive: { backgroundColor: '#dc2626' },
-  chipPeringatanText: { fontSize: 12, color: '#4b5563', fontWeight: '600' },
-  chipPeringatanTextActive: { color: '#fff', fontWeight: 'bold' },
-
-  rollingInfoBadge: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fef3c7', borderWidth: 1, borderColor: '#fde68a', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, marginTop: 10, gap: 6 },
-  rollingInfoText: { fontSize: 11, color: '#92400e', fontWeight: '600' },
-
-  violatorCard: { backgroundColor: '#fff', padding: 14, borderRadius: 14, marginBottom: 12, borderWidth: 1, borderColor: '#fed7aa', elevation: 1 },
-  violatorName: { fontSize: 15, fontWeight: 'bold', color: '#111827' },
-  violatorSub: { fontSize: 12, color: '#6b7280', marginTop: 2 },
-  violatorWa: { fontSize: 11, color: '#059669', fontWeight: '600', marginTop: 2 },
-  spLevelBadge: { backgroundColor: '#dc2626', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
-  spLevelBadgeText: { color: '#fff', fontSize: 11, fontWeight: 'bold' },
-
-  triggerPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, borderWidth: 1 },
-  triggerPillText: { fontSize: 10, fontWeight: 'bold' },
-
-  violationCountsRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginVertical: 4 },
-  miniBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, borderWidth: 1 },
-  miniBadgeText: { fontSize: 11, fontWeight: '600' },
-
-  violatorActionRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#f3f4f6' },
-  actionBtnGray: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f3f4f6', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8, gap: 4 },
-  actionBtnGrayText: { color: '#374151', fontSize: 12, fontWeight: 'bold' },
-  actionBtnIndigo: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#e0e7ff', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8, gap: 4 },
-  actionBtnIndigoText: { color: '#4338ca', fontSize: 12, fontWeight: 'bold' },
-  actionBtnGreen: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#25D366', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8, gap: 4 },
-  actionBtnGreenText: { color: '#fff', fontSize: 12, fontWeight: 'bold' },
-
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center', padding: 16 },
-  modalCard: { backgroundColor: '#fff', width: '100%', maxWidth: 440, borderRadius: 20, overflow: 'hidden', maxHeight: '85%' },
-  modalHeader: { backgroundColor: '#dc2626', padding: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  modalHeaderSubtitle: { color: 'rgba(255,255,255,0.9)', fontSize: 10, fontWeight: 'bold', letterSpacing: 0.5 },
-  modalHeaderTitle: { color: '#fff', fontSize: 18, fontWeight: 'bold' },
-  modalHeaderNipd: { color: 'rgba(255,255,255,0.85)', fontSize: 11, marginTop: 2 },
-  modalCloseBtn: { padding: 4 },
-
-  modalSummaryGrid: { flexDirection: 'row', backgroundColor: '#f9fafb', borderBottomWidth: 1, borderBottomColor: '#f3f4f6', padding: 10, gap: 8 },
-  modalSummaryBox: { flex: 1, padding: 8, borderRadius: 10, alignItems: 'center' },
-  modalSummaryLabel: { fontSize: 10, fontWeight: 'bold' },
-  modalSummaryValue: { fontSize: 18, fontWeight: 'bold', marginTop: 2 },
-
-  violationItemCard: { backgroundColor: '#f9fafb', padding: 10, borderRadius: 10, marginBottom: 8, borderWidth: 1, borderColor: '#e5e7eb' },
-  violationItemTag: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
-  violationItemTagText: { fontSize: 10, fontWeight: 'bold' },
-
-  modalFooter: { flexDirection: 'row', justifyContent: 'flex-end', padding: 12, backgroundColor: '#f9fafb', borderTopWidth: 1, borderTopColor: '#f3f4f6', gap: 8 },
-  modalFooterBtnIndigo: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#e0e7ff', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, gap: 4 },
-  modalFooterBtnIndigoText: { color: '#4338ca', fontSize: 12, fontWeight: 'bold' },
-  modalFooterBtnGreen: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#25D366', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, gap: 4 },
-  modalFooterBtnGreenText: { color: '#fff', fontSize: 12, fontWeight: 'bold' },
-  modalFooterBtnClose: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, backgroundColor: '#e5e7eb', justifyContent: 'center' },
-  modalFooterBtnCloseText: { color: '#374151', fontSize: 12, fontWeight: 'bold' },
-
-  fab: { position: 'absolute', bottom: 24, right: 24, width: 56, height: 56, borderRadius: 28, backgroundColor: '#2a2c87', justifyContent: 'center', alignItems: 'center', elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 3.84 }
+  container: {
+    flex: 1,
+    backgroundColor: '#F8F9FA',
+  },
+  flexOne: {
+    flex: 1,
+  },
+  header: {
+    backgroundColor: '#1E257F',
+    paddingHorizontal: GOLDEN.space.md,
+    paddingBottom: GOLDEN.space.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: GOLDEN.space.sm,
+  },
+  headerIconBtn: {
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: -GOLDEN.space.xs,
+  },
+  headerTextWrap: {
+    flex: 1,
+  },
+  headerTitle: {
+    fontSize: GOLDEN.text.md,
+    lineHeight: GOLDEN.leading.md,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  headerSubtitle: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#E0E7FF',
+    marginTop: GOLDEN.space['2xs'],
+  },
+  headerActionBtn: {
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabBarWrap: {
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  tabBarContent: {
+    paddingHorizontal: GOLDEN.space.sm,
+    gap: GOLDEN.space['2xs'],
+  },
+  tabItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: GOLDEN.space.md,
+    paddingVertical: GOLDEN.space.sm,
+    gap: GOLDEN.space.xs,
+    borderBottomWidth: 3,
+    borderBottomColor: 'transparent',
+    minHeight: 46,
+  },
+  tabItemActive: {
+    borderBottomColor: '#1E257F',
+  },
+  tabItemActiveDanger: {
+    borderBottomColor: '#B91C1C',
+  },
+  tabItemText: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+    color: '#6C757D',
+  },
+  tabItemTextActive: {
+    color: '#1E257F',
+  },
+  tabItemTextDanger: {
+    color: '#B91C1C',
+  },
+  tabBadge: {
+    backgroundColor: '#DC2626',
+    borderRadius: GOLDEN.radius.pill,
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: GOLDEN.space.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabBadgeText: {
+    color: '#FFFFFF',
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '800',
+  },
+  scanScrollContent: {
+    padding: GOLDEN.space.md,
+    gap: GOLDEN.space.md,
+    alignItems: 'center',
+  },
+  scheduleCard: {
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: GOLDEN.space.sm,
+    elevation: 2,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+  },
+  scheduleIconBox: {
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#ECEEFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scheduleTitle: {
+    fontSize: GOLDEN.text.base,
+    lineHeight: GOLDEN.leading.base,
+    fontWeight: '700',
+    color: '#1A1818',
+  },
+  scheduleSub: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#6C757D',
+    marginTop: GOLDEN.space['2xs'],
+    fontVariant: ['tabular-nums'],
+  },
+  permissionCard: {
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.lg,
+    alignItems: 'center',
+    gap: GOLDEN.space.sm,
+  },
+  permissionTitle: {
+    fontSize: GOLDEN.text.base,
+    lineHeight: GOLDEN.leading.base,
+    fontWeight: '700',
+    color: '#1A1818',
+  },
+  permissionDesc: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#6C757D',
+    textAlign: 'center',
+  },
+  cameraCard: {
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.md,
+    alignItems: 'center',
+    gap: GOLDEN.space.sm,
+    elevation: 2,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+  },
+  cameraWrapper: {
+    width: '100%',
+    maxWidth: 340,
+    height: 370,
+    borderRadius: GOLDEN.radius.lg,
+    overflow: 'hidden',
+    position: 'relative',
+    backgroundColor: '#000000',
+  },
+  cameraFloatingFlipBtn: {
+    position: 'absolute',
+    top: GOLDEN.space.sm,
+    right: GOLDEN.space.sm,
+    zIndex: 10,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+  },
+  overlayContainer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  maskRow: {
+    flex: 1,
+  },
+  maskCenterRow: {
+    flexDirection: 'row',
+    height: 220,
+  },
+  maskSide: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.58)',
+  },
+  transparentHole: {
+    width: 220,
+    height: 220,
+    backgroundColor: 'transparent',
+    position: 'relative',
+  },
+  corner: {
+    position: 'absolute',
+    width: GOLDEN.space.lg,
+    height: GOLDEN.space.lg,
+    borderColor: '#84D43F',
+  },
+  cornerTL: {
+    top: 0,
+    left: 0,
+    borderTopWidth: 4,
+    borderLeftWidth: 4,
+    borderTopLeftRadius: GOLDEN.radius.md,
+  },
+  cornerTR: {
+    top: 0,
+    right: 0,
+    borderTopWidth: 4,
+    borderRightWidth: 4,
+    borderTopRightRadius: GOLDEN.radius.md,
+  },
+  cornerBL: {
+    bottom: 0,
+    left: 0,
+    borderBottomWidth: 4,
+    borderLeftWidth: 4,
+    borderBottomLeftRadius: GOLDEN.radius.md,
+  },
+  cornerBR: {
+    bottom: 0,
+    right: 0,
+    borderBottomWidth: 4,
+    borderRightWidth: 4,
+    borderBottomRightRadius: GOLDEN.radius.md,
+  },
+  scanLaser: {
+    width: '100%',
+    height: 2,
+    backgroundColor: '#84D43F',
+  },
+  scanStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: GOLDEN.space.xs,
+    paddingHorizontal: GOLDEN.space.sm,
+  },
+  scanReadyDot: {
+    width: 8,
+    height: 8,
+    borderRadius: GOLDEN.radius.pill,
+    backgroundColor: '#059669',
+  },
+  scanStatusText: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '600',
+    color: '#6C757D',
+  },
+  listContainer: {
+    padding: GOLDEN.space.md,
+    gap: GOLDEN.space.md,
+  },
+  manualHeaderStack: {
+    gap: GOLDEN.space.sm,
+    marginBottom: GOLDEN.space['2xs'],
+  },
+  whiteCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.md,
+    gap: GOLDEN.space.sm,
+    elevation: 2,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+  },
+  cardRowBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: GOLDEN.space.sm,
+  },
+  rowCenterGap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: GOLDEN.space.xs,
+  },
+  cardSectionLabel: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+    color: '#1A1818',
+  },
+  cardHeading: {
+    fontSize: GOLDEN.text.base,
+    lineHeight: GOLDEN.leading.base,
+    fontWeight: '700',
+    color: '#1A1818',
+  },
+  secondaryPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: GOLDEN.space.xs,
+    backgroundColor: '#ECEEFF',
+    paddingHorizontal: GOLDEN.space.md,
+    paddingVertical: GOLDEN.space.sm,
+    minHeight: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+  },
+  secondaryPillText: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+    color: '#1E257F',
+  },
+  fieldLabel: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+    color: '#475569',
+    marginTop: GOLDEN.space['2xs'],
+  },
+  fieldLabelNoTop: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  chipRow: {
+    gap: GOLDEN.space.xs,
+    paddingVertical: GOLDEN.space['2xs'],
+  },
+  statusChipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: GOLDEN.space.xs,
+  },
+  filterChip: {
+    paddingHorizontal: GOLDEN.space.md,
+    paddingVertical: GOLDEN.space.sm,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    minHeight: GOLDEN.space.xl,
+    justifyContent: 'center',
+  },
+  filterChipActive: {
+    backgroundColor: '#1E257F',
+    borderColor: '#1E257F',
+  },
+  filterChipText: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  filterChipTextActive: {
+    color: '#FFFFFF',
+  },
+  inputField: {
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
+    paddingHorizontal: GOLDEN.space.md,
+    paddingVertical: GOLDEN.space.sm,
+    minHeight: GOLDEN.space.xl,
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#1A1818',
+  },
+  primaryBtn: {
+    width: '100%',
+    backgroundColor: '#1E257F',
+    paddingVertical: GOLDEN.space.sm,
+    paddingHorizontal: GOLDEN.space.md,
+    borderRadius: GOLDEN.radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 46,
+  },
+  primaryBtnDisabled: {
+    backgroundColor: '#CBD5E1',
+  },
+  primaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+  },
+  exportExcelBtn: {
+    width: '100%',
+    backgroundColor: '#059669',
+    paddingVertical: GOLDEN.space.sm,
+    paddingHorizontal: GOLDEN.space.md,
+    borderRadius: GOLDEN.radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 46,
+  },
+  exportExcelBtnDisabled: {
+    opacity: 0.65,
+  },
+  exportExcelBtnText: {
+    color: '#FFFFFF',
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+  },
+  selectAllBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: GOLDEN.space.md,
+    paddingVertical: GOLDEN.space.xs,
+  },
+  selectAllTouch: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: GOLDEN.space.sm,
+    minHeight: GOLDEN.space.xl,
+  },
+  selectAllText: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+    color: '#1A1818',
+  },
+  countMetaText: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '600',
+    color: '#6C757D',
+  },
+  siswaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: GOLDEN.space.md,
+    paddingVertical: GOLDEN.space.md,
+    gap: GOLDEN.space.sm,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  siswaRowFirst: {
+    borderTopWidth: 1,
+    borderTopLeftRadius: GOLDEN.radius.lg,
+    borderTopRightRadius: GOLDEN.radius.lg,
+  },
+  siswaRowLast: {
+    borderBottomWidth: 1,
+    borderBottomLeftRadius: GOLDEN.radius.lg,
+    borderBottomRightRadius: GOLDEN.radius.lg,
+  },
+  siswaRowSelected: {
+    backgroundColor: '#F5F6FF',
+  },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: GOLDEN.radius.sm,
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+  },
+  checkboxActive: {
+    backgroundColor: '#1E257F',
+    borderColor: '#1E257F',
+  },
+  siswaName: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+    color: '#1A1818',
+  },
+  siswaSub: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#6C757D',
+  },
+  selectedTag: {
+    backgroundColor: '#ECEEFF',
+    paddingHorizontal: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space.xs,
+    borderRadius: GOLDEN.radius.pill,
+  },
+  selectedTagText: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '700',
+    color: '#1E257F',
+  },
+  segmentTrack: {
+    flexDirection: 'row',
+    backgroundColor: '#F1F3F5',
+    borderRadius: GOLDEN.radius.md,
+    padding: GOLDEN.space['2xs'],
+    gap: GOLDEN.space['2xs'],
+  },
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: GOLDEN.space.sm,
+    paddingHorizontal: GOLDEN.space.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: GOLDEN.radius.sm,
+    minHeight: GOLDEN.space.xl,
+  },
+  segmentBtnActive: {
+    backgroundColor: '#1E257F',
+  },
+  segmentText: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+    color: '#6C757D',
+  },
+  segmentTextActive: {
+    color: '#FFFFFF',
+  },
+  navigatorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
+    paddingHorizontal: GOLDEN.space['2xs'],
+    minHeight: GOLDEN.space.xl,
+  },
+  navArrowBtn: {
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: GOLDEN.radius.sm,
+  },
+  navLabelContainer: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: GOLDEN.space.xs,
+  },
+  navLabelText: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+    color: '#1E257F',
+  },
+  resetNavBtn: {
+    backgroundColor: '#ECEEFF',
+    paddingHorizontal: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space.xs,
+    minHeight: GOLDEN.space.xl,
+    justifyContent: 'center',
+    borderRadius: GOLDEN.radius.sm,
+  },
+  resetNavBtnText: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '700',
+    color: '#1E257F',
+  },
+  twoColRow: {
+    flexDirection: 'row',
+    gap: GOLDEN.space.sm,
+  },
+  pickerWrapper: {
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
+    height: 48,
+    justifyContent: 'center',
+  },
+  semesterInfoCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ECEEFF',
+    padding: GOLDEN.space.sm,
+    borderRadius: GOLDEN.radius.md,
+    gap: GOLDEN.space.xs,
+  },
+  semesterInfoText: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#1E257F',
+    fontWeight: '700',
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
+    paddingHorizontal: GOLDEN.space.md,
+    minHeight: GOLDEN.space.xl,
+    gap: GOLDEN.space.xs,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#1A1818',
+    paddingVertical: GOLDEN.space.sm,
+  },
+  kpiGridWrap: {
+    gap: GOLDEN.space.sm,
+  },
+  kpiCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.md,
+    elevation: 1,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 2,
+  },
+  kpiCardFull: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    elevation: 1,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 2,
+  },
+  kpiCardSelected: {
+    borderColor: '#1E257F',
+    borderWidth: 1.5,
+    backgroundColor: '#F8F9FF',
+  },
+  kpiLabel: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '700',
+    color: '#6C757D',
+    letterSpacing: 0.4,
+  },
+  kpiValue: {
+    fontSize: GOLDEN.text.lg,
+    lineHeight: GOLDEN.leading.lg,
+    fontWeight: '800',
+    marginTop: GOLDEN.space['2xs'],
+    fontVariant: ['tabular-nums'],
+  },
+  sectionCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    overflow: 'hidden',
+    elevation: 2,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+  },
+  sectionHeader: {
+    backgroundColor: '#F8F9FA',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    paddingHorizontal: GOLDEN.space.md,
+    paddingVertical: GOLDEN.space.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: GOLDEN.space.sm,
+  },
+  sectionHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: GOLDEN.space.sm,
+    flex: 1,
+  },
+  sectionIconBox: {
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#ECEEFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sectionTitle: {
+    fontSize: GOLDEN.text.base,
+    lineHeight: GOLDEN.leading.base,
+    fontWeight: '700',
+    color: '#1A1818',
+  },
+  sectionSubtitle: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#6C757D',
+  },
+  rowDivider: {
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  dimmed: {
+    opacity: 0.55,
+  },
+  rekapRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: GOLDEN.space.md,
+    paddingVertical: GOLDEN.space.md,
+    gap: GOLDEN.space.sm,
+    backgroundColor: '#FFFFFF',
+  },
+  loadMoreWrap: {
+    padding: GOLDEN.space.md,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    alignItems: 'center',
+  },
+  rekapName: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+    color: '#1A1818',
+  },
+  rekapSub: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#6C757D',
+    marginTop: GOLDEN.space['2xs'],
+  },
+  rekapDate: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    color: '#64748B',
+    marginTop: GOLDEN.space['2xs'],
+  },
+  rekapRightCol: {
+    alignItems: 'flex-end',
+    gap: GOLDEN.space['2xs'],
+  },
+  statusPill: {
+    paddingHorizontal: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space.xs,
+    borderRadius: GOLDEN.radius.pill,
+    borderWidth: 1,
+  },
+  statusPillText: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '700',
+  },
+  timeSubText: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    color: '#475569',
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  alasanSubText: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    color: '#6C757D',
+    maxWidth: 120,
+  },
+  alertInfoCard: {
+    backgroundColor: '#FEF2F2',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    padding: GOLDEN.space.md,
+    gap: GOLDEN.space.sm,
+  },
+  alertInfoHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: GOLDEN.space.sm,
+  },
+  alertIconBox: {
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#FEE2E2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  alertInfoTitle: {
+    fontSize: GOLDEN.text.base,
+    lineHeight: GOLDEN.leading.base,
+    fontWeight: '700',
+    color: '#991B1B',
+  },
+  alertInfoDesc: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#991B1B',
+    marginTop: GOLDEN.space['2xs'],
+  },
+  alertRefreshBtn: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: GOLDEN.space.xs,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    paddingHorizontal: GOLDEN.space.md,
+    paddingVertical: GOLDEN.space.sm,
+    minHeight: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+  },
+  alertRefreshBtnText: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+    color: '#B91C1C',
+  },
+  rollingInfoBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    paddingHorizontal: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space.sm,
+    borderRadius: GOLDEN.radius.md,
+    gap: GOLDEN.space.xs,
+  },
+  rollingInfoText: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#92400E',
+    fontWeight: '600',
+    flex: 1,
+  },
+  rollingDangerBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    paddingHorizontal: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space.sm,
+    borderRadius: GOLDEN.radius.md,
+    gap: GOLDEN.space.xs,
+  },
+  rollingDangerText: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#B91C1C',
+    fontWeight: '600',
+    flex: 1,
+  },
+  violatorStack: {
+    gap: GOLDEN.space.sm,
+  },
+  violatorCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.md,
+    gap: GOLDEN.space.sm,
+    elevation: 2,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+  },
+  violatorTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: GOLDEN.space.sm,
+  },
+  violatorName: {
+    fontSize: GOLDEN.text.base,
+    lineHeight: GOLDEN.leading.base,
+    fontWeight: '700',
+    color: '#1A1818',
+  },
+  violatorSub: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#6C757D',
+    marginTop: GOLDEN.space['2xs'],
+  },
+  violatorWa: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#047857',
+    fontWeight: '600',
+    marginTop: GOLDEN.space['2xs'],
+  },
+  violatorWaMuted: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#64748B',
+    marginTop: GOLDEN.space['2xs'],
+  },
+  spLevelBadge: {
+    paddingHorizontal: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space.xs,
+    borderRadius: GOLDEN.radius.pill,
+    borderWidth: 1,
+  },
+  spLevelDanger: {
+    backgroundColor: '#DC2626',
+    borderColor: '#DC2626',
+  },
+  spLevelWarning: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
+  },
+  spLevelBadgeText: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '700',
+  },
+  spLevelDangerText: {
+    color: '#FFFFFF',
+  },
+  spLevelWarningText: {
+    color: '#92400E',
+  },
+  triggerRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: GOLDEN.space.xs,
+  },
+  triggerAmber: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    paddingHorizontal: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space['2xs'],
+    borderRadius: GOLDEN.radius.sm,
+  },
+  triggerAmberText: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '700',
+    color: '#92400E',
+  },
+  triggerRed: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    paddingHorizontal: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space['2xs'],
+    borderRadius: GOLDEN.radius.sm,
+  },
+  triggerRedText: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '700',
+    color: '#B91C1C',
+  },
+  violationCountsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: GOLDEN.space.xs,
+  },
+  miniAmber: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    paddingHorizontal: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space['2xs'],
+    borderRadius: GOLDEN.radius.sm,
+  },
+  miniAmberText: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '700',
+    color: '#92400E',
+  },
+  miniRed: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    paddingHorizontal: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space['2xs'],
+    borderRadius: GOLDEN.radius.sm,
+  },
+  miniRedText: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '700',
+    color: '#B91C1C',
+  },
+  miniNeutral: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space['2xs'],
+    borderRadius: GOLDEN.radius.sm,
+    marginLeft: 'auto',
+  },
+  miniNeutralText: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '700',
+    color: '#1A1818',
+  },
+  violatorActionRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: GOLDEN.space.xs,
+    paddingTop: GOLDEN.space.sm,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  actionBtnOutline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: GOLDEN.space.md,
+    paddingVertical: GOLDEN.space.sm,
+    minHeight: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    gap: GOLDEN.space.xs,
+  },
+  actionBtnOutlineText: {
+    color: '#1A1818',
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+  },
+  actionBtnBrand: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ECEEFF',
+    paddingHorizontal: GOLDEN.space.md,
+    paddingVertical: GOLDEN.space.sm,
+    minHeight: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    gap: GOLDEN.space.xs,
+  },
+  actionBtnBrandText: {
+    color: '#1E257F',
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+  },
+  actionBtnEmerald: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#059669',
+    paddingHorizontal: GOLDEN.space.md,
+    paddingVertical: GOLDEN.space.sm,
+    minHeight: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    gap: GOLDEN.space.xs,
+  },
+  actionBtnEmeraldText: {
+    color: '#FFFFFF',
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+  },
+  emptyCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingVertical: GOLDEN.space.xl,
+    paddingHorizontal: GOLDEN.space.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyBox: {
+    paddingVertical: GOLDEN.space.xl,
+    paddingHorizontal: GOLDEN.space.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyTitle: {
+    fontSize: GOLDEN.text.base,
+    lineHeight: GOLDEN.leading.base,
+    fontWeight: '700',
+    color: '#1A1818',
+    marginTop: GOLDEN.space.sm,
+  },
+  emptyDesc: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#6C757D',
+    textAlign: 'center',
+    marginTop: GOLDEN.space.xs,
+  },
+  skeletonList: {
+    paddingHorizontal: GOLDEN.space.md,
+  },
+  skeletonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space.md,
+  },
+  skeletonBoxSq: {
+    width: 22,
+    height: 22,
+    borderRadius: GOLDEN.radius.sm,
+    backgroundColor: '#E2E8F0',
+  },
+  skeletonLine: {
+    height: 10,
+    borderRadius: GOLDEN.radius.sm,
+    backgroundColor: '#E2E8F0',
+  },
+  skeletonBadge: {
+    width: 68,
+    height: 26,
+    borderRadius: GOLDEN.radius.pill,
+    backgroundColor: '#E2E8F0',
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+    justifyContent: 'flex-end',
+  },
+  sheetDismissArea: {
+    flex: 1,
+  },
+  sheetCard: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: GOLDEN.radius.xl,
+    borderTopRightRadius: GOLDEN.radius.xl,
+    maxHeight: '88%',
+    overflow: 'hidden',
+  },
+  sheetHeader: {
+    backgroundColor: '#1E257F',
+    paddingHorizontal: GOLDEN.space.md,
+    paddingVertical: GOLDEN.space.md,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: GOLDEN.space.sm,
+  },
+  sheetEyebrow: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '700',
+    color: '#C7D2FE',
+    letterSpacing: 0.5,
+  },
+  sheetTitle: {
+    fontSize: GOLDEN.text.md,
+    lineHeight: GOLDEN.leading.md,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginTop: GOLDEN.space['2xs'],
+  },
+  sheetSub: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#E0E7FF',
+    marginTop: GOLDEN.space['2xs'],
+  },
+  sheetCloseBtn: {
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetSummaryRow: {
+    flexDirection: 'row',
+    gap: GOLDEN.space.sm,
+    padding: GOLDEN.space.md,
+    backgroundColor: '#F8F9FA',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  sheetSummaryBox: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
+    paddingVertical: GOLDEN.space.sm,
+    alignItems: 'center',
+  },
+  sheetSummaryLabel: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '700',
+    color: '#6C757D',
+  },
+  sheetSummaryValue: {
+    fontSize: GOLDEN.text.md,
+    lineHeight: GOLDEN.leading.md,
+    fontWeight: '800',
+    marginTop: GOLDEN.space['2xs'],
+    fontVariant: ['tabular-nums'],
+  },
+  sheetScroll: {
+    maxHeight: 300,
+  },
+  sheetScrollBody: {
+    paddingHorizontal: GOLDEN.space.md,
+    paddingVertical: GOLDEN.space.md,
+  },
+  sheetListHeading: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+    color: '#1A1818',
+    marginBottom: GOLDEN.space.sm,
+  },
+  logItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: GOLDEN.space.sm,
+    gap: GOLDEN.space.sm,
+  },
+  logItemDate: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    fontWeight: '700',
+    color: '#1A1818',
+  },
+  logItemTime: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#6C757D',
+    marginTop: GOLDEN.space['2xs'],
+    fontVariant: ['tabular-nums'],
+  },
+  logItemAlasan: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#475569',
+    marginTop: GOLDEN.space['2xs'],
+  },
+  logTag: {
+    paddingHorizontal: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space.xs,
+    borderRadius: GOLDEN.radius.sm,
+  },
+  sheetFooter: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
+    gap: GOLDEN.space.sm,
+    paddingHorizontal: GOLDEN.space.md,
+    paddingTop: GOLDEN.space.md,
+    backgroundColor: '#F8F9FA',
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+  },
+  floatingCenterOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: GOLDEN.space.lg,
+    zIndex: 99999,
+    elevation: 25,
+  },
+  floatingLoadingCard: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.xl,
+    padding: GOLDEN.space.lg,
+    alignItems: 'center',
+    elevation: 12,
+  },
+  floatingLoadingTitle: {
+    fontSize: GOLDEN.text.base,
+    lineHeight: GOLDEN.leading.base,
+    fontWeight: '700',
+    color: '#1E257F',
+    marginBottom: GOLDEN.space['2xs'],
+  },
+  floatingLoadingSubtitle: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#6C757D',
+  },
+  floatingResultCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.xl,
+    padding: GOLDEN.space.lg,
+    alignItems: 'center',
+    borderWidth: 2,
+    elevation: 16,
+  },
+  floatingIconContainer: {
+    marginBottom: GOLDEN.space.sm,
+  },
+  floatingResultTitle: {
+    fontSize: GOLDEN.text.base,
+    lineHeight: GOLDEN.leading.base,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+    textAlign: 'center',
+    marginBottom: GOLDEN.space.xs,
+  },
+  floatingNamaSiswa: {
+    fontSize: GOLDEN.text.md,
+    lineHeight: GOLDEN.leading.md,
+    fontWeight: '700',
+    color: '#1A1818',
+    textAlign: 'center',
+    marginBottom: GOLDEN.space.sm,
+  },
+  floatingMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: GOLDEN.space.xs,
+    marginBottom: GOLDEN.space.sm,
+  },
+  floatingMetaBadge: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space.xs,
+    borderRadius: GOLDEN.radius.pill,
+  },
+  floatingMetaBadgeText: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  floatingTimeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ECEEFF',
+    paddingHorizontal: GOLDEN.space.sm,
+    paddingVertical: GOLDEN.space.xs,
+    borderRadius: GOLDEN.radius.pill,
+  },
+  floatingTimeText: {
+    fontSize: GOLDEN.text.xs,
+    lineHeight: GOLDEN.leading.xs,
+    fontWeight: '700',
+    color: '#1E257F',
+  },
+  floatingMessageText: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#475569',
+    textAlign: 'center',
+  },
+  holidayBlockCard: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: GOLDEN.radius.lg,
+    padding: GOLDEN.space.lg,
+    alignItems: 'center',
+    gap: GOLDEN.space.sm,
+  },
+  holidayIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: GOLDEN.radius.lg,
+    backgroundColor: '#FEE2E2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  holidayBlockTitle: {
+    fontSize: GOLDEN.text.base,
+    fontWeight: '700',
+    color: '#991B1B',
+    textAlign: 'center',
+  },
+  holidayBlockDesc: {
+    fontSize: GOLDEN.text.sm,
+    lineHeight: GOLDEN.leading.sm,
+    color: '#B91C1C',
+    textAlign: 'center',
+  },
+  holidayManageBtn: {
+    marginTop: 4,
+    minHeight: GOLDEN.space.xl,
+    paddingHorizontal: GOLDEN.space.md,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  holidayManageBtnText: {
+    fontSize: GOLDEN.text.sm,
+    fontWeight: '700',
+    color: '#991B1B',
+  },
+  holidayBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: GOLDEN.space.sm,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: GOLDEN.radius.lg,
+    padding: 14,
+  },
+  holidayBannerTitle: {
+    fontSize: GOLDEN.text.sm,
+    fontWeight: '700',
+    color: '#991B1B',
+  },
+  holidayBannerDesc: {
+    fontSize: 12,
+    lineHeight: 18,
+    color: '#B91C1C',
+    marginTop: 2,
+  },
 });

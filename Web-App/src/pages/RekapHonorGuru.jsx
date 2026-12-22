@@ -46,6 +46,7 @@ export default function RekapHonorGuru() {
   const [canViewAllHonors, setCanViewAllHonors] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
   const [apresiasiKinerjaMap, setApresiasiKinerjaMap] = useState({});
+  const [skPanitiaList, setSkPanitiaList] = useState([]);
   const [apresiasiModalOpen, setApresiasiModalOpen] = useState(false);
   const [apresiasiForm, setApresiasiForm] = useState({ guru_id: null, guru_nama: '', nominal: '', keterangan: '', bulan: new Date().getMonth() + 1 });
   const [isSavingApresiasi, setIsSavingApresiasi] = useState(false);
@@ -172,6 +173,27 @@ export default function RekapHonorGuru() {
       });
       setPresensiGuruList(filteredPresensi);
 
+      // 7b. Fetch Arsip SK Panitia Ujian pada bulan/tahun terpilih (agar honor panitia aman walau sudah diberhentikan)
+      try {
+        const { data: skRows, error: errSk } = await supabase
+          .from('cbt_sk_panitia')
+          .select('id, jenis_ujian, tanggal_sk, ketua_guru_id, sekretaris_guru_id, bendahara_guru_id')
+          .gte('tanggal_sk', startMonthStr)
+          .lte('tanggal_sk', endMonthStr);
+        if (!errSk && skRows) {
+          const filteredSk = skRows.filter((sk) => {
+            if (!sk.tanggal_sk) return false;
+            const m = parseInt(sk.tanggal_sk.substring(5, 7), 10);
+            return safeBulanList.includes(m);
+          });
+          setSkPanitiaList(filteredSk);
+        } else {
+          setSkPanitiaList([]);
+        }
+      } catch {
+        setSkPanitiaList([]);
+      }
+
       // 8. Fetch Presensi KBM for selected months
       const { data: kbm, error: errKbm } = await supabase
         .from('presensi_kbm_guru')
@@ -266,9 +288,13 @@ export default function RekapHonorGuru() {
     const jg = jabatanGuruMap[guruId];
     const numBulan = selectedBulanList.length || 1;
 
-    // 1. Tunjangan Jabatan (Operator, Tata Usaha, Kepala Sekolah, Panitia, dsb)
+    // 1. Tunjangan Jabatan (Operator, Tata Usaha, Kepala Sekolah, dsb) + Honor Panitia Ujian dari Arsip SK
     let tunjanganJabatanPerBulan = 0;
     const jabatanNames = [];
+    const isPanitiaUjianRole = (lower) =>
+      lower.includes('ketua panitia') ||
+      lower.includes('sekretaris panitia') ||
+      lower.includes('bendahara panitia');
 
     if (jg) {
       const rawRoles = [jg.jabatan_utama, jg.jabatan_lain_1, jg.jabatan_lain_2, jg.jabatan_lain_3].filter(Boolean);
@@ -276,7 +302,14 @@ export default function RekapHonorGuru() {
 
       allRoles.forEach((roleName) => {
         const lower = roleName.toLowerCase();
-        if (lower.includes('ngaji') || lower.includes('wali kelas') || lower.includes('guru mata pelajaran')) return;
+        if (
+          lower.includes('ngaji') ||
+          lower.includes('wali kelas') ||
+          lower.includes('guru mata pelajaran') ||
+          isPanitiaUjianRole(lower)
+        ) {
+          return;
+        }
         const found = dataJabatanList.find((dj) => dj.nama_jabatan?.toLowerCase() === lower);
         const honorVal = found && found.honor ? Number(found.honor) : 0;
         if (honorVal > 0) {
@@ -286,12 +319,50 @@ export default function RekapHonorGuru() {
       });
     }
 
-    const tunjanganJabatanTotal = tunjanganJabatanPerBulan * numBulan;
+    // Honor kepanitiaan ujian diambil dari arsip cbt_sk_panitia sesuai bulan tanggal_sk (1x per kegiatan ujian)
+    let honorPanitiaPeriode = 0;
+    const findPanitiaHonor = (keyword) => {
+      const found = dataJabatanList.find((dj) =>
+        String(dj.nama_jabatan || '').toLowerCase().includes(keyword)
+      );
+      return found && found.honor ? Number(found.honor) : 0;
+    };
+
+    skPanitiaList.forEach((sk) => {
+      if (sk.ketua_guru_id && Number(sk.ketua_guru_id) === Number(guruId)) {
+        const h = findPanitiaHonor('ketua panitia');
+        if (h > 0) {
+          honorPanitiaPeriode += h;
+          jabatanNames.push(`Ketua Panitia (${sk.jenis_ujian})`);
+        }
+      }
+      if (sk.sekretaris_guru_id && Number(sk.sekretaris_guru_id) === Number(guruId)) {
+        const h = findPanitiaHonor('sekretaris panitia');
+        if (h > 0) {
+          honorPanitiaPeriode += h;
+          jabatanNames.push(`Sekretaris Panitia (${sk.jenis_ujian})`);
+        }
+      }
+      if (sk.bendahara_guru_id && Number(sk.bendahara_guru_id) === Number(guruId)) {
+        const h = findPanitiaHonor('bendahara panitia');
+        if (h > 0) {
+          honorPanitiaPeriode += h;
+          jabatanNames.push(`Bendahara Panitia (${sk.jenis_ujian})`);
+        }
+      }
+    });
+
+    const tunjanganJabatanTotal = tunjanganJabatanPerBulan * numBulan + honorPanitiaPeriode;
+    const hasJabatanHonor = tunjanganJabatanTotal > 0;
     const rowJabatan = {
-      vol: tunjanganJabatanPerBulan > 0 ? numBulan : '',
-      satuan: tunjanganJabatanPerBulan > 0 ? 'Bulan' : '',
-      nominal: tunjanganJabatanPerBulan > 0 ? tunjanganJabatanPerBulan : '',
-      jumlah: tunjanganJabatanTotal > 0 ? tunjanganJabatanTotal : '',
+      vol: hasJabatanHonor ? (tunjanganJabatanPerBulan > 0 ? numBulan : 1) : '',
+      satuan: hasJabatanHonor ? (tunjanganJabatanPerBulan > 0 ? 'Bulan' : 'Kegiatan') : '',
+      nominal: hasJabatanHonor
+        ? tunjanganJabatanPerBulan > 0
+          ? tunjanganJabatanPerBulan + (numBulan === 1 ? honorPanitiaPeriode : 0)
+          : honorPanitiaPeriode
+        : '',
+      jumlah: hasJabatanHonor ? tunjanganJabatanTotal : '',
       keterangan: jabatanNames.join(', ')
     };
 

@@ -1,29 +1,39 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../services/supabaseClient';
 import KopSurat from '../../components/KopSurat';
 import SignatureCanvas from '../../components/cbt/SignatureCanvas';
 import SignatureDisplay from '../../components/cbt/SignatureDisplay';
-import { 
-  FileCheck, 
-  Calendar, 
-  ArrowRight, 
-  CheckCircle2, 
-  X, 
+import {
+  FileCheck,
+  Calendar,
+  ArrowRight,
+  CheckCircle2,
+  X,
   ShieldCheck,
   AlertTriangle,
   Users,
   UserCheck,
-  Building,
   Lock,
   ChevronDown,
-  Printer
+  Printer,
+  RefreshCw,
+  Edit3,
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { getSapaanPegawai } from '../../utils/sapaanHelper';
+import {
+  getDefaultTahunPelajaran,
+  getDefaultSemester,
+  getDaftarTahunPelajaran,
+} from '../../utils/nilaiHelper';
+import { getLocalDate } from '../../utils/dateUtils';
 
 export default function CbtSopUjian() {
   const navigate = useNavigate();
+  const defaultTahun = useMemo(() => getDefaultTahunPelajaran(), []);
+  const defaultSemester = useMemo(() => getDefaultSemester(), []);
+  const daftarTahun = useMemo(() => getDaftarTahunPelajaran(), []);
 
   const [currentUser, setCurrentUser] = useState(null);
   const [dataLembaga, setDataLembaga] = useState(null);
@@ -31,11 +41,13 @@ export default function CbtSopUjian() {
   const [sopData, setSopData] = useState(null);
   const [guruPersetujuan, setGuruPersetujuan] = useState(null);
   const [isKetuaPanitia, setIsKetuaPanitia] = useState(false);
-  const [jenisUjian, setJenisUjian] = useState('PSTS');
+  const [jenisUjian, setJenisUjian] = useState('PSAS');
+  const [tahunAjaran, setTahunAjaran] = useState(defaultTahun);
+  const [semester, setSemester] = useState(defaultSemester);
 
   // State Modal TTD & Tanggal (Khusus Ketua Panitia)
   const [showTtdModal, setShowTtdModal] = useState(false);
-  const [tanggalPersetujuan, setTanggalPersetujuan] = useState(new Date().toISOString().split('T')[0]);
+  const [tanggalPersetujuan, setTanggalPersetujuan] = useState(getLocalDate());
   const [tempTtd, setTempTtd] = useState('');
 
   // State Persetujuan
@@ -91,6 +103,21 @@ export default function CbtSopUjian() {
         if (ketuaGuruData?.nama) {
           namaKetuaPanitia = ketuaGuruData.nama;
         }
+      } else {
+        // Fallback: baca Ketua Panitia dari arsip SK Pengangkatan Panitia yang masih aktif
+        try {
+          const { data: skAktif } = await supabase
+            .from('cbt_sk_panitia')
+            .select('ketua_guru_id, ketua_nama')
+            .neq('status', 'diberhentikan')
+            .order('updated_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (skAktif) {
+            if (skAktif.ketua_guru_id) detectedKetuaId = skAktif.ketua_guru_id;
+            if (skAktif.ketua_nama) namaKetuaPanitia = skAktif.ketua_nama;
+          }
+        } catch (_) {}
       }
       setKetuaNama(namaKetuaPanitia);
 
@@ -123,6 +150,8 @@ export default function CbtSopUjian() {
       if (sop?.jenis_ujian) {
         setJenisUjian(sop.jenis_ujian);
       }
+      setTahunAjaran(sop?.tahun_ajaran || defaultTahun);
+      setSemester(sop?.semester || defaultSemester);
 
       // 4. Cek status persetujuan user saat ini
       const guruId = userObj?.id;
@@ -238,9 +267,9 @@ export default function CbtSopUjian() {
       const tempat = titimangsaTempat;
 
       const sopPayload = {
-        jenis_ujian: jenisUjian || sopData?.jenis_ujian || 'PSAJ',
-        tahun_ajaran: sopData?.tahun_ajaran || '2025/2026',
-        semester: sopData?.semester || 'Genap',
+        jenis_ujian: jenisUjian || sopData?.jenis_ujian || 'PSAS',
+        tahun_ajaran: tahunAjaran || defaultTahun,
+        semester: semester || defaultSemester,
         tanda_tangan_ketua: tempTtd,
         titimangsa_tempat: tempat,
         titimangsa_tanggal: tanggalPersetujuan,
@@ -290,6 +319,7 @@ export default function CbtSopUjian() {
       setIsApprovedLocal(true);
       setHasReadToBottom(true);
       setShowTtdModal(false);
+      window.dispatchEvent(new Event('cbt-sk-updated'));
 
       Swal.fire({
         icon: 'success',
@@ -321,7 +351,7 @@ export default function CbtSopUjian() {
 
       // Jika guru biasa, catat pemahaman membaca di database
       if (!isKetuaPanitia && guruId && currentSopId) {
-        const todayStr = new Date().toISOString().split('T')[0];
+        const todayStr = getLocalDate();
         await supabase
           .from('cbt_persetujuan_guru')
           .upsert({
@@ -352,20 +382,45 @@ export default function CbtSopUjian() {
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3">
-        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-primary"></div>
-        <p className="text-xs text-gray-500 font-medium">Memuat Dokumen SOP Ujian...</p>
+      <div className="min-h-screen pb-12">
+        <div className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200">
+          <div className="h-7 w-64 bg-slate-200 rounded-lg animate-pulse" />
+          <div className="h-3.5 w-80 bg-slate-100 rounded mt-2 animate-pulse" />
+        </div>
+        <div className="max-w-4xl mx-auto space-y-4">
+          <div className="h-20 rounded-2xl bg-slate-200/70 animate-pulse" />
+          <div className="h-[520px] rounded-2xl bg-slate-200/70 animate-pulse" />
+        </div>
       </div>
     );
   }
 
   const isKetuaSigned = !!(sopData?.tanda_tangan_ketua || (isKetuaPanitia && userSignature));
+  const activeTahunDisplay = sopData?.tahun_ajaran || tahunAjaran || defaultTahun;
+  const activeSemesterDisplay = sopData?.semester || semester || defaultSemester;
 
   return (
-    <div className="max-w-4xl mx-auto pb-16">
+    <div className="min-h-screen pb-16 print:pb-0">
+      {/* Centered Saving Overlay */}
+      {saving && (
+        <div className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-[2px] flex items-center justify-center print:hidden">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-100 px-6 py-5 flex items-center gap-3.5">
+            <div className="w-6 h-6 border-[3px] border-[#1E257F]/20 border-t-[#1E257F] rounded-full animate-spin" />
+            <div>
+              <p className="text-sm font-bold text-slate-900">Memproses Pengesahan SOP...</p>
+              <p className="text-xs text-slate-500">Mohon tunggu sebentar</p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* CSS untuk mode cetak printer */}
       <style>{`
         @media print {
+          @page {
+            size: A4 portrait;
+            margin: 1.5cm;
+          }
           body {
             background-color: white !important;
           }
@@ -388,40 +443,70 @@ export default function CbtSopUjian() {
         }
       `}</style>
 
-      {/* Header Info Banner */}
-      <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 print:hidden">
-        <div>
-          <div className="flex items-center gap-2 text-primary font-bold text-lg">
-            <FileCheck className="text-primary" /> Standar Operasional Prosedur (SOP) & Tata Tertib {jenisUjianDisplay}
+      {/* Sticky Page Header */}
+      <header className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-indigo-50 text-[#1E257F] flex items-center justify-center shrink-0">
+              <FileCheck size={20} />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl md:text-2xl font-extrabold text-[#1E257F] tracking-tight truncate">
+                  SOP &amp; Tata Tertib {jenisUjianDisplay}
+                </h1>
+                {isKetuaSigned ? (
+                  <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 text-[11px] font-bold rounded-full inline-flex items-center gap-1">
+                    <CheckCircle2 size={12} /> Disahkan
+                  </span>
+                ) : (
+                  <span className="px-2.5 py-0.5 bg-amber-100 text-amber-800 text-[11px] font-bold rounded-full inline-flex items-center gap-1">
+                    <AlertTriangle size={12} /> Menunggu Pengesahan
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-500 truncate">
+                Semester {activeSemesterDisplay} • Tahun Pelajaran {activeTahunDisplay} • Ketua Panitia: {ketuaNama}
+              </p>
+            </div>
           </div>
-          <p className="text-gray-500 text-xs mt-1">
-            Pedoman Resmi Pelaksanaan {jenisUjianDisplay} CBT Tingkat Satuan Pendidikan.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          {isKetuaSigned ? (
-            <>
-              <span className="px-3 py-1.5 bg-green-100 text-green-800 text-xs font-bold rounded-full flex items-center gap-1.5">
-                <CheckCircle2 size={14} /> Dokumen SOP Disahkan
-              </span>
 
-              {/* Tombol Cetak Dokumen di Header Banner */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={initSopPage}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 transition cursor-pointer"
+            >
+              <RefreshCw size={14} />
+              Muat Ulang
+            </button>
+            {isKetuaPanitia && (
               <button
+                type="button"
+                onClick={handleOpenTtdModal}
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                {isKetuaSigned ? <Edit3 size={14} /> : <CheckCircle2 size={14} />}
+                {isKetuaSigned ? 'Perbarui Pengesahan' : 'Sahkan SOP'}
+              </button>
+            )}
+            {isKetuaSigned && (
+              <button
+                type="button"
                 onClick={() => window.print()}
-                className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-blue-900 text-white font-bold rounded-xl text-xs transition shadow-sm cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1E257F] hover:bg-indigo-900 text-white text-xs font-bold transition shadow-xs cursor-pointer"
                 title="Cetak Lembar Dokumen SOP & Tata Tertib"
               >
-                <Printer size={15} />
-                <span>Cetak Dokumen</span>
+                <Printer size={14} />
+                Cetak Dokumen (A4)
               </button>
-            </>
-          ) : (
-            <span className="px-3 py-1 bg-amber-100 text-amber-800 text-xs font-bold rounded-full flex items-center gap-1.5">
-              <AlertTriangle size={14} /> Menunggu Pengesahan Ketua Panitia
-            </span>
-          )}
+            )}
+          </div>
         </div>
-      </div>
+      </header>
+
+      <div className="max-w-4xl mx-auto">
 
       {/* Notice Banner Khusus Ketua Panitia */}
       {isKetuaPanitia && !isKetuaSigned && (
@@ -463,7 +548,7 @@ export default function CbtSopUjian() {
             STANDAR OPERASIONAL PROSEDUR (SOP) & TATA TERTIB {jenisUjianDisplay}
           </h2>
           <p className="text-xs sm:text-sm font-bold uppercase text-gray-700 mt-1">
-            PENILAIAN {jenisUjianDisplay} TAHUN AJARAN {sopData?.tahun_ajaran || '2025/2026'}
+            PENILAIAN {jenisUjianDisplay} SEMESTER {activeSemesterDisplay.toUpperCase()} TAHUN PELAJARAN {activeTahunDisplay}
           </p>
         </div>
 
@@ -729,6 +814,37 @@ export default function CbtSopUjian() {
                 </p>
               </div>
 
+              {/* Pilihan Tahun Pelajaran & Semester */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Tahun Pelajaran
+                  </label>
+                  <select
+                    value={tahunAjaran}
+                    onChange={(e) => setTahunAjaran(e.target.value)}
+                    className="w-full text-xs font-semibold border border-gray-300 rounded-xl p-2.5 bg-gray-50 focus:bg-white outline-none focus:ring-2 focus:ring-primary text-gray-800"
+                  >
+                    {daftarTahun.map((tp) => (
+                      <option key={tp} value={tp}>{tp}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Semester
+                  </label>
+                  <select
+                    value={semester}
+                    onChange={(e) => setSemester(e.target.value)}
+                    className="w-full text-xs font-semibold border border-gray-300 rounded-xl p-2.5 bg-gray-50 focus:bg-white outline-none focus:ring-2 focus:ring-primary text-gray-800"
+                  >
+                    <option value="Ganjil">Ganjil</option>
+                    <option value="Genap">Genap</option>
+                  </select>
+                </div>
+              </div>
+
               {/* Pilihan Tanggal Titimangsa */}
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
@@ -778,6 +894,7 @@ export default function CbtSopUjian() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

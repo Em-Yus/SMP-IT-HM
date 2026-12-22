@@ -1,89 +1,178 @@
-import { Home, FileSignature, Users, Briefcase, School, BookOpen, CalendarDays, Clock, Edit3, Award, Wallet, FileText, Mail, LayoutDashboard, Image as ImageIcon, Megaphone, Trophy, UserMinus, UserCog, Building2, DoorOpen, ClipboardList, Target, Activity, Book, UserCheck, Puzzle, User, QrCode, DollarSign, FileCheck, CreditCard, PieChart, FileWarning } from 'lucide-react';
+import {
+  Home,
+  FileSignature,
+  Users,
+  Briefcase,
+  School,
+  BookOpen,
+  CalendarDays,
+  Clock,
+  Edit3,
+  Award,
+  Wallet,
+  FileText,
+  Mail,
+  LayoutDashboard,
+  Image as ImageIcon,
+  Megaphone,
+  Trophy,
+  UserMinus,
+  UserCog,
+  Building2,
+  DoorOpen,
+  ClipboardList,
+  Target,
+  Activity,
+  Book,
+  UserCheck,
+  Puzzle,
+  User,
+  QrCode,
+  DollarSign,
+  FileCheck,
+  CreditCard,
+  PieChart,
+  FileWarning,
+  Laptop,
+  CheckSquare,
+} from 'lucide-react';
 
 export const menusConfig = [
   {
-    group: "Menu Utama",
+    id: 'menu-utama',
+    group: 'Menu Utama',
     items: [
-      { to: "/dashboard-guru", icon: Home, label: "Dashboard" },
-      { to: "/profil-guru", icon: User, label: "Profil Saya" }
-    ]
+      { to: '/dashboard-guru', icon: Home, label: 'Dashboard' },
+      { to: '/profil-guru', icon: User, label: 'Profil Saya' },
+    ],
   },
   {
-    group: "Master Data",
+    id: 'akademik-pembelajaran',
+    group: 'Akademik & Pembelajaran',
     items: [
-      { to: "/data-lembaga", icon: Building2, label: "Identitas Lembaga" },
-      { to: "/data-siswa", icon: Users, label: "Data Siswa Aktif" },
-      { to: "/verval-daposis", icon: FileCheck, label: "VerVal Dapodik Siswa" },
-      { to: "/data-periodik-siswa", icon: ClipboardList, label: "Data Periodik Siswa" },
-      { to: "/siswa-nonaktif", icon: UserMinus, label: "Siswa Nonaktif" },
-      { to: "/data-pegawai", icon: UserCog, label: "Data Pegawai" },
-      { to: "/pegawai-nonaktif", icon: UserMinus, label: "Pegawai Nonaktif" },
-      { to: "/data-jabatan", icon: Briefcase, label: "Data Jabatan" },
-      { to: "/data-kelas", icon: School, label: "Data Kelas" },
-      { to: "/data-ruang", icon: DoorOpen, label: "Data Ruang" },
-      { to: "/master-jam", icon: Clock, label: "Master Jam Pelajaran" },
-      { to: "/master-jam-presensi", icon: Clock, label: "Master Jam Presensi Siswa" },
-      { to: "/master-jam-guru", icon: Clock, label: "Master Jam Kerja Guru" },
-      { to: "/mata-pelajaran", icon: BookOpen, label: "Mata Pelajaran" },
-      { to: "/data-surat", icon: Mail, label: "Data Surat" }
-    ]
+      { to: '/jadwal-guru', icon: CalendarDays, label: 'Jadwal Mengajar' },
+      { to: '/presensi-siswa', icon: UserCheck, label: 'Presensi Siswa' },
+      { to: '/tujuan-pembelajaran', icon: Target, label: 'Tujuan Pembelajaran' },
+      { to: '/kelas-mengaji', icon: Book, label: 'Kelas Mengaji' },
+      { to: '/input-nilai', icon: Edit3, label: 'Input Nilai' },
+      { to: '/leger-nilai', icon: ClipboardList, label: 'Leger Nilai' },
+      { to: '/catatan-wali', icon: FileText, label: 'Catatan Wali Kelas' },
+      { to: '/rapor-guru', icon: Award, label: 'Cetak Rapor' },
+      { to: '/kartu-sampul-rapor', icon: CreditCard, label: 'Kartu Sampul Rapor' },
+    ],
   },
   {
-    group: "Akademik & Presensi",
+    id: 'ujian-cbt',
+    group: 'Ujian CBT & Asesmen',
     items: [
-      { to: "/jadwal-guru", icon: CalendarDays, label: "Jadwal Mengajar" },
-      { to: "/presensi-guru", icon: Clock, label: "Presensi Pegawai" },
-      { to: "/cetak-qr-presensi-guru", icon: QrCode, label: "Cetak QR Absensi Guru" },
-      { to: "/presensi-siswa", icon: UserCheck, label: "Presensi Siswa" },
-      { to: "/tujuan-pembelajaran", icon: Target, label: "Tujuan Pembelajaran" },
-      { to: "/kelas-mengaji", icon: Book, label: "Kelas Mengaji" },
-      { to: "/input-nilai", icon: Edit3, label: "Input Nilai" },
-      { to: "/leger-nilai", icon: ClipboardList, label: "Leger Nilai" },
-      { to: "/catatan-wali", icon: FileText, label: "Catatan Wali Kelas" },
-      { to: "/rapor-guru", icon: Award, label: "Cetak Rapor" },
-      { to: "/kartu-sampul-rapor", icon: CreditCard, label: "Kartu Sampul Rapor" }
-    ]
+      { to: '/cbt/sop-ujian', icon: FileCheck, label: 'SOP' },
+      { to: '/cbt/jadwal', icon: CalendarDays, label: 'Jadwal Ujian' },
+      { to: '/cbt/bank-soal', icon: BookOpen, label: 'Paket Soal' },
+      { to: '/cbt/remedial', icon: ClipboardList, label: 'Daftar Remedial' },
+    ],
   },
   {
-    group: "Ujian CBT & Asesmen",
+    id: 'kepegawaian-presensi',
+    group: 'Kepegawaian & Presensi',
     items: [
-      { to: "/cbt/sop-ujian", icon: FileCheck, label: "SOP" },
-      { to: "/cbt/jadwal", icon: CalendarDays, label: "Jadwal Ujian" },
-      { to: "/cbt/bank-soal", icon: BookOpen, label: "Paket Soal" },
-      { to: "/cbt/remedial", icon: ClipboardList, label: "Daftar Remedial" }
-    ]
+      { to: '/presensi-guru', icon: Clock, label: 'Presensi Pegawai' },
+      { to: '/cetak-qr-presensi-guru', icon: QrCode, label: 'Cetak QR Absensi Guru' },
+      { to: '/master-jam-guru', icon: Clock, label: 'Master Jam Kerja Guru' },
+      { to: '/data-pegawai', icon: UserCog, label: 'Data Pegawai' },
+      { to: '/pegawai-nonaktif', icon: UserMinus, label: 'Pegawai Nonaktif' },
+      { to: '/data-jabatan', icon: Briefcase, label: 'Data Jabatan' },
+    ],
   },
   {
-    group: "Keuangan",
+    id: 'kesiswaan-spmb',
+    group: 'Kesiswaan & SPMB',
     items: [
-      { to: "/input-biaya-pengembangan-mutu", icon: ClipboardList, label: "Biaya Pengembangan Mutu" },
-      { to: "/tagihan-siswa", icon: Wallet, label: "Tagihan Siswa" },
-      { to: "/cetak-surat-tagihan", icon: FileWarning, label: "Cetak Surat Tagihan" },
-      { to: "/pemasukan-lainnya", icon: DollarSign, label: "Pemasukan Lainnya" },
-      { to: "/pengeluaran", icon: CreditCard, label: "Pengeluaran" },
-      { to: "/rekap-honor-guru", icon: Briefcase, label: "Rekap Honor Guru" },
-      { to: "/rekap-keuangan", icon: PieChart, label: "Rekap Keuangan" }
-    ]
+      { to: '/data-siswa', icon: Users, label: 'Data Siswa Aktif' },
+      { to: '/verval-daposis', icon: FileCheck, label: 'VerVal Dapodik Siswa' },
+      { to: '/data-periodik-siswa', icon: ClipboardList, label: 'Data Periodik Siswa' },
+      { to: '/siswa-nonaktif', icon: UserMinus, label: 'Siswa Nonaktif' },
+      { to: '/kartu-siswa', icon: CreditCard, label: 'Cetak Kartu Siswa' },
+      { to: '/prestasi', icon: Trophy, label: 'Prestasi Siswa' },
+      { to: '/ekstrakurikuler', icon: Activity, label: 'Ekstrakurikuler' },
+      { to: '/kokurikuler', icon: Puzzle, label: 'Kokurikuler' },
+      { to: '/admin/pendaftaran-spmb', icon: FileText, label: 'Pendaftaran SPMB' },
+      { to: '/verifikasi-ppdb', icon: FileSignature, label: 'Verifikasi PPDB' },
+    ],
   },
   {
-    group: "Administrasi & Kesiswaan",
+    id: 'keuangan',
+    group: 'Keuangan',
     items: [
-      { to: "/surat-kepsek", icon: FileText, label: "Surat Kepsek" },
-      { to: "/surat-kesiswaan", icon: Mail, label: "Surat Kesiswaan" },
-      { to: "/kartu-siswa", icon: UserCog, label: "Cetak Kartu Siswa" },
-      { to: "/admin/pendaftaran-spmb", icon: FileText, label: "Pendaftaran SPMB" },
-      { to: "/verifikasi-ppdb", icon: FileSignature, label: "Verifikasi PPDB" },
-      { to: "/prestasi", icon: Trophy, label: "Prestasi Siswa" },
-      { to: "/ekstrakurikuler", icon: Activity, label: "Ekstrakurikuler" },
-      { to: "/kokurikuler", icon: Puzzle, label: "Kokurikuler" }
-    ]
+      { to: '/input-biaya-pengembangan-mutu', icon: ClipboardList, label: 'Biaya Pengembangan Mutu' },
+      { to: '/tagihan-siswa', icon: Wallet, label: 'Tagihan Siswa' },
+      { to: '/cetak-surat-tagihan', icon: FileWarning, label: 'Cetak Surat Tagihan' },
+      { to: '/pemasukan-lainnya', icon: DollarSign, label: 'Pemasukan Lainnya' },
+      { to: '/pengeluaran', icon: CreditCard, label: 'Pengeluaran' },
+      { to: '/rekap-honor-guru', icon: Briefcase, label: 'Rekap Honor Guru' },
+      { to: '/rekap-keuangan', icon: PieChart, label: 'Rekap Keuangan' },
+    ],
   },
   {
-    group: "Portal CMS",
+    id: 'master-data-surat',
+    group: 'Master Data & Surat',
     items: [
-      { to: "/cms-beranda", icon: LayoutDashboard, label: "Pengaturan Beranda" },
-      { to: "/cms-galeri", icon: ImageIcon, label: "Galeri Website" },
-      { to: "/cms-pengumuman", icon: Megaphone, label: "Pengumuman" }
-    ]
-  }
+      { to: '/data-lembaga', icon: Building2, label: 'Identitas Lembaga' },
+      { to: '/data-kelas', icon: School, label: 'Data Kelas' },
+      { to: '/data-ruang', icon: DoorOpen, label: 'Data Ruang' },
+      { to: '/mata-pelajaran', icon: BookOpen, label: 'Mata Pelajaran' },
+      { to: '/master-jam', icon: Clock, label: 'Master Jam Pelajaran' },
+      { to: '/master-jam-presensi', icon: Clock, label: 'Master Jam Presensi Siswa' },
+      { to: '/data-surat', icon: Mail, label: 'Data Surat' },
+      { to: '/surat-kepsek', icon: FileText, label: 'Surat Kepsek' },
+      { to: '/surat-kesiswaan', icon: Mail, label: 'Surat Kesiswaan' },
+    ],
+  },
+  {
+    id: 'portal-pengaturan',
+    group: 'Portal & Pengaturan',
+    items: [
+      { to: '/cms-beranda', icon: LayoutDashboard, label: 'Pengaturan Beranda' },
+      { to: '/cms-galeri', icon: ImageIcon, label: 'Galeri Website' },
+      { to: '/cms-pengumuman', icon: Megaphone, label: 'Pengumuman' },
+    ],
+  },
+];
+
+export const siswaMenusConfig = [
+  {
+    id: 'siswa-menu-utama',
+    group: 'Menu Utama',
+    items: [
+      { to: '/dashboard-siswa', icon: Home, label: 'Dashboard', keywords: 'beranda ringkasan home' },
+      { to: '/profil-siswa', icon: User, label: 'Profil Saya', keywords: 'biodata data diri akun' },
+    ],
+  },
+  {
+    id: 'siswa-akademik-ujian',
+    group: 'Akademik & Ujian',
+    items: [
+      { to: '/jadwal-pelajaran-siswa', icon: CalendarDays, label: 'Jadwal Pelajaran', keywords: 'mapel kelas harian mingguan' },
+      { to: '/presensi-saya', icon: CheckSquare, label: 'Presensi Saya', keywords: 'absen kehadiran sakit izin alpha' },
+      { to: '/cbt/jadwal-siswa', icon: Laptop, label: 'Ujian CBT', keywords: 'tes ulangan pts pas psas psat soal' },
+      { to: '/cbt/kisi-kisi-siswa', icon: ClipboardList, label: 'Kisi-Kisi Ujian', keywords: 'materi indikator persiapan belajar' },
+      { to: '/nilai-siswa', icon: FileText, label: 'Nilai Akademik', keywords: 'tugas harian ulangan hasil belajar' },
+      { to: '/rapor-siswa', icon: Award, label: 'Cetak Rapor', keywords: 'rapor digital laporan hasil belajar' },
+    ],
+  },
+  {
+    id: 'siswa-kesiswaan-keislaman',
+    group: 'Kesiswaan & Keislaman',
+    items: [
+      { to: '/mengaji-siswa', icon: Book, label: 'Kelas Mengaji', keywords: 'tahsin tahfidz quran ngaji iqro' },
+      { to: '/prestasi-ekskul-siswa', icon: Trophy, label: 'Prestasi & Ekskul', keywords: 'lomba penghargaan ekstrakurikuler bakat' },
+    ],
+  },
+  {
+    id: 'siswa-keuangan-informasi',
+    group: 'Keuangan & Informasi',
+    items: [
+      { to: '/tagihan-saya', icon: Wallet, label: 'Tagihan & Pembayaran', keywords: 'spp biaya mutu bayar tunggakan lunas' },
+      { to: '/pengumuman-siswa', icon: Megaphone, label: 'Pengumuman Sekolah', keywords: 'info berita warta surat edaran' },
+    ],
+  },
 ];

@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
+  FlatList,
   TouchableOpacity,
   ActivityIndicator,
   Alert,
@@ -12,6 +12,8 @@ import {
   DeviceEventEmitter,
   ToastAndroid,
   RefreshControl,
+  StatusBar,
+  Animated,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Picker } from '@react-native-picker/picker';
@@ -21,7 +23,8 @@ import {
   Search,
   CheckSquare,
   Square,
-  Scissors,
+  RefreshCw,
+  X,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -29,6 +32,13 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { supabase } from '../../services/supabaseClient';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
+import { useKeyboardInset } from '../hooks/useKeyboardInset';
+
+const GOLDEN = {
+  text: { xs: 10, sm: 13, base: 16, md: 20, lg: 26 },
+  space: { '2xs': 4, xs: 6, sm: 10, md: 16, lg: 26, xl: 42 },
+  radius: { sm: 6, md: 10, lg: 16, xl: 26, pill: 9999 },
+} as const;
 
 const CARDS_PER_PAGE = 12; // 2 kolom x 6 baris (8,5 x 4 cm pada A4 Portrait)
 
@@ -49,7 +59,9 @@ const escapeHtml = (val: any) =>
 
 export default function KartuSampulRaporScreen() {
   const insets = useSafeAreaInsets();
-  const bottomPadding = Math.max(insets.bottom, Platform.OS === 'android' ? 44 : 20);
+  const { keyboardHeight, isKeyboardVisible } = useKeyboardInset();
+  const skeletonAnim = useRef(new Animated.Value(0.45)).current;
+  const bottomSafe = Math.max(insets.bottom, Platform.OS === 'android' ? 24 : 16);
 
   const [dataKelas, setDataKelas] = useState<any[]>([]);
   const [allSiswa, setAllSiswa] = useState<any[]>([]);
@@ -60,6 +72,17 @@ export default function KartuSampulRaporScreen() {
   const [isAdminOrAllKelas, setIsAdminOrAllKelas] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isPrinting, setIsPrinting] = useState(false);
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(skeletonAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
+        Animated.timing(skeletonAnim, { toValue: 0.45, duration: 700, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [skeletonAnim]);
 
   const fetchData = async () => {
     setIsLoading(true);
@@ -111,7 +134,7 @@ export default function KartuSampulRaporScreen() {
         : siswaList;
       setSelectedIds(new Set(initialSiswa.map((s: any) => s.id)));
     } catch (err: any) {
-      Alert.alert('Error', `Gagal memuat data siswa: ${err.message}`);
+      Alert.alert('Error', `Gagal memuat data siswa: ${err?.message || ''}`);
     } finally {
       setIsLoading(false);
     }
@@ -188,7 +211,10 @@ export default function KartuSampulRaporScreen() {
 
   const buildPrintHtml = (students: any[]) => {
     const pages = chunkArray(students, CARDS_PER_PAGE);
-    const innerBorderCss = frameStyle === 'double' ? 'border: 1px solid #1f2937; padding: 2.2mm 3.5mm;' : 'border: none; padding: 2.5mm 3.5mm;';
+    const innerBorderCss =
+      frameStyle === 'double'
+        ? 'border: 1px solid #1f2937; padding: 2.2mm 3.5mm;'
+        : 'border: none; padding: 2.5mm 3.5mm;';
 
     const pagesHtml = pages
       .map(
@@ -330,7 +356,7 @@ export default function KartuSampulRaporScreen() {
         dialogTitle: `Kartu_Sampul_Rapor_${fileLabel}.pdf`,
       });
     } catch (err: any) {
-      Alert.alert('Error', `Gagal membuat PDF kartu: ${err.message}`);
+      Alert.alert('Error', `Gagal membuat PDF kartu: ${err?.message || ''}`);
     } finally {
       setIsPrinting(false);
     }
@@ -338,35 +364,37 @@ export default function KartuSampulRaporScreen() {
 
   const previewSample = selectedSiswaList[0] || kelasSiswaList[0] || null;
 
-  return (
-    <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: Math.max(insets.top, 20) + 12 }]}>
-        <View style={styles.headerRow}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <ChevronLeft color="#fff" size={24} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Kartu Sampul Rapor</Text>
+  const renderListHeader = () => (
+    <View style={styles.topStack}>
+      {/* KPI Seragam Putih */}
+      <View style={styles.kpiRow}>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>KARTU TERPILIH</Text>
+          <Text style={[styles.kpiValue, { color: '#1E257F' }]}>
+            {isLoading ? '—' : `${selectedSiswaList.length}/${kelasSiswaList.length}`}
+          </Text>
+          <Text style={styles.kpiSub} numberOfLines={1}>
+            {selectedKelas === 'SEMUA'
+              ? 'Semua Kelas'
+              : selectedKelas
+                ? `Kelas ${selectedKelas}`
+                : 'Pilih kelas'}
+          </Text>
         </View>
-        <Text style={styles.headerSubtitle}>
-          Label Nama, NISN, &amp; NIPD ukuran presisi 8,5 &times; 4 cm (12 kartu/A4).
-        </Text>
+
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>LEMBAR A4</Text>
+          <Text style={styles.kpiValue}>{isLoading ? '—' : `${pageCount} Hal`}</Text>
+          <Text style={styles.kpiSub} numberOfLines={1}>
+            8,5 &times; 4 cm • 12/hal
+          </Text>
+        </View>
       </View>
 
-      <ScrollView
-        refreshControl={
-          <RefreshControl
-            refreshing={pullRefreshing}
-            onRefresh={onPullRefresh}
-            colors={['#1E257F']}
-            tintColor="#1E257F"
-          />
-        }
-        style={styles.content}
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* FILTER CARD */}
-        <View style={styles.cardBox}>
-          <Text style={styles.label}>Pilih Kelas</Text>
+      {/* FILTER CARD */}
+      <View style={styles.cardBox}>
+        <View>
+          <Text style={styles.label}>PILIH KELAS</Text>
           <View style={styles.pickerWrapper}>
             <Picker selectedValue={selectedKelas} onValueChange={handleKelasChange}>
               {isAdminOrAllKelas && <Picker.Item label="Semua Kelas Aktif" value="SEMUA" />}
@@ -375,130 +403,216 @@ export default function KartuSampulRaporScreen() {
               ))}
             </Picker>
           </View>
+        </View>
 
-          <Text style={styles.label}>Gaya Bingkai</Text>
+        <View>
+          <Text style={styles.label}>GAYA BINGKAI</Text>
           <View style={styles.frameRow}>
             <TouchableOpacity
               style={[styles.frameChip, frameStyle === 'double' && styles.frameChipActive]}
               onPress={() => setFrameStyle('double')}
+              activeOpacity={0.8}
             >
-              <Text style={[styles.frameChipText, frameStyle === 'double' && styles.frameChipTextActive]}>
+              <Text
+                style={[styles.frameChipText, frameStyle === 'double' && styles.frameChipTextActive]}
+              >
                 Garis Ganda (Resmi)
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.frameChip, frameStyle === 'single' && styles.frameChipActive]}
               onPress={() => setFrameStyle('single')}
+              activeOpacity={0.8}
             >
-              <Text style={[styles.frameChipText, frameStyle === 'single' && styles.frameChipTextActive]}>
+              <Text
+                style={[styles.frameChipText, frameStyle === 'single' && styles.frameChipTextActive]}
+              >
                 Garis Tunggal
               </Text>
             </TouchableOpacity>
           </View>
-
-          <View style={styles.searchWrap}>
-            <Search size={16} color="#9ca3af" />
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Cari nama, NISN, atau NIPD..."
-              placeholderTextColor="#9ca3af"
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-            />
-          </View>
-
-          <View style={styles.infoBadge}>
-            <Scissors size={14} color="#4338CA" />
-            <Text style={styles.infoBadgeText}>
-              {selectedSiswaList.length} kartu terpilih &bull; {pageCount} lembar A4 (8,5 &times; 4 cm)
-            </Text>
-          </View>
         </View>
 
-        {/* SAMPLE PREVIEW */}
-        {previewSample && (
-          <View style={styles.previewBox}>
-            <Text style={styles.previewTitle}>Contoh Tampilan Kartu (8,5 &times; 4 cm)</Text>
-            <View style={styles.sampleOuter}>
-              <View style={[styles.sampleInner, frameStyle === 'double' && styles.sampleInnerDouble]}>
-                <Text style={styles.sampleTopLabel}>NAMA PESERTA DIDIK</Text>
-                <Text style={styles.sampleNama} numberOfLines={2}>
-                  {String(previewSample.nama || '-').toUpperCase()}
-                </Text>
-                <View style={styles.sampleDivider} />
-                <Text style={styles.sampleMeta}>NISN : {previewSample.nisn || '-'}</Text>
-                <Text style={styles.sampleMeta}>NIPD : {previewSample.nipd || '-'}</Text>
-              </View>
-            </View>
-          </View>
-        )}
-
-        {/* STUDENT SELECTION LIST */}
-        <View style={styles.cardBox}>
-          <View style={styles.listHeaderRow}>
-            <Text style={styles.listHeaderTitle}>
-              Pilih Siswa ({selectedSiswaList.length}/{kelasSiswaList.length})
-            </Text>
-            <View style={{ flexDirection: 'row', gap: 6 }}>
-              <TouchableOpacity style={styles.miniBtnPrimary} onPress={handleSelectAllVisible}>
-                <Text style={styles.miniBtnPrimaryText}>Pilih Semua</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.miniBtnNeutral} onPress={handleClearAllVisible}>
-                <Text style={styles.miniBtnNeutralText}>Kosongkan</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          {isLoading ? (
-            <ActivityIndicator size="large" color="#1E257F" style={{ marginVertical: 24 }} />
-          ) : visibleSiswaList.length === 0 ? (
-            <Text style={styles.emptyText}>Tidak ada siswa yang sesuai filter.</Text>
-          ) : (
-            visibleSiswaList.map((s) => {
-              const checked = selectedIds.has(s.id);
-              return (
-                <TouchableOpacity
-                  key={s.id}
-                  style={styles.studentRow}
-                  onPress={() => toggleStudent(s.id)}
-                  activeOpacity={0.7}
-                >
-                  {checked ? (
-                    <CheckSquare size={20} color="#1E257F" />
-                  ) : (
-                    <Square size={20} color="#d1d5db" />
-                  )}
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.studentName}>{s.nama}</Text>
-                    <Text style={styles.studentMeta}>
-                      NISN: {s.nisn || '-'} &bull; NIPD: {s.nipd || '-'}
-                    </Text>
-                  </View>
-                  <View style={styles.kelasPill}>
-                    <Text style={styles.kelasPillText}>{s.kelas}</Text>
-                  </View>
-                </TouchableOpacity>
-              );
-            })
+        <View style={styles.searchWrap}>
+          <Search size={16} color="#64748B" />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Cari nama, NISN, atau NIPD..."
+            placeholderTextColor="#94A3B8"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            returnKeyType="search"
+          />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
+              <X size={16} color="#64748B" />
+            </TouchableOpacity>
           )}
         </View>
+      </View>
 
-        <View style={{ height: 110 + bottomPadding }} />
-      </ScrollView>
+      {/* SAMPLE PREVIEW */}
+      {!isLoading && previewSample && (
+        <View style={styles.previewBox}>
+          <Text style={styles.previewTitle}>Contoh Tampilan Kartu (8,5 &times; 4 cm)</Text>
+          <View style={styles.sampleOuter}>
+            <View
+              style={[styles.sampleInner, frameStyle === 'double' && styles.sampleInnerDouble]}
+            >
+              <Text style={styles.sampleTopLabel}>NAMA PESERTA DIDIK</Text>
+              <Text style={styles.sampleNama} numberOfLines={2}>
+                {String(previewSample.nama || '-').toUpperCase()}
+              </Text>
+              <View style={styles.sampleDivider} />
+              <Text style={styles.sampleMeta}>NISN : {previewSample.nisn || '-'}</Text>
+              <Text style={styles.sampleMeta}>NIPD : {previewSample.nipd || '-'}</Text>
+            </View>
+          </View>
+        </View>
+      )}
 
-      {selectedSiswaList.length > 0 && (
-        <View style={[styles.floatingAction, { bottom: bottomPadding + 14 }]}>
+      {/* LIST ACTION HEADER */}
+      {!isLoading && (
+        <View style={styles.listHeaderRow}>
+          <Text style={styles.listHeaderTitle}>
+            Pilih Siswa ({selectedSiswaList.length}/{kelasSiswaList.length})
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            <TouchableOpacity
+              style={styles.miniBtnPrimary}
+              onPress={handleSelectAllVisible}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.miniBtnPrimaryText}>Pilih Semua</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.miniBtnNeutral}
+              onPress={handleClearAllVisible}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.miniBtnNeutralText}>Kosongkan</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
+      {isLoading && (
+        <View style={styles.skeletonStack}>
+          {[1, 2, 3, 4].map((idx) => (
+            <Animated.View key={idx} style={[styles.skeletonCard, { opacity: skeletonAnim }]} />
+          ))}
+        </View>
+      )}
+    </View>
+  );
+
+  return (
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor="#1E257F" />
+
+      {/* Fixed Solid #1E257F Header dengan Safe Area Dinamis */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 10, 44) }]}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.headerBtn}
+          hitSlop={8}
+          activeOpacity={0.75}
+          accessibilityLabel="Kembali"
+        >
+          <ChevronLeft color="#FFFFFF" size={24} />
+        </TouchableOpacity>
+
+        <View style={styles.headerTextWrap}>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            Kartu Sampul Rapor
+          </Text>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>
+            Label Nama, NISN &amp; NIPD • 8,5 &times; 4 cm
+          </Text>
+        </View>
+
+        <TouchableOpacity
+          onPress={fetchData}
+          disabled={isLoading}
+          style={[styles.headerBtn, isLoading && { opacity: 0.5 }]}
+          activeOpacity={0.75}
+          accessibilityLabel="Muat ulang data siswa"
+        >
+          <RefreshCw color="#FFFFFF" size={18} />
+        </TouchableOpacity>
+      </View>
+
+      <FlatList
+        data={isLoading ? [] : visibleSiswaList}
+        keyExtractor={(item) => String(item.id)}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={[
+          styles.listContent,
+          {
+            paddingBottom:
+              (selectedSiswaList.length > 0 && !isKeyboardVisible ? 96 : 24) +
+              bottomSafe +
+              keyboardHeight,
+          },
+        ]}
+        ListHeaderComponent={renderListHeader()}
+        refreshControl={
+          <RefreshControl
+            refreshing={pullRefreshing}
+            onRefresh={onPullRefresh}
+            colors={['#1E257F']}
+            tintColor="#1E257F"
+          />
+        }
+        ListEmptyComponent={
+          !isLoading ? (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyTitle}>Tidak Ada Siswa</Text>
+              <Text style={styles.emptyText}>Tidak ada siswa yang sesuai filter atau pencarian.</Text>
+            </View>
+          ) : null
+        }
+        renderItem={({ item: s }) => {
+          const checked = selectedIds.has(s.id);
+          return (
+            <TouchableOpacity
+              style={[styles.studentRow, checked && styles.studentRowActive]}
+              onPress={() => toggleStudent(s.id)}
+              activeOpacity={0.75}
+            >
+              {checked ? (
+                <CheckSquare size={20} color="#1E257F" />
+              ) : (
+                <Square size={20} color="#CBD5E1" />
+              )}
+              <View style={{ flex: 1 }}>
+                <Text style={styles.studentName}>{s.nama}</Text>
+                <Text style={styles.studentMeta}>
+                  NISN: {s.nisn || '-'} &bull; NIPD: {s.nipd || '-'}
+                </Text>
+              </View>
+              <View style={styles.kelasPill}>
+                <Text style={styles.kelasPillText}>{s.kelas}</Text>
+              </View>
+            </TouchableOpacity>
+          );
+        }}
+      />
+
+      {selectedSiswaList.length > 0 && !isKeyboardVisible && (
+        <View style={[styles.floatingAction, { bottom: bottomSafe + 12 }]}>
           <TouchableOpacity
-            style={styles.btnPrintFull}
+            style={[styles.btnPrintFull, isPrinting && { opacity: 0.7 }]}
             onPress={handlePrintPdf}
             disabled={isPrinting}
             activeOpacity={0.85}
           >
             {isPrinting ? (
-              <ActivityIndicator color="#fff" />
+              <ActivityIndicator color="#FFFFFF" />
             ) : (
               <>
-                <Printer color="#fff" size={20} />
+                <Printer color="#FFFFFF" size={18} />
                 <Text style={styles.btnPrintFullText}>
                   Cetak PDF ({selectedSiswaList.length} Kartu)
                 </Text>
@@ -512,90 +626,113 @@ export default function KartuSampulRaporScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f3f4f6' },
-  header: { backgroundColor: '#1E257F', paddingBottom: 18, paddingHorizontal: 20 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
-  backBtn: { marginRight: 14 },
-  headerTitle: { fontSize: 21, fontWeight: 'bold', color: '#fff' },
-  headerSubtitle: { color: '#e0e7ff', fontSize: 12.5 },
-
-  content: { flex: 1, padding: 16 },
-  cardBox: {
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 14,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 3,
-    elevation: 2,
+  container: { flex: 1, backgroundColor: '#F8F9FA' },
+  header: {
+    backgroundColor: '#1E257F',
+    paddingBottom: 14,
+    paddingHorizontal: GOLDEN.space.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: GOLDEN.space.sm,
   },
-  label: { fontSize: 12, fontWeight: 'bold', color: '#6b7280', marginBottom: 6 },
-  pickerWrapper: {
-    backgroundColor: '#f9fafb',
+  headerBtn: {
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTextWrap: { flex: 1 },
+  headerTitle: { fontSize: 18, fontWeight: '700', color: '#FFFFFF' },
+  headerSubtitle: { fontSize: 12, color: '#E0E7FF', marginTop: 2 },
+
+  listContent: { padding: GOLDEN.space.md, gap: 8 },
+  topStack: { gap: 12, marginBottom: 4 },
+
+  kpiRow: { flexDirection: 'row', gap: GOLDEN.space.sm },
+  kpiCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
     borderWidth: 1,
-    borderColor: '#e5e7eb',
-    borderRadius: 12,
-    marginBottom: 12,
+    borderColor: '#E2E8F0',
+    padding: 13,
+  },
+  kpiLabel: { fontSize: GOLDEN.text.xs, fontWeight: '700', color: '#64748B', letterSpacing: 0.5 },
+  kpiValue: {
+    fontSize: GOLDEN.text.md,
+    fontWeight: '800',
+    color: '#1A1818',
+    marginTop: 4,
+    fontVariant: ['tabular-nums'],
+  },
+  kpiSub: { fontSize: 11.5, color: '#64748B', marginTop: 2 },
+
+  cardBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.md,
+    gap: 10,
+  },
+  label: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#64748B',
+    marginBottom: 4,
+    letterSpacing: 0.4,
+  },
+  pickerWrapper: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
     overflow: 'hidden',
   },
-  frameRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  frameRow: { flexDirection: 'row', gap: 8 },
   frameChip: {
     flex: 1,
-    paddingVertical: 9,
-    borderRadius: 10,
-    backgroundColor: '#f3f4f6',
+    paddingVertical: 10,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#e5e7eb',
+    borderColor: '#E2E8F0',
     alignItems: 'center',
   },
   frameChipActive: { backgroundColor: '#ECEEFF', borderColor: '#1E257F' },
-  frameChipText: { fontSize: 12, fontWeight: '600', color: '#4b5563' },
+  frameChipText: { fontSize: 12, fontWeight: '600', color: '#475569' },
   frameChipTextActive: { color: '#1E257F', fontWeight: '700' },
 
   searchWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#f9fafb',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#e5e7eb',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    marginBottom: 10,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
+    paddingHorizontal: 12,
+    minHeight: 42,
   },
-  searchInput: { flex: 1, paddingVertical: 8, fontSize: 13, color: '#111827' },
-
-  infoBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#EEF2FF',
-    borderWidth: 1,
-    borderColor: '#C7D2FE',
-    borderRadius: 10,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-  },
-  infoBadgeText: { fontSize: 12, fontWeight: '700', color: '#3730A3' },
+  searchInput: { flex: 1, paddingVertical: 8, fontSize: 13, color: '#0F172A' },
 
   previewBox: {
-    backgroundColor: '#fff',
-    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
     padding: 14,
-    marginBottom: 14,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#e5e7eb',
+    borderColor: '#E2E8F0',
   },
-  previewTitle: { fontSize: 12, fontWeight: 'bold', color: '#4b5563', marginBottom: 10 },
+  previewTitle: { fontSize: 12, fontWeight: '700', color: '#475569', marginBottom: 10 },
   sampleOuter: {
     width: 280,
     height: 132,
     borderWidth: 1.5,
-    borderColor: '#000',
-    backgroundColor: '#fff',
+    borderColor: '#000000',
+    backgroundColor: '#FFFFFF',
     padding: 6,
   },
   sampleInner: {
@@ -606,16 +743,16 @@ const styles = StyleSheet.create({
   },
   sampleInnerDouble: {
     borderWidth: 1,
-    borderColor: '#1f2937',
+    borderColor: '#1F2937',
   },
   sampleTopLabel: {
     fontSize: 8.5,
     fontWeight: '700',
     letterSpacing: 1,
-    color: '#4b5563',
+    color: '#4B5563',
     marginBottom: 4,
   },
-  sampleNama: { fontSize: 13, fontWeight: 'bold', color: '#000', textAlign: 'center' },
+  sampleNama: { fontSize: 13, fontWeight: 'bold', color: '#000000', textAlign: 'center' },
   sampleDivider: {
     width: '85%',
     height: 1,
@@ -628,60 +765,77 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
-    paddingBottom: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f3f4f6',
+    paddingTop: 2,
   },
-  listHeaderTitle: { fontSize: 14, fontWeight: 'bold', color: '#1f2937' },
+  listHeaderTitle: { fontSize: 13.5, fontWeight: '700', color: '#1E293B' },
   miniBtnPrimary: {
     backgroundColor: '#ECEEFF',
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
+    paddingVertical: 6,
+    borderRadius: GOLDEN.radius.sm + 2,
   },
-  miniBtnPrimaryText: { fontSize: 11, fontWeight: '700', color: '#1E257F' },
+  miniBtnPrimaryText: { fontSize: 11.5, fontWeight: '700', color: '#1E257F' },
   miniBtnNeutral: {
-    backgroundColor: '#f3f4f6',
+    backgroundColor: '#E2E8F0',
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
+    paddingVertical: 6,
+    borderRadius: GOLDEN.radius.sm + 2,
   },
-  miniBtnNeutralText: { fontSize: 11, fontWeight: '600', color: '#4b5563' },
+  miniBtnNeutralText: { fontSize: 11.5, fontWeight: '600', color: '#475569' },
+
+  skeletonStack: { gap: 8 },
+  skeletonCard: { height: 64, borderRadius: GOLDEN.radius.md + 2, backgroundColor: '#E2E8F0' },
+
+  emptyBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 28,
+    alignItems: 'center',
+  },
+  emptyTitle: { fontSize: 15, fontWeight: '700', color: '#1E293B' },
+  emptyText: { textAlign: 'center', color: '#64748B', marginTop: 4, fontSize: 12.5 },
 
   studentRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f3f4f6',
+    padding: 12,
+    borderRadius: GOLDEN.radius.md + 2,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
-  studentName: { fontSize: 13.5, fontWeight: 'bold', color: '#1f2937' },
-  studentMeta: { fontSize: 11.5, color: '#6b7280', marginTop: 1 },
+  studentRowActive: {
+    borderColor: '#C7D2FE',
+    backgroundColor: '#F8FAFF',
+  },
+  studentName: { fontSize: 13.5, fontWeight: '700', color: '#0F172A' },
+  studentMeta: { fontSize: 11.5, color: '#64748B', marginTop: 1, fontVariant: ['tabular-nums'] },
   kelasPill: {
-    backgroundColor: '#f3f4f6',
+    backgroundColor: '#F1F5F9',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
-  kelasPillText: { fontSize: 10.5, fontWeight: '700', color: '#4b5563' },
-  emptyText: { textAlign: 'center', color: '#9ca3af', paddingVertical: 20, fontSize: 13 },
+  kelasPillText: { fontSize: 10.5, fontWeight: '700', color: '#475569' },
 
-  floatingAction: { position: 'absolute', left: 16, right: 16 },
+  floatingAction: { position: 'absolute', left: GOLDEN.space.md, right: GOLDEN.space.md },
   btnPrintFull: {
     backgroundColor: '#1E257F',
-    paddingVertical: 15,
-    borderRadius: 16,
+    minHeight: 48,
+    paddingVertical: 13,
+    borderRadius: GOLDEN.radius.lg,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     shadowColor: '#1E257F',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.3,
     shadowRadius: 8,
-    elevation: 6,
+    elevation: 5,
   },
-  btnPrintFullText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
+  btnPrintFullText: { color: '#FFFFFF', fontSize: 14.5, fontWeight: '700' },
 });

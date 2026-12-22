@@ -1,8 +1,20 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { FileText, Award, BookOpen, Search, BarChart3, RefreshCw, Info } from 'lucide-react';
-import Swal from 'sweetalert2';
 import {
+  FileText,
+  BookOpen,
+  Search,
+  RefreshCw,
+  Info,
+  X,
+  RotateCcw,
+} from 'lucide-react';
+import Swal from 'sweetalert2';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
+import {
+  getDefaultTahunPelajaran,
+  getDefaultSemester,
+  getDaftarTahunPelajaran,
   getKolomUjianAkhirLabel,
   fetchStudentMergedNilai,
   groupStudentNilaiByMapel,
@@ -10,24 +22,37 @@ import {
 import { resolveFreshSiswaSession } from '../utils/resolveFreshSiswaSession';
 import { autoFinalizeExpiredCbtSessions } from '../services/cbt/cbtAutoFinalizeService';
 
+const PREDIKAT_LEGEND = [
+  { huruf: 'A', range: '90–100', cls: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+  { huruf: 'B', range: '80–89', cls: 'text-blue-700 bg-blue-50 border-blue-200' },
+  { huruf: 'C', range: '70–79', cls: 'text-amber-700 bg-amber-50 border-amber-200' },
+  { huruf: 'D', range: '< 70', cls: 'text-red-700 bg-red-50 border-red-200' },
+];
+
 export default function NilaiSiswa() {
+  const stickyHeaderRef = useStickyPageHeader();
+  const fetchSeqRef = useRef(0);
+
+  const defaultTahun = getDefaultTahunPelajaran();
+  const defaultSemester = getDefaultSemester();
+  const baseTahunOptions = useMemo(() => getDaftarTahunPelajaran(2023), []);
+
   const [rawNilaiRows, setRawNilaiRows] = useState([]);
   const [cbtAddedCount, setCbtAddedCount] = useState(0);
   const [dataMapel, setDataMapel] = useState({});
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [userData, setUserData] = useState(null);
 
-  const currentYear = new Date().getFullYear();
-
-  const [availableTahun, setAvailableTahun] = useState([
-    `${currentYear - 2}/${currentYear - 1}`,
-    `${currentYear - 1}/${currentYear}`,
-    `${currentYear}/${currentYear + 1}`,
-    `${currentYear + 1}/${currentYear + 2}`,
-  ]);
-  const [filterTahun, setFilterTahun] = useState('Semua');
-  const [filterSemester, setFilterSemester] = useState('Semua');
+  const [extraTahun, setExtraTahun] = useState([]);
+  const [filterTahun, setFilterTahun] = useState(defaultTahun);
+  const [filterSemester, setFilterSemester] = useState(defaultSemester);
   const [searchTerm, setSearchTerm] = useState('');
+
+  const availableTahun = useMemo(() => {
+    const merged = new Set([...baseTahunOptions, ...extraTahun]);
+    return Array.from(merged).sort((a, b) => b.localeCompare(a));
+  }, [baseTahunOptions, extraTahun]);
 
   useEffect(() => {
     const fetchMapel = async () => {
@@ -49,8 +74,14 @@ export default function NilaiSiswa() {
     fetchMapel();
   }, []);
 
-  const fetchNilai = async () => {
-    setIsLoading(true);
+  const fetchNilai = async ({ silent = false } = {}) => {
+    const seq = ++fetchSeqRef.current;
+    if (silent) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
+
     try {
       const session = localStorage.getItem('user_siswa');
       if (!session) throw new Error('Sesi tidak ditemukan. Silakan login kembali.');
@@ -58,54 +89,70 @@ export default function NilaiSiswa() {
       const parsed = JSON.parse(session);
       const resolved = await resolveFreshSiswaSession(parsed, { persist: true });
       const activeUser = resolved?.siswa || parsed;
+      if (seq !== fetchSeqRef.current) return;
       setUserData(activeUser);
 
       if (activeUser?.id) {
         await autoFinalizeExpiredCbtSessions(supabase, { siswaId: activeUser.id });
       }
 
-      const { rows, availableTahun: yearsFromData, cbtAddedCount: addedFromCbt } =
-        await fetchStudentMergedNilai(supabase, {
-          siswa: activeUser,
-          filterTahun,
-          filterSemester,
-        });
+      const {
+        rows,
+        availableTahun: yearsFromData,
+        cbtAddedCount: addedFromCbt,
+      } = await fetchStudentMergedNilai(supabase, {
+        siswa: activeUser,
+        filterTahun,
+        filterSemester,
+      });
+
+      if (seq !== fetchSeqRef.current) return;
 
       if (yearsFromData && yearsFromData.length > 0) {
-        setAvailableTahun((prev) => [...new Set([...prev, ...yearsFromData])].sort());
+        setExtraTahun((prev) => Array.from(new Set([...prev, ...yearsFromData])));
       }
 
       setRawNilaiRows(rows || []);
       setCbtAddedCount(addedFromCbt || 0);
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       console.error('Error fetching nilai:', err);
-      Swal.fire({ icon: 'error', title: 'Gagal', text: 'Gagal memuat data nilai.' });
+      Swal.fire({
+        icon: 'error',
+        title: 'Gagal Memuat Nilai',
+        text: err?.message || 'Gagal memuat data nilai akademik.',
+        confirmButtonColor: '#1E257F',
+      });
     } finally {
-      setIsLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   };
 
   useEffect(() => {
-    fetchNilai();
+    fetchNilai({ silent: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterTahun, filterSemester]);
 
   const getPredikat = (nilai) => {
     const num = parseFloat(nilai) || 0;
-    if (num >= 90) return { huruf: 'A', warna: 'text-green-600 bg-green-50 border-green-200' };
-    if (num >= 80) return { huruf: 'B', warna: 'text-blue-600 bg-blue-50 border-blue-200' };
-    if (num >= 70) return { huruf: 'C', warna: 'text-yellow-600 bg-yellow-50 border-yellow-200' };
-    return { huruf: 'D', warna: 'text-red-600 bg-red-50 border-red-200' };
+    if (num >= 90) return { huruf: 'A', warna: 'text-emerald-700 bg-emerald-50 border-emerald-200' };
+    if (num >= 80) return { huruf: 'B', warna: 'text-blue-700 bg-blue-50 border-blue-200' };
+    if (num >= 70) return { huruf: 'C', warna: 'text-amber-700 bg-amber-50 border-amber-200' };
+    return { huruf: 'D', warna: 'text-red-700 bg-red-50 border-red-200' };
   };
 
-  const getMapelScores = (item) => {
-    return [item.tugas1, item.tugas2, item.tugas3, item.tugas4, item.pts, item.pas, item.praktik].filter(
+  const getMapelScores = (item) =>
+    [item.tugas1, item.tugas2, item.tugas3, item.tugas4, item.pts, item.pas, item.praktik].filter(
       (v) => v !== null && v !== undefined
     );
-  };
 
-  const dataNilai = useMemo(() => {
-    return groupStudentNilaiByMapel(rawNilaiRows, dataMapel).list;
-  }, [rawNilaiRows, dataMapel]);
+  const dataNilai = useMemo(
+    () => groupStudentNilaiByMapel(rawNilaiRows, dataMapel).list,
+    [rawNilaiRows, dataMapel]
+  );
 
   const filteredNilai = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -116,216 +163,351 @@ export default function NilaiSiswa() {
     });
   }, [dataNilai, dataMapel, searchTerm]);
 
-  // Hitung Rata-rata Total
-  let totalSemuaMapel = 0;
-  let countMapelWithScores = 0;
+  const summary = useMemo(() => {
+    let totalSemuaMapel = 0;
+    let countMapelWithScores = 0;
+    filteredNilai.forEach((item) => {
+      const scores = getMapelScores(item);
+      if (scores.length > 0) {
+        totalSemuaMapel += scores.reduce((sum, val) => sum + val, 0) / scores.length;
+        countMapelWithScores++;
+      }
+    });
+    const avgNum = countMapelWithScores > 0 ? totalSemuaMapel / countMapelWithScores : null;
+    return {
+      avgText: avgNum !== null ? avgNum.toFixed(1) : '-',
+      predikat: avgNum !== null ? getPredikat(avgNum) : null,
+      countMapelWithScores,
+    };
+  }, [filteredNilai]);
 
-  filteredNilai.forEach((item) => {
-    const scores = getMapelScores(item);
-    if (scores.length > 0) {
-      const avg = scores.reduce((sum, val) => sum + val, 0) / scores.length;
-      totalSemuaMapel += avg;
-      countMapelWithScores++;
-    }
-  });
+  const isFilterModified =
+    filterTahun !== defaultTahun || filterSemester !== defaultSemester || Boolean(searchTerm.trim());
 
-  const rataRataKeseluruhan =
-    countMapelWithScores > 0 ? (totalSemuaMapel / countMapelWithScores).toFixed(1) : '0';
+  const handleResetFilter = () => {
+    setFilterTahun(defaultTahun);
+    setFilterSemester(defaultSemester);
+    setSearchTerm('');
+  };
+
+  const akhirLabel = getKolomUjianAkhirLabel(filterSemester, userData?.tingkat, userData?.kelas);
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6 animate-in fade-in duration-300">
-      {/* Header Banner */}
-      <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 relative overflow-hidden flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div className="absolute top-0 right-0 w-32 h-32 bg-[#1E257F]/5 rounded-bl-full -z-0"></div>
-        <div className="relative z-10">
-          <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
-            <FileText className="text-[#1E257F]" /> Nilai Harian & Ujian
-          </h2>
-          <p className="text-gray-500 mt-1">Pantau perkembangan nilai akademik kamu per semester.</p>
-        </div>
-
-        <div className="grid grid-cols-2 w-full md:flex md:w-auto items-center gap-3 relative z-10 mt-4 md:mt-0">
-          <select
-            aria-label="Filter semester"
-            value={filterSemester}
-            onChange={(e) => setFilterSemester(e.target.value)}
-            className="w-full md:w-auto md:min-w-[168px] px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-[#1E257F] outline-none text-sm font-semibold text-gray-700"
-          >
-            <option value="Semua">Semua Semester</option>
-            <option value="Ganjil">Semester Ganjil</option>
-            <option value="Genap">Semester Genap</option>
-          </select>
-          <select
-            aria-label="Filter tahun pelajaran"
-            value={filterTahun}
-            onChange={(e) => setFilterTahun(e.target.value)}
-            className="w-full md:w-auto md:min-w-[148px] px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-[#1E257F] outline-none text-sm font-semibold text-gray-700"
-          >
-            <option value="Semua">Semua Tahun</option>
-            {availableTahun.map((thn) => (
-              <option key={thn} value={thn}>
-                {thn}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={fetchNilai}
-            disabled={isLoading}
-            aria-label="Segarkan data nilai"
-            title="Segarkan data nilai"
-            className="col-span-2 md:col-span-1 p-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition flex items-center justify-center shrink-0"
-          >
-            <RefreshCw size={18} className={isLoading ? 'animate-spin' : ''} />
-          </button>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* Kolom Kiri: Rata-rata & Keterangan Predikat */}
-        <div className="md:col-span-1 space-y-6">
-          <div className="bg-gradient-to-br from-[#1E257F] to-[#2a349c] rounded-2xl p-6 text-white shadow-lg relative overflow-hidden">
-            <BarChart3 className="absolute right-[-10px] bottom-[-10px] opacity-20 text-white" size={120} />
-            <div className="relative z-10">
-              <div className="text-white/80 font-medium text-xs mb-1 uppercase tracking-wider">
-                {filterSemester === 'Semua'
-                  ? 'Rata-rata Nilai Akademik'
-                  : `Rata-rata Semester ${filterSemester}`}
-              </div>
-              <h3 className="text-5xl font-black mb-2">{rataRataKeseluruhan}</h3>
-              <p className="text-xs text-white/80">
-                Dari {countMapelWithScores} mata pelajaran yang dinilai
+    <div className="min-h-full bg-bgSoft">
+      {/* Sticky Page Header (Standar SMP IT HM 4B) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <FileText className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight truncate">
+                Nilai Akademik
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5 truncate">
+                Pantau perkembangan nilai harian, PSTS, ujian akhir, dan praktik per semester
               </p>
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-100">
-            <h4 className="font-bold text-gray-800 mb-4 flex items-center gap-2 border-b pb-2">
-              <Award size={18} className="text-yellow-500" /> Keterangan Predikat
-            </h4>
-            <ul className="space-y-3 text-sm">
-              <li className="flex items-center justify-between">
-                <span className="font-medium text-gray-600">90 - 100</span>
-                <span className="w-8 h-8 flex items-center justify-center rounded-lg font-bold text-green-700 bg-green-100 border border-green-200">
-                  A
-                </span>
-              </li>
-              <li className="flex items-center justify-between">
-                <span className="font-medium text-gray-600">80 - 89</span>
-                <span className="w-8 h-8 flex items-center justify-center rounded-lg font-bold text-blue-700 bg-blue-100 border border-blue-200">
-                  B
-                </span>
-              </li>
-              <li className="flex items-center justify-between">
-                <span className="font-medium text-gray-600">70 - 79</span>
-                <span className="w-8 h-8 flex items-center justify-center rounded-lg font-bold text-yellow-700 bg-yellow-100 border border-yellow-200">
-                  C
-                </span>
-              </li>
-              <li className="flex items-center justify-between">
-                <span className="font-medium text-gray-600">&lt; 70</span>
-                <span className="w-8 h-8 flex items-center justify-center rounded-lg font-bold text-red-700 bg-red-100 border border-red-200">
-                  D
-                </span>
-              </li>
-            </ul>
-          </div>
+          <button
+            type="button"
+            onClick={() => fetchNilai({ silent: true })}
+            disabled={isLoading || isRefreshing}
+            aria-busy={isRefreshing}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 text-xs font-bold transition disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-primary' : ''}`}
+              aria-hidden="true"
+            />
+            <span>{isRefreshing ? 'Memuat...' : 'Muat Ulang'}</span>
+          </button>
         </div>
+      </header>
 
-        {/* Kolom Kanan: Tabel Nilai Mata Pelajaran */}
-        <div className="md:col-span-2 bg-white rounded-2xl shadow-sm border border-gray-100 flex flex-col h-[600px] min-w-0">
-          <div className="p-5 border-b border-gray-100 shrink-0 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      <div className="space-y-6 pb-8">
+        {/* KPI Seragam Putih (Standar 4C & Golden Ratio) */}
+        <section
+          aria-label="Ringkasan nilai akademik"
+          className="grid grid-cols-1 md:grid-cols-3 gap-4"
+        >
+          <div className="rounded-2xl bg-white border border-gray-200 p-4 sm:p-5 shadow-sm">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+              {filterSemester === 'Semua'
+                ? 'Rata-Rata Nilai Akademik'
+                : `Rata-Rata Semester ${filterSemester}`}
+            </p>
+            <div className="mt-1.5 flex items-center gap-2.5">
+              <p className="text-2xl font-extrabold text-primary tabular-nums">
+                {isLoading ? '—' : summary.avgText}
+              </p>
+              {!isLoading && summary.predikat && (
+                <span
+                  className={`px-2 py-0.5 rounded-md text-xs font-bold border ${summary.predikat.warna}`}
+                >
+                  Predikat {summary.predikat.huruf}
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-gray-600">
+              Periode: {filterTahun === 'Semua' ? 'Semua Tahun' : filterTahun} •{' '}
+              {filterSemester === 'Semua' ? 'Semua Semester' : filterSemester}
+            </p>
+          </div>
+
+          <div className="rounded-2xl bg-white border border-gray-200 p-4 sm:p-5 shadow-sm">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+              Mata Pelajaran Dinilai
+            </p>
+            <p className="mt-1.5 text-2xl font-extrabold text-gray-900 tabular-nums">
+              {isLoading ? '—' : summary.countMapelWithScores}
+            </p>
+            <p className="mt-1 text-xs text-gray-600">
+              Dari {filteredNilai.length} mata pelajaran yang ditampilkan
+            </p>
+          </div>
+
+          <div className="rounded-2xl bg-white border border-gray-200 p-4 sm:p-5 shadow-sm">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+              Integrasi Hasil CBT
+            </p>
+            <p className="mt-1.5 text-2xl font-extrabold text-indigo-700 tabular-nums">
+              {isLoading ? '—' : cbtAddedCount}
+            </p>
+            <p className="mt-1 text-xs text-gray-600">
+              {cbtAddedCount > 0
+                ? 'Nilai ujian CBT otomatis masuk ke tabel'
+                : 'Belum ada nilai CBT baru pada periode ini'}
+            </p>
+          </div>
+        </section>
+
+        {/* Kartu Filter & Pencarian */}
+        <section
+          aria-label="Filter nilai akademik"
+          className="rounded-2xl bg-white border border-gray-200 p-4 sm:p-5 shadow-sm space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold uppercase tracking-wider text-gray-600">
+              Filter Periode &amp; Pencarian
+            </p>
+            {isFilterModified && (
+              <button
+                type="button"
+                onClick={handleResetFilter}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-primary hover:underline"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Reset ke Periode Berjalan</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
+            <div className="lg:col-span-3">
+              <label
+                htmlFor="ns-filter-tahun"
+                className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1.5"
+              >
+                Tahun Pelajaran
+              </label>
+              <select
+                id="ns-filter-tahun"
+                value={filterTahun}
+                onChange={(e) => setFilterTahun(e.target.value)}
+                className="w-full min-h-[42px] px-3 py-2 bg-gray-50 focus:bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary text-xs sm:text-sm font-semibold text-gray-900 tabular-nums"
+              >
+                <option value="Semua">Semua Tahun</option>
+                {availableTahun.map((thn) => (
+                  <option key={thn} value={thn}>
+                    {thn}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="lg:col-span-3">
+              <label
+                htmlFor="ns-filter-semester"
+                className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1.5"
+              >
+                Semester
+              </label>
+              <select
+                id="ns-filter-semester"
+                value={filterSemester}
+                onChange={(e) => setFilterSemester(e.target.value)}
+                className="w-full min-h-[42px] px-3 py-2 bg-gray-50 focus:bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary text-xs sm:text-sm font-semibold text-gray-900"
+              >
+                <option value="Semua">Semua Semester</option>
+                <option value="Ganjil">Semester Ganjil</option>
+                <option value="Genap">Semester Genap</option>
+              </select>
+            </div>
+
+            <div className="sm:col-span-2 lg:col-span-6">
+              <label
+                htmlFor="ns-search-mapel"
+                className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1.5"
+              >
+                Cari Mata Pelajaran
+              </label>
+              <search className="relative">
+                <Search
+                  className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  id="ns-search-mapel"
+                  type="search"
+                  placeholder="Ketik nama mata pelajaran..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-full min-h-[42px] pl-9 pr-8 py-2 bg-gray-50 focus:bg-white border border-gray-200 rounded-xl text-xs sm:text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    aria-label="Hapus pencarian"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+              </search>
+            </div>
+          </div>
+        </section>
+
+        {/* Tabel Rincian Nilai Mata Pelajaran — Lebar Penuh 100% (Standar 4G #2) */}
+        <section
+          aria-labelledby="tabel-nilai-siswa-heading"
+          className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden"
+        >
+          <div className="px-4 sm:px-5 py-3.5 border-b border-gray-100 bg-bgSoft/70 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
             <div>
               <h3
                 id="tabel-nilai-siswa-heading"
-                className="font-bold text-gray-800 text-base flex items-center gap-2"
+                className="font-bold text-gray-900 text-sm flex items-center gap-2"
               >
-                <BookOpen className="text-[#1E257F]" size={18} /> Rincian Nilai Mata Pelajaran
+                <BookOpen className="w-4 h-4 text-primary" aria-hidden="true" />
+                <span>Rincian Nilai Mata Pelajaran</span>
               </h3>
               {cbtAddedCount > 0 && (
-                <p className="text-xs text-indigo-600 mt-1 flex items-center gap-1">
-                  <Info size={13} className="shrink-0" />
+                <p className="text-xs text-indigo-700 mt-1 flex items-center gap-1">
+                  <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>Nilai bertanda CBT ditarik otomatis dari hasil Ujian CBT.</span>
                 </p>
               )}
             </div>
-            <div className="relative w-full sm:w-64">
-              <Search
-                className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"
-                size={16}
-              />
-              <input
-                type="text"
-                aria-label="Cari mata pelajaran"
-                placeholder="Cari mapel..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-[#1E257F] outline-none text-sm bg-gray-50"
-              />
+
+            {/* Legenda Predikat Ringkas */}
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="font-bold text-gray-500 uppercase tracking-wider mr-0.5">
+                Predikat:
+              </span>
+              {PREDIKAT_LEGEND.map((p) => (
+                <span
+                  key={p.huruf}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold border ${p.cls}`}
+                >
+                  <span>{p.huruf}</span>
+                  <span className="font-medium opacity-85">({p.range})</span>
+                </span>
+              ))}
             </div>
           </div>
 
-          <div
-            tabIndex={0}
-            role="region"
-            aria-labelledby="tabel-nilai-siswa-heading"
-            className="flex-1 overflow-auto p-0 custom-scrollbar w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1E257F]"
-          >
-            {isLoading ? (
-              <div className="flex flex-col justify-center items-center py-20 text-gray-400">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#1E257F] mb-3"></div>
-                <p className="text-xs">Memuat data nilai...</p>
-              </div>
-            ) : filteredNilai.length === 0 ? (
-              <div className="text-center py-16 text-gray-500">
-                <FileText size={48} className="mx-auto text-gray-300 mb-4" />
-                <p className="font-semibold text-gray-700">Belum ada nilai yang diinputkan</p>
-                <p className="text-xs text-gray-400 mt-1">
-                  Nilai harian maupun hasil ujian CBT kamu belum tersedia untuk semester atau tahun ini.
-                </p>
-              </div>
-            ) : (
-              <table className="w-full min-w-max text-left border-separate border-spacing-0 whitespace-nowrap">
-                <thead className="bg-[#F8F9FA] text-[#1A1818] uppercase text-xs font-bold sticky top-0 z-20">
+          {isLoading ? (
+            <div className="p-5 space-y-3" aria-busy="true" aria-label="Memuat rincian nilai">
+              <div className="h-10 rounded-xl bg-gray-200/80 animate-pulse" />
+              {[1, 2, 3, 4, 5, 6].map((i) => (
+                <div key={i} className="h-12 rounded-xl bg-gray-100 animate-pulse" />
+              ))}
+            </div>
+          ) : filteredNilai.length === 0 ? (
+            <div className="text-center py-16 px-4 text-gray-500">
+              <FileText className="w-11 h-11 mx-auto text-gray-300 mb-3" aria-hidden="true" />
+              <p className="font-bold text-sm text-gray-700">Belum ada nilai yang tercatat</p>
+              <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
+                Nilai harian maupun hasil ujian CBT kamu belum tersedia untuk filter periode atau
+                pencarian ini.
+              </p>
+            </div>
+          ) : (
+            <div
+              tabIndex={0}
+              role="region"
+              aria-labelledby="tabel-nilai-siswa-heading"
+              className="overflow-auto max-h-[68vh] w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+            >
+              <table className="w-full min-w-[780px] text-left border-separate border-spacing-0 whitespace-nowrap">
+                <thead className="sticky top-0 z-20">
                   <tr>
                     <th
                       scope="col"
-                      className="px-5 py-3.5 bg-[#F8F9FA] border-b border-[#E2E8F0] sticky left-0 z-30 shadow-[1px_0_0_0_#E2E8F0]"
+                      className="px-4 py-3 bg-primary text-white text-[11px] font-bold uppercase tracking-wider border-b border-r border-indigo-900/40 min-w-[210px] sticky left-0 z-[25] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.2)]"
                     >
                       Mata Pelajaran
                     </th>
-                    <th scope="col" className="px-3 py-3.5 text-center bg-[#F8F9FA] border-b border-[#E2E8F0]">
+                    <th
+                      scope="col"
+                      className="px-3 py-3 text-center bg-primary text-white text-[11px] font-bold uppercase tracking-wider border-b border-r border-indigo-900/40 w-[76px]"
+                    >
                       Tugas 1
                     </th>
-                    <th scope="col" className="px-3 py-3.5 text-center bg-[#F8F9FA] border-b border-[#E2E8F0]">
+                    <th
+                      scope="col"
+                      className="px-3 py-3 text-center bg-primary text-white text-[11px] font-bold uppercase tracking-wider border-b border-r border-indigo-900/40 w-[76px]"
+                    >
                       Tugas 2
                     </th>
-                    <th scope="col" className="px-3 py-3.5 text-center bg-[#F8F9FA] border-b border-[#E2E8F0]">
+                    <th
+                      scope="col"
+                      className="px-3 py-3 text-center bg-primary text-white text-[11px] font-bold uppercase tracking-wider border-b border-r border-indigo-900/40 w-[76px]"
+                    >
                       Tugas 3
                     </th>
-                    <th scope="col" className="px-3 py-3.5 text-center bg-[#F8F9FA] border-b border-[#E2E8F0]">
+                    <th
+                      scope="col"
+                      className="px-3 py-3 text-center bg-primary text-white text-[11px] font-bold uppercase tracking-wider border-b border-r border-indigo-900/40 w-[76px]"
+                    >
                       Tugas 4
                     </th>
-                    <th scope="col" className="px-3 py-3.5 text-center bg-[#F8F9FA] border-b border-[#E2E8F0]">
+                    <th
+                      scope="col"
+                      className="px-3 py-3 text-center bg-primary text-white text-[11px] font-bold uppercase tracking-wider border-b border-r border-indigo-900/40 w-[86px]"
+                    >
                       PSTS
                     </th>
-                    <th scope="col" className="px-3 py-3.5 text-center bg-[#F8F9FA] border-b border-[#E2E8F0]">
-                      {getKolomUjianAkhirLabel(filterSemester, userData?.tingkat, userData?.kelas)}
+                    <th
+                      scope="col"
+                      className="px-3 py-3 text-center bg-primary text-white text-[11px] font-bold uppercase tracking-wider border-b border-r border-indigo-900/40 w-[96px]"
+                    >
+                      {akhirLabel}
                     </th>
-                    <th scope="col" className="px-3 py-3.5 text-center bg-[#F8F9FA] border-b border-[#E2E8F0]">
-                      <span className="block leading-tight">
-                        Ujian
-                        <br />
-                        Praktik
-                      </span>
+                    <th
+                      scope="col"
+                      className="px-3 py-3 text-center bg-primary text-white text-[11px] font-bold uppercase tracking-wider border-b border-r border-indigo-900/40 w-[86px]"
+                    >
+                      Ujian Praktik
                     </th>
-                    <th scope="col" className="px-5 py-3.5 text-center bg-[#F8F9FA] border-b border-[#E2E8F0]">
+                    <th
+                      scope="col"
+                      className="px-4 py-3 text-center bg-primary text-white text-[11px] font-bold uppercase tracking-wider border-b border-indigo-900/40 w-[112px]"
+                    >
                       Rata-rata
                     </th>
                   </tr>
                 </thead>
-                <tbody className="text-sm">
-                  {filteredNilai.map((item) => {
+                <tbody className="text-xs sm:text-sm">
+                  {filteredNilai.map((item, idx) => {
                     const scores = getMapelScores(item);
                     const avg =
                       scores.length > 0
@@ -334,36 +516,36 @@ export default function NilaiSiswa() {
                     const predikat = scores.length > 0 ? getPredikat(avg) : null;
                     const mapelName =
                       dataMapel[String(item.id_mapel)]?.nama_mapel || `Mapel ID ${item.id_mapel}`;
+                    const rowSolidBg = idx % 2 === 1 ? 'bg-slate-50' : 'bg-white';
 
                     return (
-                      <tr key={item.id_mapel} className="group hover:bg-gray-50/80 transition">
+                      <tr
+                        key={item.id_mapel}
+                        className={`${rowSolidBg} hover:bg-indigo-50/40 transition-colors`}
+                      >
                         <th
                           scope="row"
-                          className="px-5 py-3.5 font-bold text-gray-800 bg-white group-hover:bg-gray-50 border-b border-gray-100 sticky left-0 z-10 shadow-[1px_0_0_0_#F3F4F6] text-left"
+                          className={`px-4 py-3 font-bold text-gray-900 border-b border-r border-gray-200 sticky left-0 z-10 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)] text-left ${rowSolidBg}`}
                         >
                           {mapelName}
                         </th>
-                        <td className="px-3 py-3.5 text-center border-b border-gray-100">
-                          <span className={item.tugas1 !== null ? 'font-semibold text-gray-800' : 'text-gray-300'}>
-                            {item.tugas1 !== null ? item.tugas1 : '-'}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3.5 text-center border-b border-gray-100">
-                          <span className={item.tugas2 !== null ? 'font-semibold text-gray-800' : 'text-gray-300'}>
-                            {item.tugas2 !== null ? item.tugas2 : '-'}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3.5 text-center border-b border-gray-100">
-                          <span className={item.tugas3 !== null ? 'font-semibold text-gray-800' : 'text-gray-300'}>
-                            {item.tugas3 !== null ? item.tugas3 : '-'}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3.5 text-center border-b border-gray-100">
-                          <span className={item.tugas4 !== null ? 'font-semibold text-gray-800' : 'text-gray-300'}>
-                            {item.tugas4 !== null ? item.tugas4 : '-'}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3.5 text-center border-b border-gray-100">
+                        {[item.tugas1, item.tugas2, item.tugas3, item.tugas4].map((val, tIdx) => (
+                          <td
+                            key={tIdx}
+                            className="px-3 py-3 text-center tabular-nums border-b border-r border-gray-100"
+                          >
+                            <span
+                              className={
+                                val !== null && val !== undefined
+                                  ? 'font-semibold text-gray-800'
+                                  : 'text-gray-300'
+                              }
+                            >
+                              {val !== null && val !== undefined ? val : '-'}
+                            </span>
+                          </td>
+                        ))}
+                        <td className="px-3 py-3 text-center tabular-nums border-b border-r border-gray-100">
                           {item.pts !== null ? (
                             <div
                               className="inline-flex items-center justify-center gap-1"
@@ -384,7 +566,7 @@ export default function NilaiSiswa() {
                             <span className="text-gray-300">-</span>
                           )}
                         </td>
-                        <td className="px-3 py-3.5 text-center border-b border-gray-100">
+                        <td className="px-3 py-3 text-center tabular-nums border-b border-r border-gray-100">
                           {item.pas !== null ? (
                             <div
                               className="inline-flex items-center justify-center gap-1"
@@ -405,15 +587,21 @@ export default function NilaiSiswa() {
                             <span className="text-gray-300">-</span>
                           )}
                         </td>
-                        <td className="px-3 py-3.5 text-center border-b border-gray-100">
-                          <span className={item.praktik !== null ? 'font-semibold text-emerald-700' : 'text-gray-300'}>
+                        <td className="px-3 py-3 text-center tabular-nums border-b border-r border-gray-100">
+                          <span
+                            className={
+                              item.praktik !== null
+                                ? 'font-semibold text-emerald-700'
+                                : 'text-gray-300'
+                            }
+                          >
                             {item.praktik !== null ? item.praktik : '-'}
                           </span>
                         </td>
-                        <td className="px-5 py-3.5 text-center border-b border-gray-100">
+                        <td className="px-4 py-3 text-center tabular-nums border-b border-gray-100 bg-indigo-50/40">
                           {predikat ? (
-                            <div className="flex items-center justify-center gap-2">
-                              <span className="font-bold text-sm text-[#1E257F]">{avg}</span>
+                            <div className="inline-flex items-center justify-center gap-2">
+                              <span className="font-extrabold text-sm text-primary">{avg}</span>
                               <span
                                 className={`w-6 h-6 flex items-center justify-center rounded-md font-bold text-[11px] border ${predikat.warna}`}
                               >
@@ -429,9 +617,9 @@ export default function NilaiSiswa() {
                   })}
                 </tbody>
               </table>
-            )}
-          </div>
-        </div>
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );

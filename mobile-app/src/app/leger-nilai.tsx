@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
+  FlatList,
   TouchableOpacity,
   ActivityIndicator,
   Alert,
@@ -12,22 +12,24 @@ import {
   DeviceEventEmitter,
   ToastAndroid,
   RefreshControl,
+  StatusBar,
+  Animated,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Picker } from '@react-native-picker/picker';
-import { ChevronLeft, Printer, Search, Lock } from 'lucide-react-native';
+import { ChevronLeft, Printer, Search, Lock, RefreshCw, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { supabase } from '../../services/supabaseClient';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
+import { useKeyboardInset } from '../hooks/useKeyboardInset';
 import {
   getDefaultTahunPelajaran,
   getDefaultSemester,
   getDaftarTahunPelajaran,
   fetchAllNilaiForRapor,
-  parseTingkatNumber,
 } from '../utils/nilaiHelper';
 import {
   getLegerJenisOptions,
@@ -35,6 +37,12 @@ import {
   resolveLegerAccess,
   buildLegerMatrix,
 } from '../utils/legerNilaiHelper';
+
+const GOLDEN = {
+  text: { xs: 10, sm: 13, base: 16, md: 20, lg: 26 },
+  space: { '2xs': 4, xs: 6, sm: 10, md: 16, lg: 26, xl: 42 },
+  radius: { sm: 6, md: 10, lg: 16, xl: 26, pill: 9999 },
+} as const;
 
 const escapeHtml = (val: any) =>
   String(val ?? '')
@@ -45,7 +53,10 @@ const escapeHtml = (val: any) =>
 
 export default function LegerNilaiScreen() {
   const insets = useSafeAreaInsets();
-  const bottomPadding = Math.max(insets.bottom, Platform.OS === 'android' ? 44 : 20);
+  const { keyboardHeight, isKeyboardVisible } = useKeyboardInset();
+  const skeletonAnim = useRef(new Animated.Value(0.45)).current;
+
+  const bottomSafe = Math.max(insets.bottom, Platform.OS === 'android' ? 24 : 16);
 
   const defaultTahun = getDefaultTahunPelajaran();
   const defaultSemester = getDefaultSemester();
@@ -69,7 +80,7 @@ export default function LegerNilaiScreen() {
     scopeMode: 'loading',
     allowedKelas: [],
   });
-  const [selectedKelasNames, setSelectedKelasNames] = useState<string[]>([]);
+  const [selectedKelas, setSelectedKelas] = useState<string>('');
 
   const [mapelList, setMapelList] = useState<any[]>([]);
   const [siswaList, setSiswaList] = useState<any[]>([]);
@@ -85,11 +96,25 @@ export default function LegerNilaiScreen() {
   );
 
   useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(skeletonAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
+        Animated.timing(skeletonAnim, { toValue: 0.45, duration: 700, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [skeletonAnim]);
+
+  useEffect(() => {
     const validValues = jenisOptions.map((o) => o.value);
     if (!validValues.includes(jenisNilai)) {
       if (filterSemester === 'Genap' && jenisNilai === 'psas') {
         setJenisNilai('psat_psaj');
-      } else if (filterSemester === 'Ganjil' && ['psat_psaj', 'psat', 'psaj'].includes(jenisNilai)) {
+      } else if (
+        filterSemester === 'Ganjil' &&
+        ['psat_psaj', 'psat', 'psaj'].includes(jenisNilai)
+      ) {
         setJenisNilai('psas');
       } else {
         setJenisNilai('akhir');
@@ -130,9 +155,12 @@ export default function LegerNilaiScreen() {
           .eq('guru_id', userObj.id)
           .maybeSingle();
         if (jg) {
-          userRoles = [jg.jabatan_utama, jg.jabatan_lain_1, jg.jabatan_lain_2, jg.jabatan_lain_3].filter(
-            Boolean
-          ) as string[];
+          userRoles = [
+            jg.jabatan_utama,
+            jg.jabatan_lain_1,
+            jg.jabatan_lain_2,
+            jg.jabatan_lain_3,
+          ].filter(Boolean) as string[];
         }
       }
 
@@ -147,10 +175,10 @@ export default function LegerNilaiScreen() {
       setMapelList(mapelRes.data || []);
 
       if (resolved.allowedKelas.length > 0) {
-        setSelectedKelasNames(resolved.allowedKelas.map((k: any) => k.nama_kelas));
+        setSelectedKelas(resolved.allowedKelas[0].nama_kelas);
       }
     } catch (err: any) {
-      Alert.alert('Error', `Gagal memuat master Leger Nilai: ${err.message}`);
+      Alert.alert('Error', `Gagal memuat master Leger Nilai: ${err?.message || ''}`);
     } finally {
       setIsInitializing(false);
     }
@@ -166,7 +194,7 @@ export default function LegerNilaiScreen() {
   }, []);
 
   const fetchLegerData = async () => {
-    if (selectedKelasNames.length === 0) {
+    if (!selectedKelas) {
       setSiswaList([]);
       setNilaiRows([]);
       return;
@@ -177,9 +205,8 @@ export default function LegerNilaiScreen() {
       const { data: siswaData, error: sErr } = await supabase
         .from('data_siswa')
         .select('id, nipd, nisn, nama, kelas, status_keaktifan')
-        .in('kelas', selectedKelasNames)
+        .eq('kelas', selectedKelas)
         .eq('status_keaktifan', 'Aktif')
-        .order('kelas', { ascending: true })
         .order('nama', { ascending: true });
 
       if (sErr) throw sErr;
@@ -196,7 +223,7 @@ export default function LegerNilaiScreen() {
       setSiswaList(cleanSiswa);
       setNilaiRows(allNilai || []);
     } catch (err: any) {
-      Alert.alert('Error', `Gagal memuat nilai leger: ${err.message}`);
+      Alert.alert('Error', `Gagal memuat nilai leger: ${err?.message || ''}`);
     } finally {
       setIsLoadingData(false);
     }
@@ -208,7 +235,7 @@ export default function LegerNilaiScreen() {
     if (!isInitializing && accessInfo.hasAccess) {
       fetchLegerData();
     }
-  }, [isInitializing, accessInfo.hasAccess, filterTahun, filterSemester, selectedKelasNames]);
+  }, [isInitializing, accessInfo.hasAccess, filterTahun, filterSemester, selectedKelas]);
 
   const matrix = useMemo(
     () =>
@@ -234,29 +261,8 @@ export default function LegerNilaiScreen() {
     );
   }, [matrix.rows, searchQuery]);
 
-  const tingkatGroups = useMemo(() => {
-    const groups: Record<number, string[]> = { 7: [], 8: [], 9: [] };
-    accessInfo.allowedKelas.forEach((k) => {
-      const t = parseTingkatNumber(k.tingkat, k.nama_kelas);
-      if (t && groups[t]) groups[t].push(k.nama_kelas);
-    });
-    return groups;
-  }, [accessInfo.allowedKelas]);
-
-  const toggleRombel = (nama: string) => {
-    setSelectedKelasNames((prev) =>
-      prev.includes(nama) ? prev.filter((n) => n !== nama) : [...prev, nama]
-    );
-  };
-
-  const showGabunganRank = matrix.selectedRombelCount > 1;
-  const rombelSummaryLabel =
-    selectedKelasNames.length === 0
-      ? '-'
-      : accessInfo.allowedKelas.length > 1 &&
-        selectedKelasNames.length === accessInfo.allowedKelas.length
-      ? `Seluruh Rombel (${selectedKelasNames.length})`
-      : selectedKelasNames.join(', ');
+  const rombelSummaryLabel = selectedKelas ? `Kelas ${selectedKelas}` : '-';
+  const showSkeleton = isInitializing || isLoadingData;
 
   const handlePrintPdf = async () => {
     if (matrix.rows.length === 0) {
@@ -284,7 +290,6 @@ export default function LegerNilaiScreen() {
             <td class="c sum">${row.jumlah !== null ? row.jumlah : '-'}</td>
             <td class="c sum">${row.rataRata !== null ? row.rataRata.toFixed(1) : '-'}</td>
             <td class="c">${row.rankRombel !== null ? `#${row.rankRombel}` : '-'}</td>
-            ${showGabunganRank ? `<td class="c">${row.rankGabungan !== null ? `#${row.rankGabungan}` : '-'}</td>` : ''}
           </tr>`
         )
         .join('');
@@ -301,7 +306,6 @@ export default function LegerNilaiScreen() {
           <td class="c">-</td>
           <td class="c">${matrix.summary.avgKeseluruhan !== null ? matrix.summary.avgKeseluruhan.toFixed(1) : '-'}</td>
           <td></td>
-          ${showGabunganRank ? '<td></td>' : ''}
         </tr>`;
 
       const html = `<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><style>
@@ -333,7 +337,6 @@ export default function LegerNilaiScreen() {
               <th>Jml</th>
               <th>Rata</th>
               <th>Rank Rombel</th>
-              ${showGabunganRank ? '<th>Rank Gabungan</th>' : ''}
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
@@ -348,7 +351,7 @@ export default function LegerNilaiScreen() {
         dialogTitle: `Leger_Nilai_${filterSemester}.pdf`,
       });
     } catch (err: any) {
-      Alert.alert('Error', `Gagal membuat PDF leger: ${err.message}`);
+      Alert.alert('Error', `Gagal membuat PDF leger: ${err?.message || ''}`);
     } finally {
       setIsPrinting(false);
     }
@@ -357,42 +360,244 @@ export default function LegerNilaiScreen() {
   if (!isInitializing && !accessInfo.hasAccess) {
     return (
       <View style={styles.container}>
-        <View style={[styles.header, { paddingTop: Math.max(insets.top, 20) + 12 }]}>
-          <View style={styles.headerRow}>
-            <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-              <ChevronLeft color="#fff" size={24} />
-            </TouchableOpacity>
+        <StatusBar barStyle="light-content" backgroundColor="#1E257F" />
+        <View style={[styles.header, { paddingTop: Math.max(insets.top + 10, 44) }]}>
+          <TouchableOpacity
+            onPress={() => router.back()}
+            style={styles.headerBtn}
+            hitSlop={8}
+            accessibilityLabel="Kembali"
+          >
+            <ChevronLeft color="#FFFFFF" size={24} />
+          </TouchableOpacity>
+          <View style={styles.headerTextWrap}>
             <Text style={styles.headerTitle}>Leger Nilai</Text>
+            <Text style={styles.headerSubtitle}>Akses khusus wali kelas &amp; operator</Text>
           </View>
         </View>
         <View style={styles.lockedCard}>
-          <Lock size={36} color="#9ca3af" />
+          <Lock size={34} color="#64748B" />
           <Text style={styles.lockedTitle}>Akses Terbatas</Text>
           <Text style={styles.lockedSub}>
-            Halaman ini khusus Wali Kelas (rombel walinya) serta Operator, Kepala Sekolah, Waka Kurikulum, atau Admin.
+            Halaman ini khusus Wali Kelas (rombel walinya) serta Operator, Kepala Sekolah, Waka
+            Kurikulum, atau Admin.
           </Text>
         </View>
       </View>
     );
   }
 
-  return (
-    <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: Math.max(insets.top, 20) + 12 }]}>
-        <View style={styles.headerRow}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <ChevronLeft color="#fff" size={24} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Leger Nilai Semester</Text>
+  const renderListHeader = () => (
+    <View style={styles.topStack}>
+      {/* KPI Seragam Putih (2x2 Grid Golden Ratio) */}
+      <View style={styles.kpiGrid}>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>TOTAL SISWA</Text>
+          <Text style={styles.kpiValue}>{showSkeleton ? '—' : matrix.summary.totalSiswa}</Text>
+          <Text style={styles.kpiSub} numberOfLines={1}>
+            {rombelSummaryLabel}
+          </Text>
         </View>
-        <Text style={styles.headerSubtitle}>
-          {accessInfo.canViewAllRombel
-            ? 'Mode Operator/Admin • dapat memfilter seluruh rombel'
-            : 'Mode Wali Kelas • rombel wali Bapak/Ibu'}
-        </Text>
+
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>RATA-RATA</Text>
+          <Text style={[styles.kpiValue, { color: '#1E257F' }]}>
+            {showSkeleton
+              ? '—'
+              : matrix.summary.avgKeseluruhan !== null
+                ? matrix.summary.avgKeseluruhan.toFixed(1)
+                : '-'}
+          </Text>
+          <Text style={styles.kpiSub} numberOfLines={1}>
+            {jenisLabel}
+          </Text>
+        </View>
+
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>TUNTAS SEMUA</Text>
+          <Text style={[styles.kpiValue, { color: '#15803D' }]}>
+            {showSkeleton ? '—' : matrix.summary.siswaTuntasSemua}
+          </Text>
+          <Text style={styles.kpiSub} numberOfLines={1}>
+            dari {matrix.summary.countSiswaDenganNilai} bernilai
+          </Text>
+        </View>
+
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>SEL &lt; KKM</Text>
+          <Text
+            style={[
+              styles.kpiValue,
+              { color: matrix.summary.totalSelBelowKkm > 0 ? '#B91C1C' : '#15803D' },
+            ]}
+          >
+            {showSkeleton ? '—' : matrix.summary.totalSelBelowKkm}
+          </Text>
+          <Text style={styles.kpiSub} numberOfLines={1}>
+            {matrix.summary.totalSelBelowKkm > 0 ? 'Perlu perhatian' : 'Semua tuntas'}
+          </Text>
+        </View>
       </View>
 
-      <ScrollView
+      {/* FILTER CARD */}
+      <View style={styles.filterCard}>
+        <View style={styles.twoColRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.fieldLabel}>TAHUN PELAJARAN</Text>
+            <View style={styles.pickerWrap}>
+              <Picker selectedValue={filterTahun} onValueChange={setFilterTahun}>
+                {tahunOptions.map((tp) => (
+                  <Picker.Item key={tp} label={tp} value={tp} />
+                ))}
+              </Picker>
+            </View>
+          </View>
+
+          <View style={{ flex: 1 }}>
+            <Text style={styles.fieldLabel}>SEMESTER</Text>
+            <View style={styles.pickerWrap}>
+              <Picker selectedValue={filterSemester} onValueChange={setFilterSemester}>
+                <Picker.Item label="Ganjil" value="Ganjil" />
+                <Picker.Item label="Genap" value="Genap" />
+              </Picker>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.twoColRow}>
+          <View style={{ flex: 1.3 }}>
+            <Text style={styles.fieldLabel}>JENIS NILAI</Text>
+            <View style={[styles.pickerWrap, styles.pickerHighlight]}>
+              <Picker selectedValue={jenisNilai} onValueChange={setJenisNilai}>
+                {jenisOptions.map((opt) => (
+                  <Picker.Item key={opt.value} label={opt.label} value={opt.value} />
+                ))}
+              </Picker>
+            </View>
+          </View>
+
+          <View style={{ flex: 1 }}>
+            <Text style={styles.fieldLabel}>URUTKAN</Text>
+            <View style={styles.pickerWrap}>
+              <Picker selectedValue={sortBy} onValueChange={(v) => setSortBy(v)}>
+                <Picker.Item label="Abjad" value="nama" />
+                <Picker.Item label="Peringkat" value="peringkat" />
+              </Picker>
+            </View>
+          </View>
+        </View>
+
+        <View>
+          <Text style={styles.fieldLabel}>FILTER KELAS</Text>
+          {!accessInfo.canViewAllRombel && accessInfo.allowedKelas.length === 1 ? (
+            <View style={styles.lockedRombelPill}>
+              <Lock size={14} color="#1E257F" />
+              <Text style={styles.lockedRombelText}>
+                Kelas {accessInfo.allowedKelas[0].nama_kelas} (Wali Kelas)
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.pickerWrap}>
+              <Picker selectedValue={selectedKelas} onValueChange={setSelectedKelas}>
+                {accessInfo.allowedKelas.length === 0 && (
+                  <Picker.Item label="-- Tidak ada kelas --" value="" />
+                )}
+                {accessInfo.allowedKelas.map((k) => (
+                  <Picker.Item
+                    key={k.id}
+                    label={`Kelas ${k.nama_kelas}${k.wali_kelas_nama ? ` — ${k.wali_kelas_nama}` : ''}`}
+                    value={k.nama_kelas}
+                  />
+                ))}
+              </Picker>
+            </View>
+          )}
+        </View>
+
+        <View style={styles.searchWrap}>
+          <Search size={16} color="#64748B" />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Cari nama siswa atau NIPD..."
+            placeholderTextColor="#94A3B8"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            returnKeyType="search"
+          />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
+              <X size={16} color="#64748B" />
+            </TouchableOpacity>
+          )}
+        </View>
+      </View>
+
+      {showSkeleton && (
+        <View style={styles.skeletonStack}>
+          {[1, 2, 3].map((idx) => (
+            <Animated.View
+              key={idx}
+              style={[styles.skeletonCard, { opacity: skeletonAnim }]}
+            />
+          ))}
+        </View>
+      )}
+    </View>
+  );
+
+  return (
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor="#1E257F" />
+
+      {/* Fixed Solid #1E257F Header dengan Safe Area Dinamis (Standar 4B Mobile) */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 10, 44) }]}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.headerBtn}
+          hitSlop={8}
+          activeOpacity={0.75}
+          accessibilityLabel="Kembali"
+        >
+          <ChevronLeft color="#FFFFFF" size={24} />
+        </TouchableOpacity>
+
+        <View style={styles.headerTextWrap}>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            Leger Nilai Semester
+          </Text>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>
+            {accessInfo.canViewAllRombel
+              ? 'Mode Operator/Admin • pilih kelas'
+              : 'Mode Wali Kelas • kelas wali Anda'}
+          </Text>
+        </View>
+
+        <TouchableOpacity
+          onPress={fetchLegerData}
+          disabled={showSkeleton || !selectedKelas}
+          style={[styles.headerBtn, (showSkeleton || !selectedKelas) && { opacity: 0.5 }]}
+          activeOpacity={0.75}
+          accessibilityLabel="Muat ulang leger nilai"
+        >
+          <RefreshCw color="#FFFFFF" size={18} />
+        </TouchableOpacity>
+      </View>
+
+      <FlatList
+        data={showSkeleton ? [] : filteredRows}
+        keyExtractor={(item) => String(item.id || item.nipd)}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={[
+          styles.listContent,
+          {
+            paddingBottom:
+              (matrix.rows.length > 0 && !isKeyboardVisible ? 96 : 24) +
+              bottomSafe +
+              keyboardHeight,
+          },
+        ]}
+        ListHeaderComponent={renderListHeader()}
         refreshControl={
           <RefreshControl
             refreshing={pullRefreshing}
@@ -401,243 +606,89 @@ export default function LegerNilaiScreen() {
             tintColor="#1E257F"
           />
         }
-        style={styles.content}
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* FILTER CARD */}
-        <View style={styles.cardBox}>
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.label}>Tahun Pelajaran</Text>
-              <View style={styles.pickerWrap}>
-                <Picker selectedValue={filterTahun} onValueChange={setFilterTahun}>
-                  {tahunOptions.map((tp) => (
-                    <Picker.Item key={tp} label={tp} value={tp} />
-                  ))}
-                </Picker>
-              </View>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.label}>Semester</Text>
-              <View style={styles.pickerWrap}>
-                <Picker selectedValue={filterSemester} onValueChange={setFilterSemester}>
-                  <Picker.Item label="Ganjil" value="Ganjil" />
-                  <Picker.Item label="Genap" value="Genap" />
-                </Picker>
-              </View>
-            </View>
-          </View>
-
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <View style={{ flex: 1.3 }}>
-              <Text style={styles.label}>Jenis Nilai</Text>
-              <View style={[styles.pickerWrap, styles.pickerHighlight]}>
-                <Picker selectedValue={jenisNilai} onValueChange={setJenisNilai}>
-                  {jenisOptions.map((opt) => (
-                    <Picker.Item key={opt.value} label={opt.label} value={opt.value} />
-                  ))}
-                </Picker>
-              </View>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.label}>Urutkan</Text>
-              <View style={styles.pickerWrap}>
-                <Picker selectedValue={sortBy} onValueChange={(v) => setSortBy(v)}>
-                  <Picker.Item label="Abjad" value="nama" />
-                  <Picker.Item label="Peringkat" value="peringkat" />
-                </Picker>
-              </View>
-            </View>
-          </View>
-
-          {/* MULTI ROMBEL CHIPS */}
-          <View style={styles.rombelHeaderRow}>
-            <Text style={styles.label}>Rombel ({selectedKelasNames.length}/{accessInfo.allowedKelas.length})</Text>
-            {(accessInfo.canViewAllRombel || accessInfo.allowedKelas.length > 1) && (
-              <View style={{ flexDirection: 'row', gap: 6 }}>
-                <TouchableOpacity
-                  style={styles.miniActionBtn}
-                  onPress={() => setSelectedKelasNames(accessInfo.allowedKelas.map((k) => k.nama_kelas))}
-                >
-                  <Text style={styles.miniActionText}>Semua</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.miniActionBtnMuted}
-                  onPress={() => setSelectedKelasNames([])}
-                >
-                  <Text style={styles.miniActionTextMuted}>Reset</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </View>
-
-          {accessInfo.canViewAllRombel && (
-            <View style={styles.quickTingkatRow}>
-              {[7, 8, 9].map((t) =>
-                tingkatGroups[t].length > 0 ? (
-                  <TouchableOpacity
-                    key={t}
-                    style={styles.tingkatChip}
-                    onPress={() => setSelectedKelasNames(tingkatGroups[t])}
-                  >
-                    <Text style={styles.tingkatChipText}>Kelas {t}</Text>
-                  </TouchableOpacity>
-                ) : null
-              )}
-            </View>
-          )}
-
-          {!accessInfo.canViewAllRombel && accessInfo.allowedKelas.length === 1 ? (
-            <View style={styles.lockedRombelPill}>
-              <Lock size={13} color="#1E257F" />
-              <Text style={styles.lockedRombelText}>
-                Kelas {accessInfo.allowedKelas[0].nama_kelas} (Wali Kelas)
+        ListEmptyComponent={
+          !showSkeleton ? (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyTitle}>Belum Ada Data Leger</Text>
+              <Text style={styles.emptyText}>
+                Belum ada data siswa atau nilai pada kelas dan periode yang dipilih.
               </Text>
             </View>
-          ) : (
-            <View style={styles.chipsWrap}>
-              {accessInfo.allowedKelas.map((k) => {
-                const active = selectedKelasNames.includes(k.nama_kelas);
+          ) : null
+        }
+        renderItem={({ item: row, index: idx }) => (
+          <View style={styles.studentCard}>
+            <View style={styles.studentTopRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.studentName}>
+                  {idx + 1}. {row.nama}
+                </Text>
+                <Text style={styles.studentMeta}>
+                  Kelas {row.kelas} &bull; NIPD {row.nipd || '-'}
+                </Text>
+              </View>
+              {row.rankRombel !== null && (
+                <View style={styles.rankRombelBadge}>
+                  <Text style={styles.rankRombelText}>Rank #{row.rankRombel}</Text>
+                </View>
+              )}
+            </View>
+
+            <View style={styles.scoreGrid}>
+              {matrix.mapelColumns.map((col) => {
+                const cell = row.scoresByMapel[col.id];
+                const val = cell?.value;
+                const below = Boolean(cell?.belowKkm);
                 return (
-                  <TouchableOpacity
-                    key={k.id}
-                    style={[styles.rombelChip, active && styles.rombelChipActive]}
-                    onPress={() => toggleRombel(k.nama_kelas)}
+                  <View
+                    key={col.id}
+                    style={[styles.scoreTile, below && styles.scoreTileRed]}
                   >
-                    <Text style={[styles.rombelChipText, active && styles.rombelChipTextActive]}>
-                      {k.nama_kelas}
+                    <Text
+                      style={[styles.scoreCode, below && styles.scoreTextRed]}
+                      numberOfLines={1}
+                    >
+                      {col.kode_mapel}
                     </Text>
-                  </TouchableOpacity>
+                    <Text style={[styles.scoreVal, below && styles.scoreTextRed]}>
+                      {val !== null && val !== undefined ? val : '-'}
+                    </Text>
+                  </View>
                 );
               })}
             </View>
-          )}
 
-          <View style={styles.searchWrap}>
-            <Search size={16} color="#9ca3af" />
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Cari nama siswa / NIPD / kelas..."
-              placeholderTextColor="#9ca3af"
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-            />
-          </View>
-        </View>
-
-        {/* RINGKASAN KPI */}
-        <View style={styles.kpiRow}>
-          <View style={styles.kpiCard}>
-            <Text style={styles.kpiLabel}>Siswa</Text>
-            <Text style={styles.kpiValue}>{matrix.summary.totalSiswa}</Text>
-          </View>
-          <View style={styles.kpiCard}>
-            <Text style={styles.kpiLabel}>Rata-rata</Text>
-            <Text style={[styles.kpiValue, { color: '#1E257F' }]}>
-              {matrix.summary.avgKeseluruhan !== null ? matrix.summary.avgKeseluruhan.toFixed(1) : '-'}
-            </Text>
-          </View>
-          <View style={styles.kpiCard}>
-            <Text style={styles.kpiLabel}>Tuntas</Text>
-            <Text style={[styles.kpiValue, { color: '#15803d' }]}>{matrix.summary.siswaTuntasSemua}</Text>
-          </View>
-          <View style={styles.kpiCard}>
-            <Text style={styles.kpiLabel}>&lt; KKM</Text>
-            <Text style={[styles.kpiValue, { color: '#b91c1c' }]}>{matrix.summary.totalSelBelowKkm}</Text>
-          </View>
-        </View>
-
-        {/* DAFTAR LEGER SISWA */}
-        {isInitializing || isLoadingData ? (
-          <View style={styles.centerBox}>
-            <ActivityIndicator size="large" color="#1E257F" />
-            <Text style={styles.loadingText}>Memuat seluruh nilai semester...</Text>
-          </View>
-        ) : filteredRows.length === 0 ? (
-          <View style={styles.emptyBox}>
-            <Text style={styles.emptyText}>Belum ada data siswa/nilai pada filter yang dipilih.</Text>
-          </View>
-        ) : (
-          filteredRows.map((row, idx) => (
-            <View key={row.id || row.nipd} style={styles.studentCard}>
-              <View style={styles.studentTopRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.studentName}>
-                    {idx + 1}. {row.nama}
-                  </Text>
-                  <Text style={styles.studentMeta}>
-                    Kelas {row.kelas} &bull; NIPD {row.nipd || '-'}
-                  </Text>
-                </View>
-                <View style={styles.rankGroup}>
-                  {row.rankRombel !== null && (
-                    <View style={styles.rankRombelBadge}>
-                      <Text style={styles.rankRombelText}>Rombel #{row.rankRombel}</Text>
-                    </View>
-                  )}
-                  {showGabunganRank && row.rankGabungan !== null && (
-                    <View style={styles.rankGabunganBadge}>
-                      <Text style={styles.rankGabunganText}>Gab #{row.rankGabungan}</Text>
-                    </View>
-                  )}
-                </View>
-              </View>
-
-              <View style={styles.scoreGrid}>
-                {matrix.mapelColumns.map((col) => {
-                  const cell = row.scoresByMapel[col.id];
-                  const val = cell?.value;
-                  const below = Boolean(cell?.belowKkm);
-                  return (
-                    <View
-                      key={col.id}
-                      style={[styles.scoreTile, below && styles.scoreTileRed]}
-                    >
-                      <Text style={[styles.scoreCode, below && styles.scoreTextRed]} numberOfLines={1}>
-                        {col.kode_mapel}
-                      </Text>
-                      <Text style={[styles.scoreVal, below && styles.scoreTextRed]}>
-                        {val !== null && val !== undefined ? val : '-'}
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
-
-              <View style={styles.studentFooterRow}>
-                <Text style={styles.studentFooterText}>
-                  Jumlah: <Text style={styles.boldNavy}>{row.jumlah ?? '-'}</Text>
+            <View style={styles.studentFooterRow}>
+              <Text style={styles.studentFooterText}>
+                Jumlah: <Text style={styles.boldNavy}>{row.jumlah ?? '-'}</Text>
+              </Text>
+              <Text style={styles.studentFooterText}>
+                Rata-rata:{' '}
+                <Text style={styles.boldNavy}>
+                  {row.rataRata !== null ? row.rataRata.toFixed(1) : '-'}
                 </Text>
-                <Text style={styles.studentFooterText}>
-                  Rata-rata:{' '}
-                  <Text style={styles.boldNavy}>
-                    {row.rataRata !== null ? row.rataRata.toFixed(1) : '-'}
-                  </Text>
-                </Text>
-                {row.belowKkmCount > 0 && (
-                  <Text style={styles.belowBadgeText}>{row.belowKkmCount} mapel &lt; KKM</Text>
-                )}
-              </View>
+              </Text>
+              {row.belowKkmCount > 0 && (
+                <Text style={styles.belowBadgeText}>{row.belowKkmCount} &lt; KKM</Text>
+              )}
             </View>
-          ))
+          </View>
         )}
+      />
 
-        <View style={{ height: 110 + bottomPadding }} />
-      </ScrollView>
-
-      {matrix.rows.length > 0 && (
-        <View style={[styles.floatingAction, { bottom: bottomPadding + 14 }]}>
+      {matrix.rows.length > 0 && !isKeyboardVisible && (
+        <View style={[styles.floatingAction, { bottom: bottomSafe + 12 }]}>
           <TouchableOpacity
-            style={styles.btnPrintFull}
+            style={[styles.btnPrintFull, isPrinting && { opacity: 0.7 }]}
             onPress={handlePrintPdf}
             disabled={isPrinting}
             activeOpacity={0.85}
           >
             {isPrinting ? (
-              <ActivityIndicator color="#fff" />
+              <ActivityIndicator color="#FFFFFF" />
             ) : (
               <>
-                <Printer color="#fff" size={19} />
+                <Printer color="#FFFFFF" size={18} />
                 <Text style={styles.btnPrintFullText}>Cetak / Bagikan PDF Leger (A4)</Text>
               </>
             )}
@@ -649,142 +700,181 @@ export default function LegerNilaiScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f3f4f6' },
-  header: { backgroundColor: '#1E257F', paddingBottom: 18, paddingHorizontal: 20 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
-  backBtn: { marginRight: 14 },
-  headerTitle: { fontSize: 21, fontWeight: 'bold', color: '#fff' },
-  headerSubtitle: { color: '#e0e7ff', fontSize: 12 },
-
-  content: { flex: 1, padding: 14 },
-  cardBox: {
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 3,
-    elevation: 2,
+  container: { flex: 1, backgroundColor: '#F8F9FA' },
+  header: {
+    backgroundColor: '#1E257F',
+    paddingBottom: 14,
+    paddingHorizontal: GOLDEN.space.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: GOLDEN.space.sm,
   },
-  label: { fontSize: 11.5, fontWeight: 'bold', color: '#6b7280', marginBottom: 4, textTransform: 'uppercase' },
-  pickerWrap: {
-    backgroundColor: '#f9fafb',
+  headerBtn: {
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTextWrap: { flex: 1 },
+  headerTitle: { fontSize: 18, fontWeight: '700', color: '#FFFFFF' },
+  headerSubtitle: { fontSize: 12, color: '#E0E7FF', marginTop: 2 },
+
+  listContent: { padding: GOLDEN.space.md, gap: 10 },
+  topStack: { gap: 14, marginBottom: 4 },
+
+  kpiGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: GOLDEN.space.sm,
+  },
+  kpiCard: {
+    width: '48%',
+    flexGrow: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
     borderWidth: 1,
-    borderColor: '#e5e7eb',
-    borderRadius: 10,
-    marginBottom: 10,
+    borderColor: '#E2E8F0',
+    padding: 13,
+  },
+  kpiLabel: {
+    fontSize: GOLDEN.text.xs,
+    fontWeight: '700',
+    color: '#64748B',
+    letterSpacing: 0.5,
+  },
+  kpiValue: {
+    fontSize: GOLDEN.text.md,
+    fontWeight: '800',
+    color: '#1A1818',
+    marginTop: 4,
+    fontVariant: ['tabular-nums'],
+  },
+  kpiSub: { fontSize: 11.5, color: '#64748B', marginTop: 2 },
+
+  filterCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.md,
+    gap: 10,
+  },
+  twoColRow: { flexDirection: 'row', gap: 10 },
+  fieldLabel: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#64748B',
+    marginBottom: 4,
+    letterSpacing: 0.4,
+  },
+  pickerWrap: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
     overflow: 'hidden',
   },
   pickerHighlight: {
     backgroundColor: '#ECEEFF',
     borderColor: '#C7D2FE',
   },
-  rombelHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
-  miniActionBtn: { backgroundColor: '#ECEEFF', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 6 },
-  miniActionText: { fontSize: 11, fontWeight: '700', color: '#1E257F' },
-  miniActionBtnMuted: { backgroundColor: '#f3f4f6', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 6 },
-  miniActionTextMuted: { fontSize: 11, fontWeight: '600', color: '#4b5563' },
-  quickTingkatRow: { flexDirection: 'row', gap: 6, marginBottom: 8 },
-  tingkatChip: {
-    backgroundColor: '#EEF2FF',
-    borderWidth: 1,
-    borderColor: '#C7D2FE',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  tingkatChipText: { fontSize: 11, fontWeight: '700', color: '#1E257F' },
-  chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 },
-  rombelChip: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: '#f3f4f6',
-    borderWidth: 1,
-    borderColor: '#e5e7eb',
-  },
-  rombelChipActive: { backgroundColor: '#1E257F', borderColor: '#1E257F' },
-  rombelChipText: { fontSize: 12, fontWeight: '700', color: '#374151' },
-  rombelChipTextActive: { color: '#fff' },
   lockedRombelPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
     backgroundColor: '#ECEEFF',
     borderWidth: 1,
     borderColor: '#C7D2FE',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 10,
-    marginBottom: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: GOLDEN.radius.md,
   },
-  lockedRombelText: { fontSize: 12.5, fontWeight: 'bold', color: '#1E257F' },
+  lockedRombelText: { fontSize: 13, fontWeight: '700', color: '#1E257F' },
   searchWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#f9fafb',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#e5e7eb',
-    borderRadius: 10,
-    paddingHorizontal: 10,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
+    paddingHorizontal: 12,
+    minHeight: 42,
   },
-  searchInput: { flex: 1, paddingVertical: 8, fontSize: 13, color: '#111827' },
+  searchInput: { flex: 1, paddingVertical: 8, fontSize: 13, color: '#0F172A' },
 
-  kpiRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
-  kpiCard: {
-    flex: 1,
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
+  skeletonStack: { gap: 10 },
+  skeletonCard: {
+    height: 130,
+    borderRadius: GOLDEN.radius.lg,
+    backgroundColor: '#E2E8F0',
+  },
+
+  emptyBox: {
+    backgroundColor: '#FFFFFF',
+    padding: 28,
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     alignItems: 'center',
-    elevation: 1,
   },
-  kpiLabel: { fontSize: 10, fontWeight: '700', color: '#6b7280', textTransform: 'uppercase' },
-  kpiValue: { fontSize: 17, fontWeight: 'bold', color: '#111827', marginTop: 2 },
-
-  centerBox: { paddingVertical: 40, alignItems: 'center' },
-  loadingText: { marginTop: 8, color: '#6b7280', fontSize: 13 },
-  emptyBox: { backgroundColor: '#fff', padding: 24, borderRadius: 14, alignItems: 'center' },
-  emptyText: { color: '#6b7280', fontSize: 13, textAlign: 'center' },
+  emptyTitle: { fontSize: 15, fontWeight: '700', color: '#1E293B' },
+  emptyText: { color: '#64748B', fontSize: 12.5, textAlign: 'center', marginTop: 4 },
 
   studentCard: {
-    backgroundColor: '#fff',
-    borderRadius: 14,
-    padding: 12,
-    marginBottom: 10,
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    padding: 14,
     borderWidth: 1,
-    borderColor: '#e5e7eb',
+    borderColor: '#E2E8F0',
   },
-  studentTopRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, marginBottom: 10 },
-  studentName: { fontSize: 14, fontWeight: 'bold', color: '#111827' },
-  studentMeta: { fontSize: 11.5, color: '#6b7280', marginTop: 1 },
-  rankGroup: { alignItems: 'flex-end', gap: 4 },
-  rankRombelBadge: { backgroundColor: '#FEF3C7', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
-  rankRombelText: { fontSize: 10.5, fontWeight: '700', color: '#92400E' },
-  rankGabunganBadge: { backgroundColor: '#ECEEFF', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
-  rankGabunganText: { fontSize: 10.5, fontWeight: '700', color: '#1E257F' },
+  studentTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 10,
+  },
+  studentName: { fontSize: 14.5, fontWeight: '700', color: '#0F172A' },
+  studentMeta: { fontSize: 11.5, color: '#64748B', marginTop: 2 },
+  rankRombelBadge: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: GOLDEN.radius.pill,
+  },
+  rankRombelText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#92400E',
+    fontVariant: ['tabular-nums'],
+  },
 
   scoreGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 },
   scoreTile: {
     minWidth: 54,
-    paddingVertical: 5,
+    paddingVertical: 6,
     paddingHorizontal: 7,
-    borderRadius: 8,
-    backgroundColor: '#f8fafc',
+    borderRadius: GOLDEN.radius.sm + 2,
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#E2E8F0',
     alignItems: 'center',
   },
   scoreTileRed: {
     backgroundColor: '#FEE2E2',
     borderColor: '#FCA5A5',
   },
-  scoreCode: { fontSize: 9.5, fontWeight: '700', color: '#64748b' },
-  scoreVal: { fontSize: 13, fontWeight: 'bold', color: '#0f172a', marginTop: 1 },
+  scoreCode: { fontSize: 9.5, fontWeight: '700', color: '#64748B' },
+  scoreVal: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginTop: 1,
+    fontVariant: ['tabular-nums'],
+  },
   scoreTextRed: { color: '#B91C1C' },
 
   studentFooterRow: {
@@ -793,36 +883,39 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingTop: 8,
     borderTopWidth: 1,
-    borderTopColor: '#f1f5f9',
+    borderTopColor: '#F1F5F9',
   },
   studentFooterText: { fontSize: 12, color: '#475569' },
-  boldNavy: { fontWeight: 'bold', color: '#1E257F' },
+  boldNavy: { fontWeight: '700', color: '#1E257F', fontVariant: ['tabular-nums'] },
   belowBadgeText: { fontSize: 11, fontWeight: '700', color: '#B91C1C' },
 
   lockedCard: {
-    margin: 20,
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    padding: 24,
+    margin: GOLDEN.space.md,
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.lg,
     alignItems: 'center',
   },
-  lockedTitle: { fontSize: 16, fontWeight: 'bold', color: '#1f2937', marginTop: 10 },
-  lockedSub: { fontSize: 13, color: '#6b7280', textAlign: 'center', marginTop: 6 },
+  lockedTitle: { fontSize: 16, fontWeight: '700', color: '#0F172A', marginTop: 10 },
+  lockedSub: { fontSize: 13, color: '#64748B', textAlign: 'center', marginTop: 6, lineHeight: 19 },
 
-  floatingAction: { position: 'absolute', left: 16, right: 16 },
+  floatingAction: { position: 'absolute', left: GOLDEN.space.md, right: GOLDEN.space.md },
   btnPrintFull: {
     backgroundColor: '#1E257F',
-    paddingVertical: 15,
-    borderRadius: 16,
+    minHeight: 48,
+    paddingVertical: 13,
+    borderRadius: GOLDEN.radius.lg,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     shadowColor: '#1E257F',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.3,
     shadowRadius: 8,
-    elevation: 6,
+    elevation: 5,
   },
-  btnPrintFullText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
+  btnPrintFullText: { color: '#FFFFFF', fontSize: 14.5, fontWeight: '700' },
 });

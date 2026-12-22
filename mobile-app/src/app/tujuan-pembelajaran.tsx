@@ -1,113 +1,231 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  View, 
-  Text, 
-  StyleSheet, 
-  ScrollView, 
-  TouchableOpacity, 
-  ActivityIndicator, 
-  Alert, 
-  Modal, 
-  TextInput, 
-  KeyboardAvoidingView, 
-  Platform, 
-  Switch, 
-  DeviceEventEmitter, 
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  FlatList,
+  TouchableOpacity,
+  ActivityIndicator,
+  Alert,
+  Modal,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+  Switch,
+  DeviceEventEmitter,
   ToastAndroid,
   RefreshControl,
+  StatusBar,
+  Animated,
+  useWindowDimensions,
+  Keyboard,
 } from 'react-native';
 import { supabase } from '../../services/supabaseClient';
-import { Target, Plus, Edit3, ChevronLeft, Trash2, X } from 'lucide-react-native';
+import {
+  Target,
+  Plus,
+  Edit3,
+  ChevronLeft,
+  Trash2,
+  X,
+  Search,
+  RotateCcw,
+  BookOpen,
+  Save,
+} from 'lucide-react-native';
 import { router } from 'expo-router';
 import { Picker } from '@react-native-picker/picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { usePullToRefresh } from '../hooks/usePullToRefresh';
+import { getOperationalDate } from '../utils/dateUtils';
+import { useKeyboardInset } from '../hooks/useKeyboardInset';
 
-export default function TujuanPembelajaran() {
-  const { refreshing: pullRefreshing, onRefresh: onPullRefresh } = usePullToRefresh();
+const GOLDEN = {
+  text: { xs: 10, sm: 13, base: 16, md: 20, lg: 26 },
+  space: { '2xs': 4, xs: 6, sm: 10, md: 16, lg: 26, xl: 42 },
+  radius: { sm: 6, md: 10, lg: 16, xl: 26, pill: 9999 },
+} as const;
+
+const TINGKAT_LIST = ['7', '8', '9'] as const;
+const SEMESTER_LIST = ['Ganjil', 'Genap'] as const;
+
+const normalizeTingkat = (val: any) => {
+  const s = String(val || '').trim().toUpperCase();
+  if (s === '7' || s === 'VII') return '7';
+  if (s === '8' || s === 'VIII') return '8';
+  if (s === '9' || s === 'IX') return '9';
+  return s;
+};
+
+const normalizeSemester = (val: any) => {
+  const s = String(val || '').trim().toLowerCase();
+  if (s === 'ganjil') return 'Ganjil';
+  if (s === 'genap') return 'Genap';
+  return val ? String(val).trim() : '';
+};
+
+function getCurrentAcademicPeriod() {
+  const now = getOperationalDate();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const startYear = month >= 6 ? year : year - 1;
+  return {
+    startYear,
+    tahunPelajaran: `${startYear}/${startYear + 1}`,
+    semester: month >= 6 ? 'Ganjil' : 'Genap',
+  };
+}
+
+function buildDynamicTahunOptions(activeStartYear: number, dbYears: string[] = []): string[] {
+  const yearSet = new Set<string>();
+  for (let y = activeStartYear + 1; y >= activeStartYear - 3; y -= 1) {
+    yearSet.add(`${y}/${y + 1}`);
+  }
+  dbYears.forEach((raw) => {
+    const clean = String(raw || '').trim();
+    if (/^\d{4}\/\d{4}$/.test(clean)) yearSet.add(clean);
+  });
+  return Array.from(yearSet).sort((a, b) => b.localeCompare(a));
+}
+
+export default function TujuanPembelajaranScreen() {
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const { keyboardHeight, isKeyboardVisible } = useKeyboardInset();
+  const sheetScrollRef = useRef<ScrollView>(null);
+  const skeletonAnim = useRef(new Animated.Value(0.45)).current;
+  const fetchSeqRef = useRef(0);
+
+  // Golden Ratio: ruang napas input di atas keyboard = space.md (16) s/d space.lg (26)
+  const KEYBOARD_BREATHING = 16;
+  const sheetMaxHeight = Math.max(
+    260,
+    windowHeight - keyboardHeight - (isKeyboardVisible ? insets.top : Math.round(windowHeight * 0.1))
+  );
+  const activePeriod = useMemo(() => getCurrentAcademicPeriod(), []);
+
   const [dataTP, setDataTP] = useState<any[]>([]);
   const [dataMapel, setDataMapel] = useState<any[]>([]);
+  const [dbTahunList, setDbTahunList] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [busyRowId, setBusyRowId] = useState<number | null>(null);
 
-  // Filters
-  const currentYear = new Date().getFullYear();
-  const currentMonth = new Date().getMonth();
-  const defaultTahun = currentMonth >= 6 ? `${currentYear}/${currentYear + 1}` : `${currentYear - 1}/${currentYear}`;
-  const defaultSemester = (currentMonth >= 6 && currentMonth <= 11) ? 'Ganjil' : 'Genap';
-  
+  // Filter dinamis mengikuti waktu saat ini
   const [filterMapel, setFilterMapel] = useState('');
   const [filterKelas, setFilterKelas] = useState('');
-  const [filterSemester, setFilterSemester] = useState(defaultSemester);
-  const [filterTahun, setFilterTahun] = useState(defaultTahun);
+  const [filterSemester, setFilterSemester] = useState(activePeriod.semester);
+  const [filterTahun, setFilterTahun] = useState(activePeriod.tahunPelajaran);
+  const [searchQuery, setSearchQuery] = useState('');
 
-  // Modal State
+  // Bottom Sheet Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingData, setEditingData] = useState<any>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const [formValues, setFormValues] = useState({
+    id_mapel: '',
     id_kelas: '',
-    semester: '',
+    semester: activePeriod.semester,
+    tahun_pelajaran: activePeriod.tahunPelajaran,
     tujuan_pembelajaran: '',
   });
-  const [isSaving, setIsSaving] = useState(false);
 
-  const normalizeTingkat = (val: any) => {
-    const s = String(val || '').trim().toUpperCase();
-    if (s === '7' || s === 'VII') return '7';
-    if (s === '8' || s === 'VIII') return '8';
-    if (s === '9' || s === 'IX') return '9';
-    return s;
-  };
+  const tahunOptions = useMemo(
+    () => buildDynamicTahunOptions(activePeriod.startYear, dbTahunList),
+    [activePeriod.startYear, dbTahunList]
+  );
 
-  const normalizeSemester = (val: any) => {
-    const s = String(val || '').trim().toLowerCase();
-    if (s === 'ganjil') return 'Ganjil';
-    if (s === 'genap') return 'Genap';
-    return val ? String(val).trim() : '';
-  };
+  const isAllFilterReady = Boolean(filterMapel && filterKelas && filterSemester && filterTahun);
 
-  const insets = useSafeAreaInsets();
-  const fabBottom = Math.max(insets.bottom, Platform.OS === 'android' ? 44 : 20) + 16;
+  const selectedMapelName = useMemo(
+    () => dataMapel.find((m) => String(m.id) === String(filterMapel))?.nama_mapel || '',
+    [dataMapel, filterMapel]
+  );
+
+  const filteredTP = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return dataTP;
+    return dataTP.filter((item) =>
+      String(item.tujuan_pembelajaran || '').toLowerCase().includes(q)
+    );
+  }, [dataTP, searchQuery]);
+
+  const aktifCount = useMemo(
+    () => dataTP.filter((item) => Boolean(item.status)).length,
+    [dataTP]
+  );
 
   useEffect(() => {
-    fetchMapel();
-  
-    const listener = DeviceEventEmitter.addListener('globalRefresh', () => {
-      console.log('Global refresh triggered in src/app/tujuan-pembelajaran.tsx');
-      if (Platform.OS === 'android') { 
-        ToastAndroid.show('Memperbarui data...', ToastAndroid.SHORT); 
-      }
-      fetchMapel();
-    });
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(skeletonAnim, { toValue: 1, duration: 700, useNativeDriver: true }),
+        Animated.timing(skeletonAnim, { toValue: 0.45, duration: 700, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [skeletonAnim]);
 
+  const fetchReferenceData = async () => {
+    try {
+      const [mapelRes, tahunRes] = await Promise.all([
+        supabase.from('data_mapel').select('id, nama_mapel').order('urutan', { ascending: true }),
+        supabase
+          .from('tujuan_pembelajaran')
+          .select('tahun_pelajaran')
+          .order('tahun_pelajaran', { ascending: false }),
+      ]);
+
+      if (mapelRes.error) throw mapelRes.error;
+      const list = mapelRes.data || [];
+      setDataMapel(list);
+      if (list.length > 0 && !filterMapel) {
+        setFilterMapel(String(list[0].id));
+      }
+
+      if (!tahunRes.error && Array.isArray(tahunRes.data)) {
+        const distinct = [
+          ...new Set(tahunRes.data.map((r: any) => String(r.tahun_pelajaran || '')).filter(Boolean)),
+        ];
+        setDbTahunList(distinct);
+      }
+    } catch (e) {
+      console.error('Gagal memuat referensi TP:', e);
+      Alert.alert('Gagal', 'Gagal memuat referensi mata pelajaran.');
+    }
+  };
+
+  useEffect(() => {
+    fetchReferenceData();
+    const listener = DeviceEventEmitter.addListener('globalRefresh', () => {
+      if (Platform.OS === 'android') {
+        ToastAndroid.show('Memperbarui data...', ToastAndroid.SHORT);
+      }
+      fetchReferenceData();
+    });
     return () => listener.remove();
   }, []);
 
-  const fetchMapel = async () => {
-    try {
-      const { data, error } = await supabase.from('data_mapel').select('id, nama_mapel').order('urutan', { ascending: true });
-      if (error) throw error;
-      setDataMapel(data || []);
-      if (data && data.length > 0 && !filterMapel) {
-        setFilterMapel(data[0].id.toString());
-      }
-    } catch (e) {
-      console.error(e);
-      Alert.alert('Error', 'Gagal memuat referensi mata pelajaran');
-    }
-  };
-
-  const fetchTP = async () => {
-    if (!filterMapel || !filterKelas || !filterSemester || !filterTahun) {
-      Alert.alert('Perhatian', 'Silakan lengkapi pilihan filter (Mata Pelajaran, Tingkat, Semester, dan Tahun Pelajaran).');
+  const fetchTP = async (isPull = false) => {
+    if (!isAllFilterReady) {
+      fetchSeqRef.current += 1;
+      setDataTP([]);
       return;
     }
 
-    setIsLoading(true);
+    const seq = ++fetchSeqRef.current;
+    if (isPull) setIsRefreshing(true);
+    else setIsLoading(true);
+
     try {
-      // Mendukung pencarian id_kelas dalam format angka (7, 8, 9) maupun romawi (VII, VIII, IX)
-      const kelasValues = filterKelas === '7' ? ['7', 'VII'] :
-                          filterKelas === '8' ? ['8', 'VIII'] :
-                          filterKelas === '9' ? ['9', 'IX'] : [filterKelas];
+      const kelasValues =
+        filterKelas === '7'
+          ? ['7', 'VII']
+          : filterKelas === '8'
+            ? ['8', 'VIII']
+            : filterKelas === '9'
+              ? ['9', 'IX']
+              : [filterKelas];
 
       const { data, error } = await supabase
         .from('tujuan_pembelajaran')
@@ -118,54 +236,77 @@ export default function TujuanPembelajaran() {
         .eq('tahun_pelajaran', filterTahun)
         .order('created_at', { ascending: true });
 
+      if (seq !== fetchSeqRef.current) return;
       if (error) throw error;
       setDataTP(data || []);
     } catch (e: any) {
-      console.error(e);
-      Alert.alert('Error', `Gagal memuat data tujuan pembelajaran: ${e.message || 'Terjadi kesalahan'}`);
+      if (seq !== fetchSeqRef.current) return;
+      Alert.alert('Gagal Memuat', e?.message || 'Gagal memuat data tujuan pembelajaran.');
     } finally {
-      setIsLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   };
+
+  useEffect(() => {
+    if (!isAllFilterReady) {
+      setDataTP([]);
+      return;
+    }
+    fetchTP(false);
+  }, [filterMapel, filterKelas, filterSemester, filterTahun]);
 
   const handleToggleStatus = async (item: any) => {
+    setBusyRowId(item.id);
     try {
       const newStatus = !item.status;
-      const { error } = await supabase.from('tujuan_pembelajaran').update({ status: newStatus }).eq('id', item.id);
+      const { error } = await supabase
+        .from('tujuan_pembelajaran')
+        .update({ status: newStatus })
+        .eq('id', item.id);
       if (error) throw error;
-      
-      setDataTP(prev => prev.map(tp => tp.id === item.id ? { ...tp, status: newStatus } : tp));
-    } catch (e) {
-      console.error(e);
-      Alert.alert('Error', 'Gagal merubah status');
+      setDataTP((prev) => prev.map((tp) => (tp.id === item.id ? { ...tp, status: newStatus } : tp)));
+    } catch (e: any) {
+      Alert.alert('Gagal', e?.message || 'Gagal mengubah status.');
+    } finally {
+      setBusyRowId(null);
     }
   };
 
-  const handleDelete = (id: number) => {
-    Alert.alert('Konfirmasi', 'Yakin ingin menghapus tujuan pembelajaran ini?', [
+  const handleDelete = (item: any) => {
+    Alert.alert('Hapus Tujuan Pembelajaran?', 'Data tujuan pembelajaran ini akan dihapus permanen.', [
       { text: 'Batal', style: 'cancel' },
-      { text: 'Hapus', style: 'destructive', onPress: async () => {
-        try {
-          const { error } = await supabase.from('tujuan_pembelajaran').delete().eq('id', id);
-          if (error) throw error;
-          fetchTP();
-        } catch (e) {
-          console.error(e);
-          Alert.alert('Error', 'Gagal menghapus data');
-        }
-      }}
+      {
+        text: 'Hapus',
+        style: 'destructive',
+        onPress: async () => {
+          setBusyRowId(item.id);
+          try {
+            const { error } = await supabase
+              .from('tujuan_pembelajaran')
+              .delete()
+              .eq('id', item.id);
+            if (error) throw error;
+            setDataTP((prev) => prev.filter((tp) => tp.id !== item.id));
+          } catch (e: any) {
+            Alert.alert('Gagal Menghapus', e?.message || 'Tidak dapat menghapus data.');
+          } finally {
+            setBusyRowId(null);
+          }
+        },
+      },
     ]);
   };
 
   const openAddModal = () => {
-    if (!filterMapel || !filterKelas || !filterSemester || !filterTahun) {
-      Alert.alert('Perhatian', 'Silakan pilih Mata Pelajaran, Tingkat, Semester, dan Tahun Pelajaran terlebih dahulu.');
-      return;
-    }
     setEditingData(null);
     setFormValues({
-      id_kelas: filterKelas,
-      semester: filterSemester,
+      id_mapel: filterMapel || (dataMapel.length === 1 ? String(dataMapel[0].id) : ''),
+      id_kelas: filterKelas || '',
+      semester: filterSemester || activePeriod.semester,
+      tahun_pelajaran: filterTahun || activePeriod.tahunPelajaran,
       tujuan_pembelajaran: '',
     });
     setIsModalOpen(true);
@@ -174,36 +315,39 @@ export default function TujuanPembelajaran() {
   const openEditModal = (item: any) => {
     setEditingData(item);
     setFormValues({
+      id_mapel: String(item.id_mapel || filterMapel || ''),
       id_kelas: normalizeTingkat(item.id_kelas) || filterKelas,
       semester: normalizeSemester(item.semester) || filterSemester,
+      tahun_pelajaran: item.tahun_pelajaran || filterTahun,
       tujuan_pembelajaran: item.tujuan_pembelajaran || '',
     });
     setIsModalOpen(true);
   };
 
   const saveTP = async () => {
-    if (!formValues.id_kelas) {
-      return Alert.alert('Peringatan', 'Tingkat kelas wajib dipilih');
-    }
-    if (!formValues.semester) {
-      return Alert.alert('Peringatan', 'Semester wajib dipilih');
-    }
-    if (!formValues.tujuan_pembelajaran.trim()) {
-      return Alert.alert('Peringatan', 'Tujuan pembelajaran tidak boleh kosong');
-    }
+    if (!formValues.id_mapel) return Alert.alert('Peringatan', 'Mata pelajaran wajib dipilih.');
+    if (!formValues.id_kelas) return Alert.alert('Peringatan', 'Tingkat kelas wajib dipilih.');
+    if (!formValues.semester) return Alert.alert('Peringatan', 'Semester wajib dipilih.');
+    if (!formValues.tahun_pelajaran)
+      return Alert.alert('Peringatan', 'Tahun pelajaran wajib dipilih.');
+    if (!formValues.tujuan_pembelajaran.trim())
+      return Alert.alert('Peringatan', 'Deskripsi tujuan pembelajaran tidak boleh kosong.');
 
     setIsSaving(true);
     try {
       const payload: any = {
-        id_mapel: Number(filterMapel),
-        id_kelas: formValues.id_kelas, // Disimpan sebagai tingkat: '7', '8', atau '9'
+        id_mapel: Number(formValues.id_mapel),
+        id_kelas: formValues.id_kelas,
         semester: formValues.semester,
-        tahun_pelajaran: filterTahun,
+        tahun_pelajaran: formValues.tahun_pelajaran,
         tujuan_pembelajaran: formValues.tujuan_pembelajaran.trim(),
       };
 
       if (editingData) {
-        const { error } = await supabase.from('tujuan_pembelajaran').update(payload).eq('id', editingData.id);
+        const { error } = await supabase
+          .from('tujuan_pembelajaran')
+          .update(payload)
+          .eq('id', editingData.id);
         if (error) throw error;
       } else {
         payload.status = true;
@@ -211,450 +355,807 @@ export default function TujuanPembelajaran() {
         if (error) throw error;
       }
 
-      const movedTarget =
-        editingData &&
-        (String(formValues.id_kelas) !== String(filterKelas) ||
-          String(formValues.semester) !== String(filterSemester));
+      const targetMatchesFilter =
+        String(formValues.id_mapel) === String(filterMapel) &&
+        String(formValues.id_kelas) === String(filterKelas) &&
+        String(formValues.semester) === String(filterSemester) &&
+        String(formValues.tahun_pelajaran) === String(filterTahun);
+
+      const movedTarget = Boolean(editingData) && !targetMatchesFilter;
+      const savedMapelName =
+        dataMapel.find((m) => String(m.id) === String(formValues.id_mapel))?.nama_mapel || '';
 
       setIsModalOpen(false);
+      if (!editingData && !targetMatchesFilter) {
+        setFilterMapel(String(formValues.id_mapel));
+        setFilterKelas(formValues.id_kelas);
+        setFilterSemester(formValues.semester);
+        setFilterTahun(formValues.tahun_pelajaran);
+      } else if (isAllFilterReady) {
+        await fetchTP(true);
+      }
       Alert.alert(
         'Berhasil',
         movedTarget
-          ? `Tujuan pembelajaran berhasil diperbarui dan dipindahkan ke Tingkat ${formValues.id_kelas} Semester ${formValues.semester}.`
-          : 'Tujuan pembelajaran berhasil disimpan'
+          ? `TP diperbarui dan dipindahkan ke ${savedMapelName ? `${savedMapelName} • ` : ''}Tingkat ${formValues.id_kelas} • Semester ${formValues.semester} (${formValues.tahun_pelajaran}).`
+          : 'Tujuan pembelajaran berhasil disimpan.'
       );
-      fetchTP();
     } catch (e: any) {
-      console.error(e);
-      Alert.alert('Error', `Gagal menyimpan data: ${e.message || 'Terjadi kesalahan'}`);
+      Alert.alert('Gagal Menyimpan', e?.message || 'Terjadi kesalahan saat menyimpan data.');
     } finally {
       setIsSaving(false);
     }
   };
 
-  return (
-    <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.headerRow}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <ChevronLeft color="#fff" size={24} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Tujuan Pembelajaran</Text>
+  const isMovedInEdit =
+    Boolean(editingData) &&
+    (String(formValues.id_mapel) !== String(filterMapel) ||
+      String(formValues.id_kelas) !== String(filterKelas) ||
+      String(formValues.semester) !== String(filterSemester) ||
+      String(formValues.tahun_pelajaran) !== String(filterTahun));
+
+  const formMapelName = useMemo(
+    () => dataMapel.find((m) => String(m.id) === String(formValues.id_mapel))?.nama_mapel || '',
+    [dataMapel, formValues.id_mapel]
+  );
+
+  const renderHeaderSection = () => (
+    <View style={styles.topStack}>
+      {/* KPI Seragam Putih */}
+      <View style={styles.kpiRow}>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>TOTAL TP</Text>
+          <Text style={styles.kpiValue}>{isAllFilterReady ? dataTP.length : '—'}</Text>
+          <Text style={styles.kpiSub} numberOfLines={1}>
+            {filterKelas ? `Tingkat ${filterKelas}` : 'Pilih tingkat'}
+          </Text>
         </View>
-        <Text style={styles.headerSubtitle}>Kelola TP untuk penyusunan rapor dan bahan ajar.</Text>
+
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>AKTIF E-RAPOR</Text>
+          <Text style={[styles.kpiValue, { color: '#047857' }]}>
+            {isAllFilterReady ? aktifCount : '—'}
+          </Text>
+          <Text style={styles.kpiSub} numberOfLines={1}>
+            {filterSemester} • {filterTahun}
+          </Text>
+        </View>
       </View>
 
-      <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content}>
-        {/* Filters */}
-        <View style={styles.filterCard}>
-          <Text style={styles.filterLabel}>Mata Pelajaran</Text>
-          <View style={styles.pickerWrapper}>
-            <Picker 
-              selectedValue={filterMapel} 
-              onValueChange={(v) => { setFilterMapel(v); setDataTP([]); }}
+      {/* Kartu Filter */}
+      <View style={styles.filterCard}>
+        <View style={styles.filterHeaderRow}>
+          <Text style={styles.sectionTitle}>Filter Tujuan Pembelajaran</Text>
+          {(filterSemester !== activePeriod.semester ||
+            filterTahun !== activePeriod.tahunPelajaran) && (
+            <TouchableOpacity
+              style={styles.resetPeriodChip}
+              onPress={() => {
+                setFilterSemester(activePeriod.semester);
+                setFilterTahun(activePeriod.tahunPelajaran);
+              }}
+              activeOpacity={0.8}
             >
-              <Picker.Item label="-- Pilih Mata Pelajaran --" value="" />
-              {dataMapel.map(m => (
-                <Picker.Item key={m.id} label={m.nama_mapel} value={m.id.toString()} />
-              ))}
-            </Picker>
-          </View>
-
-          <View style={{ flexDirection: 'row', gap: 12 }}>
-            {/* Filter Tingkat (Menggantikan Kelas) */}
-            <View style={{ flex: 1 }}>
-              <Text style={styles.filterLabel}>Tingkat</Text>
-              <View style={styles.pickerWrapper}>
-                <Picker 
-                  selectedValue={filterKelas} 
-                  onValueChange={(v) => { setFilterKelas(v); setDataTP([]); }}
-                >
-                  <Picker.Item label="Pilih Tingkat" value="" />
-                  <Picker.Item label="Tingkat 7" value="7" />
-                  <Picker.Item label="Tingkat 8" value="8" />
-                  <Picker.Item label="Tingkat 9" value="9" />
-                </Picker>
-              </View>
-            </View>
-
-            {/* Filter Semester */}
-            <View style={{ flex: 1 }}>
-              <Text style={styles.filterLabel}>Semester</Text>
-              <View style={styles.pickerWrapper}>
-                <Picker 
-                  selectedValue={filterSemester} 
-                  onValueChange={(v) => { setFilterSemester(v); setDataTP([]); }}
-                >
-                  <Picker.Item label="Pilih Semester" value="" />
-                  <Picker.Item label="Ganjil" value="Ganjil" />
-                  <Picker.Item label="Genap" value="Genap" />
-                </Picker>
-              </View>
-            </View>
-          </View>
-
-          <Text style={styles.filterLabel}>Tahun Pelajaran</Text>
-          <View style={styles.pickerWrapper}>
-            <Picker 
-              selectedValue={filterTahun} 
-              onValueChange={(v) => { setFilterTahun(v); setDataTP([]); }}
-            >
-              <Picker.Item label={`${currentYear-1}/${currentYear}`} value={`${currentYear-1}/${currentYear}`} />
-              <Picker.Item label={`${currentYear}/${currentYear+1}`} value={`${currentYear}/${currentYear+1}`} />
-              <Picker.Item label={`${currentYear+1}/${currentYear+2}`} value={`${currentYear+1}/${currentYear+2}`} />
-            </Picker>
-          </View>
-
-          <TouchableOpacity style={styles.btnFetch} onPress={fetchTP} disabled={isLoading}>
-            {isLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnFetchText}>Tampilkan Data TP</Text>}
-          </TouchableOpacity>
-        </View>
-
-        {/* List Data */}
-        <View style={styles.listContainer}>
-          {dataTP.map((item, index) => (
-            <View key={item.id} style={styles.tpCard}>
-              <View style={styles.tpHeader}>
-                <Text style={styles.tpIndex}>TP {index + 1}</Text>
-                <View style={styles.tpActions}>
-                  <Text style={{ fontSize: 12, color: item.status ? '#2EC4B6' : '#ADB5BD', marginRight: 8, fontWeight: 'bold' }}>
-                    {item.status ? 'Aktif' : 'Nonaktif'}
-                  </Text>
-                  <Switch 
-                    value={item.status} 
-                    onValueChange={() => handleToggleStatus(item)}
-                    trackColor={{ false: '#CBD5E1', true: '#2EC4B6' }}
-                    thumbColor={item.status ? '#FFFFFF' : '#F8F9FA'}
-                  />
-                </View>
-              </View>
-              
-              <Text style={styles.tpText}>{item.tujuan_pembelajaran}</Text>
-
-              <View style={styles.tpFooter}>
-                <TouchableOpacity style={styles.btnEdit} onPress={() => openEditModal(item)}>
-                  <Edit3 size={16} color="#1E257F" />
-                  <Text style={{ color: '#1E257F', marginLeft: 4, fontWeight: '600' }}>Edit</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.btnDelete} onPress={() => handleDelete(item.id)}>
-                  <Trash2 size={16} color="#E63946" />
-                </TouchableOpacity>
-              </View>
-            </View>
-          ))}
-          {dataTP.length === 0 && !isLoading && (
-            <Text style={{ textAlign: 'center', color: '#ADB5BD', marginTop: 20 }}>
-              Belum ada Tujuan Pembelajaran yang ditambahkan.
-            </Text>
+              <RotateCcw size={12} color="#1E257F" />
+              <Text style={styles.resetPeriodText}>Periode Berjalan</Text>
+            </TouchableOpacity>
           )}
         </View>
 
-        <View style={{ height: 100 }} />
-      </ScrollView>
+        <Text style={styles.fieldLabel}>Mata Pelajaran</Text>
+        <View style={styles.pickerWrap}>
+          <Picker selectedValue={filterMapel} onValueChange={(v) => setFilterMapel(String(v))}>
+            <Picker.Item label="-- Pilih Mata Pelajaran --" value="" />
+            {dataMapel.map((m) => (
+              <Picker.Item key={m.id} label={m.nama_mapel} value={String(m.id)} />
+            ))}
+          </Picker>
+        </View>
 
-      {/* FAB - Elevated safely above navigation bar */}
-      <TouchableOpacity style={[styles.fab, { bottom: fabBottom }]} onPress={openAddModal} activeOpacity={0.85}>
-        <Plus color="#fff" size={24} />
-      </TouchableOpacity>
+        <Text style={styles.fieldLabel}>Tingkat Kelas</Text>
+        <View style={styles.chipRow}>
+          {TINGKAT_LIST.map((t) => {
+            const active = filterKelas === t;
+            return (
+              <TouchableOpacity
+                key={t}
+                style={[styles.chipBtn, active && styles.chipBtnActive]}
+                onPress={() => setFilterKelas(t)}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.chipText, active && styles.chipTextActive]}>Tingkat {t}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
 
-      {/* Form Modal (Popup Ditengah Layar) */}
-      <Modal 
-        visible={isModalOpen} 
-        transparent 
-        animationType="fade"
-        onRequestClose={() => setIsModalOpen(false)}
-      >
-        <KeyboardAvoidingView 
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined} 
-          style={styles.modalOverlayCenter}
-        >
-          <View style={styles.modalCardCenter}>
-            <View style={styles.modalHeaderRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.modalTitle}>
-                  {editingData ? 'Edit' : 'Tambah'} Tujuan Pembelajaran
+        <Text style={styles.fieldLabel}>Semester</Text>
+        <View style={styles.chipRow}>
+          {SEMESTER_LIST.map((sem) => {
+            const active = filterSemester === sem;
+            return (
+              <TouchableOpacity
+                key={sem}
+                style={[styles.chipBtn, active && styles.chipBtnActive]}
+                onPress={() => setFilterSemester(sem)}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                  {sem}
+                  {sem === activePeriod.semester ? ' • Aktif' : ''}
                 </Text>
-                <Text style={styles.modalSubtitle} numberOfLines={1}>
-                  {dataMapel.find((m) => String(m.id) === String(filterMapel))?.nama_mapel || 'Mapel'} • TP {filterTahun}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        <Text style={styles.fieldLabel}>Tahun Pelajaran (Dinamis)</Text>
+        <View style={styles.pickerWrap}>
+          <Picker selectedValue={filterTahun} onValueChange={(v) => setFilterTahun(String(v))}>
+            {tahunOptions.map((tp) => (
+              <Picker.Item
+                key={tp}
+                label={tp === activePeriod.tahunPelajaran ? `${tp} (Berjalan)` : tp}
+                value={tp}
+              />
+            ))}
+          </Picker>
+        </View>
+
+        {isAllFilterReady && dataTP.length > 0 && (
+          <View style={styles.searchWrap}>
+            <Search size={16} color="#94A3B8" />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Cari deskripsi tujuan pembelajaran..."
+              placeholderTextColor="#94A3B8"
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+            />
+            {searchQuery.length > 0 && (
+              <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
+                <X size={16} color="#64748B" />
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+      </View>
+
+      {isLoading && (
+        <View style={styles.skeletonStack}>
+          {[1, 2, 3].map((idx) => (
+            <Animated.View
+              key={idx}
+              style={[styles.skeletonCard, { opacity: skeletonAnim }]}
+            />
+          ))}
+        </View>
+      )}
+    </View>
+  );
+
+  return (
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor="#1E257F" />
+
+      {/* Fixed Solid #1E257F Header dengan Safe Area Dinamis (Standar 4B Mobile) */}
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 10, 44) }]}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.headerBtn}
+          hitSlop={8}
+          activeOpacity={0.75}
+          accessibilityLabel="Kembali"
+        >
+          <ChevronLeft size={24} color="#FFFFFF" />
+        </TouchableOpacity>
+
+        <View style={styles.headerTextWrap}>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            Tujuan Pembelajaran
+          </Text>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>
+            Berjalan: Semester {activePeriod.semester} • {activePeriod.tahunPelajaran}
+          </Text>
+        </View>
+
+        <TouchableOpacity
+          onPress={openAddModal}
+          style={styles.headerBtn}
+          activeOpacity={0.8}
+          accessibilityLabel="Tambah tujuan pembelajaran"
+        >
+          <Plus size={20} color="#FFFFFF" />
+        </TouchableOpacity>
+      </View>
+
+      <FlatList
+        data={isLoading ? [] : filteredTP}
+        keyExtractor={(item) => String(item.id)}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: Math.max(insets.bottom, 16) + 28 + keyboardHeight },
+        ]}
+        ListHeaderComponent={renderHeaderSection()}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => fetchTP(true)}
+            colors={['#1E257F']}
+            tintColor="#1E257F"
+          />
+        }
+        ListEmptyComponent={
+          !isLoading ? (
+            <View style={styles.emptyCard}>
+              {!isAllFilterReady ? (
+                <>
+                  <BookOpen size={36} color="#CBD5E1" />
+                  <Text style={styles.emptyTitle}>Pilih Mata Pelajaran &amp; Tingkat</Text>
+                  <Text style={styles.emptySub}>
+                    Ketuk Tingkat 7, 8, atau 9 di atas untuk memuat daftar TP Semester{' '}
+                    {filterSemester} ({filterTahun}).
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Target size={36} color="#CBD5E1" />
+                  <Text style={styles.emptyTitle}>
+                    {dataTP.length === 0
+                      ? 'Belum Ada Tujuan Pembelajaran'
+                      : 'Tidak Ada TP yang Cocok'}
+                  </Text>
+                  <Text style={styles.emptySub}>
+                    {dataTP.length === 0
+                      ? `Belum ada TP untuk ${selectedMapelName || 'mapel ini'} Tingkat ${filterKelas} (${filterSemester} ${filterTahun}).`
+                      : 'Coba ubah kata kunci pencarian Anda.'}
+                  </Text>
+                  {dataTP.length === 0 && (
+                    <TouchableOpacity
+                      style={styles.emptyCtaBtn}
+                      onPress={openAddModal}
+                      activeOpacity={0.85}
+                    >
+                      <Plus size={15} color="#FFFFFF" />
+                      <Text style={styles.emptyCtaText}>Tambah TP Pertama</Text>
+                    </TouchableOpacity>
+                  )}
+                </>
+              )}
+            </View>
+          ) : null
+        }
+        renderItem={({ item, index }) => {
+          const isBusy = busyRowId === item.id;
+          return (
+            <View style={styles.tpCard}>
+              <View style={styles.tpHeaderRow}>
+                <View style={styles.tpIndexBadge}>
+                  <Text style={styles.tpIndexText}>TP {index + 1}</Text>
+                </View>
+
+                <View style={styles.tpStatusGroup}>
+                  <View
+                    style={[
+                      styles.statusPill,
+                      item.status ? styles.statusPillActive : styles.statusPillInactive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.statusPillText,
+                        { color: item.status ? '#047857' : '#64748B' },
+                      ]}
+                    >
+                      {item.status ? 'Aktif' : 'Nonaktif'}
+                    </Text>
+                  </View>
+                  <Switch
+                    value={Boolean(item.status)}
+                    disabled={isBusy}
+                    onValueChange={() => handleToggleStatus(item)}
+                    trackColor={{ false: '#CBD5E1', true: '#1E257F' }}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
+              </View>
+
+              <Text style={styles.tpBodyText}>{item.tujuan_pembelajaran}</Text>
+
+              <View style={styles.tpFooterRow}>
+                <TouchableOpacity
+                  style={styles.btnEdit}
+                  disabled={isBusy}
+                  onPress={() => openEditModal(item)}
+                  activeOpacity={0.8}
+                >
+                  <Edit3 size={15} color="#1E257F" />
+                  <Text style={styles.btnEditText}>Edit</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.btnDelete}
+                  disabled={isBusy}
+                  onPress={() => handleDelete(item)}
+                  activeOpacity={0.8}
+                  accessibilityLabel={`Hapus TP ${index + 1}`}
+                >
+                  {isBusy ? (
+                    <ActivityIndicator size="small" color="#B91C1C" />
+                  ) : (
+                    <Trash2 size={16} color="#B91C1C" />
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          );
+        }}
+      />
+
+      {/* Bottom Sheet Modal Tambah / Edit TP (Standar 4H Mobile) */}
+      <Modal
+        visible={isModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => !isSaving && setIsModalOpen(false)}
+      >
+        <View style={[styles.sheetBackdrop, { paddingBottom: keyboardHeight }]}>
+          <View style={[styles.sheetCard, { maxHeight: sheetMaxHeight }]}>
+            <View style={styles.sheetHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sheetTitle}>
+                  {editingData ? 'Edit Tujuan Pembelajaran' : 'Tambah Tujuan Pembelajaran'}
+                </Text>
+                <Text style={styles.sheetSubtitle} numberOfLines={1}>
+                  {formMapelName || 'Pilih mata pelajaran & target TP'}
                 </Text>
               </View>
-              <TouchableOpacity 
-                onPress={() => setIsModalOpen(false)}
-                style={styles.modalCloseBtn}
+              <TouchableOpacity
+                onPress={() => !isSaving && setIsModalOpen(false)}
+                disabled={isSaving}
+                style={styles.sheetCloseBtn}
+                hitSlop={8}
               >
-                <X color="#6C757D" size={20} />
+                <X size={20} color="#475569" />
               </TouchableOpacity>
             </View>
 
             <ScrollView
-              showsVerticalScrollIndicator={false}
+              ref={sheetScrollRef}
+              style={styles.sheetBody}
+              contentContainerStyle={{ gap: 14, paddingBottom: KEYBOARD_BREATHING + 10 }}
               keyboardShouldPersistTaps="handled"
-              style={{ maxHeight: 420 }}
+              keyboardDismissMode="on-drag"
             >
-              <Text style={styles.inputLabel}>Tingkat Kelas *</Text>
-              <View style={styles.optionRow}>
-                {['7', '8', '9'].map((t) => {
-                  const active = formValues.id_kelas === t;
-                  return (
-                    <TouchableOpacity
-                      key={t}
-                      style={[styles.optionBtn, active && styles.optionBtnActive]}
-                      onPress={() => setFormValues((prev) => ({ ...prev, id_kelas: t }))}
-                      activeOpacity={0.75}
-                    >
-                      <Text style={[styles.optionBtnText, active && styles.optionBtnTextActive]}>
-                        Tingkat {t}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+              <View>
+                <Text style={styles.fieldLabel}>Mata Pelajaran *</Text>
+                <View style={styles.pickerWrap}>
+                  <Picker
+                    enabled={!isSaving}
+                    selectedValue={formValues.id_mapel}
+                    onValueChange={(v) =>
+                      setFormValues((prev) => ({ ...prev, id_mapel: String(v) }))
+                    }
+                  >
+                    <Picker.Item label="-- Pilih Mata Pelajaran --" value="" />
+                    {dataMapel.map((m) => (
+                      <Picker.Item key={m.id} label={m.nama_mapel} value={String(m.id)} />
+                    ))}
+                  </Picker>
+                </View>
               </View>
 
-              <Text style={styles.inputLabel}>Semester *</Text>
-              <View style={styles.optionRow}>
-                {['Ganjil', 'Genap'].map((sem) => {
-                  const active = formValues.semester === sem;
-                  return (
-                    <TouchableOpacity
-                      key={sem}
-                      style={[styles.optionBtn, active && styles.optionBtnActive]}
-                      onPress={() => setFormValues((prev) => ({ ...prev, semester: sem }))}
-                      activeOpacity={0.75}
-                    >
-                      <Text style={[styles.optionBtnText, active && styles.optionBtnTextActive]}>
-                        {sem}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+              <View>
+                <Text style={styles.fieldLabel}>Tingkat Kelas *</Text>
+                <View style={styles.chipRow}>
+                  {TINGKAT_LIST.map((t) => {
+                    const active = formValues.id_kelas === t;
+                    return (
+                      <TouchableOpacity
+                        key={t}
+                        disabled={isSaving}
+                        style={[styles.chipBtn, active && styles.chipBtnActive]}
+                        onPress={() => setFormValues((prev) => ({ ...prev, id_kelas: t }))}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                          Tingkat {t}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
               </View>
 
-              {editingData &&
-                (String(formValues.id_kelas) !== String(filterKelas) ||
-                  String(formValues.semester) !== String(filterSemester)) && (
-                  <View style={styles.moveNoticeBox}>
-                    <Text style={styles.moveNoticeText}>
-                      Data TP akan dipindahkan ke Tingkat {formValues.id_kelas || '-'} • Semester {formValues.semester || '-'} setelah disimpan.
-                    </Text>
-                  </View>
-                )}
+              <View>
+                <Text style={styles.fieldLabel}>Semester *</Text>
+                <View style={styles.chipRow}>
+                  {SEMESTER_LIST.map((sem) => {
+                    const active = formValues.semester === sem;
+                    return (
+                      <TouchableOpacity
+                        key={sem}
+                        disabled={isSaving}
+                        style={[styles.chipBtn, active && styles.chipBtnActive]}
+                        onPress={() => setFormValues((prev) => ({ ...prev, semester: sem }))}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                          {sem}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
 
-              <Text style={styles.inputLabel}>Deskripsi Tujuan Pembelajaran *</Text>
-              <TextInput 
-                style={styles.inputField}
-                value={formValues.tujuan_pembelajaran}
-                onChangeText={t => setFormValues((prev) => ({ ...prev, tujuan_pembelajaran: t }))}
-                placeholder="Contoh: Peserta didik mampu memahami dan menerapkan..."
-                placeholderTextColor="#ADB5BD"
-                multiline
-                numberOfLines={4}
-              />
+              <View>
+                <Text style={styles.fieldLabel}>Tahun Pelajaran *</Text>
+                <View style={styles.pickerWrap}>
+                  <Picker
+                    enabled={!isSaving}
+                    selectedValue={formValues.tahun_pelajaran}
+                    onValueChange={(v) =>
+                      setFormValues((prev) => ({ ...prev, tahun_pelajaran: String(v) }))
+                    }
+                  >
+                    {tahunOptions.map((tp) => (
+                      <Picker.Item key={tp} label={tp} value={tp} />
+                    ))}
+                  </Picker>
+                </View>
+              </View>
+
+              {isMovedInEdit && (
+                <View style={styles.moveNoticeBox}>
+                  <Text style={styles.moveNoticeText}>
+                    Data TP akan dipindahkan ke{' '}
+                    {formMapelName ? `${formMapelName} • ` : ''}Tingkat {formValues.id_kelas} •
+                    Semester {formValues.semester} ({formValues.tahun_pelajaran}) setelah disimpan.
+                  </Text>
+                </View>
+              )}
+
+              <View>
+                <Text style={styles.fieldLabel}>Deskripsi Tujuan Pembelajaran *</Text>
+                <TextInput
+                  style={styles.textArea}
+                  value={formValues.tujuan_pembelajaran}
+                  editable={!isSaving}
+                  onChangeText={(t) =>
+                    setFormValues((prev) => ({ ...prev, tujuan_pembelajaran: t }))
+                  }
+                  placeholder="Contoh: Peserta didik mampu memahami dan menerapkan..."
+                  placeholderTextColor="#94A3B8"
+                  multiline
+                  numberOfLines={4}
+                  onFocus={() => setTimeout(() => sheetScrollRef.current?.scrollToEnd({ animated: true }), 120)}
+                />
+              </View>
             </ScrollView>
 
-            <View style={styles.modalActions}>
-              <TouchableOpacity 
-                style={styles.btnCancel} 
-                onPress={() => setIsModalOpen(false)}
+            <View
+              style={[
+                styles.sheetFooter,
+                { paddingBottom: isKeyboardVisible ? KEYBOARD_BREATHING : Math.max(insets.bottom, 16) },
+              ]}
+            >
+              <TouchableOpacity
+                style={styles.sheetCancelBtn}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setIsModalOpen(false);
+                }}
                 disabled={isSaving}
               >
-                <Text style={styles.btnCancelText}>Batal</Text>
+                <Text style={styles.sheetCancelText}>Batal</Text>
               </TouchableOpacity>
-              <TouchableOpacity 
-                style={styles.btnSave} 
-                onPress={saveTP} 
+              <TouchableOpacity
+                style={[styles.sheetPrimaryBtn, isSaving && { opacity: 0.65 }]}
+                onPress={saveTP}
                 disabled={isSaving}
               >
                 {isSaving ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
+                  <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.btnSaveText}>
-                    {editingData ? 'Simpan Perubahan' : 'Tambah TP'}
-                  </Text>
+                  <Save size={16} color="#FFFFFF" />
                 )}
+                <Text style={styles.sheetPrimaryText}>
+                  {isSaving ? 'Menyimpan...' : editingData ? 'Simpan Perubahan' : 'Simpan TP'}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
-        </KeyboardAvoidingView>
+        </View>
       </Modal>
-
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8F9FA' },
-  header: { backgroundColor: '#1E257F', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-  backBtn: { marginRight: 16 },
-  headerTitle: { fontSize: 22, fontWeight: 'bold', color: '#FFFFFF' },
-  headerSubtitle: { color: '#ECEEFF', fontSize: 13 },
-  
-  content: { flex: 1, padding: 16 },
-  
-  filterCard: { backgroundColor: '#FFFFFF', padding: 16, borderRadius: 16, marginBottom: 16, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
-  filterLabel: { fontSize: 12, fontWeight: 'bold', color: '#6C757D', marginBottom: 4 },
-  pickerWrapper: { backgroundColor: '#F8F9FA', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, marginBottom: 12, overflow: 'hidden' },
-  
-  btnFetch: { backgroundColor: '#1E257F', paddingVertical: 14, borderRadius: 12, alignItems: 'center', marginTop: 8 },
-  btnFetchText: { color: '#FFFFFF', fontSize: 15, fontWeight: 'bold' },
-
-  listContainer: { paddingBottom: 80 },
-  tpCard: { backgroundColor: '#FFFFFF', padding: 16, borderRadius: 16, marginBottom: 12, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 2, elevation: 1 },
-  tpHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  tpIndex: { fontSize: 12, fontWeight: 'bold', color: '#1E257F', backgroundColor: '#ECEEFF', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  tpActions: { flexDirection: 'row', alignItems: 'center' },
-  tpText: { fontSize: 15, color: '#1A1818', lineHeight: 22, marginBottom: 16 },
-  tpFooter: { flexDirection: 'row', justifyContent: 'flex-end', gap: 12, borderTopWidth: 1, borderTopColor: '#F8F9FA', paddingTop: 12 },
-  btnEdit: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ECEEFF', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
-  btnDelete: { backgroundColor: '#FDE8E9', padding: 6, borderRadius: 8 },
-
-  fab: { 
-    position: 'absolute', 
-    right: 20, 
-    width: 56, 
-    height: 56, 
-    borderRadius: 28, 
-    backgroundColor: '#1E257F', 
-    justifyContent: 'center', 
-    alignItems: 'center', 
-    shadowColor: '#1E257F', 
-    shadowOffset: { width: 0, height: 4 }, 
-    shadowOpacity: 0.35, 
-    shadowRadius: 6, 
-    elevation: 6 
-  },
-
-  modalOverlayCenter: { 
-    flex: 1, 
-    backgroundColor: 'rgba(0,0,0,0.55)', 
-    justifyContent: 'center', 
-    alignItems: 'center', 
-    padding: 20 
-  },
-  modalCardCenter: { 
-    backgroundColor: '#FFFFFF', 
-    borderRadius: 20, 
-    padding: 22, 
-    width: '100%', 
-    maxWidth: 400,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 8,
-  },
-  modalHeaderRow: {
+  header: {
+    backgroundColor: '#1E257F',
+    paddingBottom: 14,
+    paddingHorizontal: GOLDEN.space.md,
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F3F5',
+    alignItems: 'center',
+    gap: GOLDEN.space.sm,
   },
-  modalCloseBtn: {
-    padding: 4,
-    borderRadius: 8,
+  headerBtn: {
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  modalTitle: { 
-    fontSize: 18, 
-    fontWeight: 'bold', 
-    color: '#1A1818' 
-  },
-  modalSubtitle: {
-    fontSize: 12,
-    color: '#6C757D',
-    marginTop: 2,
-  },
-  inputLabel: { 
-    fontSize: 13, 
-    fontWeight: 'bold', 
-    color: '#1A1818', 
-    marginBottom: 8 
-  },
-  optionRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 14,
-  },
-  optionBtn: {
+  headerTextWrap: { flex: 1 },
+  headerTitle: { fontSize: 18, fontWeight: '700', color: '#FFFFFF' },
+  headerSubtitle: { fontSize: 12, color: '#E0E7FF', marginTop: 2 },
+
+  listContent: { padding: GOLDEN.space.md, gap: 12 },
+  topStack: { gap: 14, marginBottom: 4 },
+
+  kpiRow: { flexDirection: 'row', gap: GOLDEN.space.sm },
+  kpiCard: {
     flex: 1,
-    paddingVertical: 10,
-    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 14,
+  },
+  kpiLabel: {
+    fontSize: GOLDEN.text.xs,
+    fontWeight: '700',
+    color: '#64748B',
+    letterSpacing: 0.5,
+  },
+  kpiValue: {
+    fontSize: GOLDEN.text.md,
+    fontWeight: '800',
+    color: '#1A1818',
+    marginTop: 4,
+  },
+  kpiSub: { fontSize: 12, color: '#64748B', marginTop: 2 },
+
+  filterCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.md,
+    gap: 10,
+  },
+  filterHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#1A1818' },
+  resetPeriodChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: GOLDEN.radius.pill,
+    backgroundColor: '#ECEEFF',
+  },
+  resetPeriodText: { fontSize: 11, fontWeight: '700', color: '#1E257F' },
+  fieldLabel: { fontSize: 12, fontWeight: '700', color: '#475569', marginTop: 2 },
+  pickerWrap: {
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: GOLDEN.radius.md,
+    overflow: 'hidden',
+  },
+  chipRow: { flexDirection: 'row', gap: 8 },
+  chipBtn: {
+    flex: 1,
+    minHeight: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
     backgroundColor: '#F8F9FA',
     borderWidth: 1,
     borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 8,
   },
-  optionBtnActive: {
+  chipBtnActive: {
     backgroundColor: '#1E257F',
     borderColor: '#1E257F',
   },
-  optionBtnText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: '#475569',
+  chipText: { fontSize: 12, fontWeight: '700', color: '#475569' },
+  chipTextActive: { color: '#FFFFFF' },
+
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    minHeight: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginTop: 4,
   },
-  optionBtnTextActive: {
-    color: '#FFFFFF',
+  searchInput: { flex: 1, fontSize: GOLDEN.text.sm, color: '#1A1818', paddingVertical: 8 },
+
+  skeletonStack: { gap: 12 },
+  skeletonCard: { height: 116, borderRadius: GOLDEN.radius.lg, backgroundColor: '#E2E8F0' },
+
+  tpCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.md,
+    gap: 12,
   },
+  tpHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  tpIndexBadge: {
+    backgroundColor: '#ECEEFF',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: GOLDEN.radius.pill,
+  },
+  tpIndexText: { fontSize: 11, fontWeight: '700', color: '#1E257F' },
+  tpStatusGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  statusPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: GOLDEN.radius.pill,
+    borderWidth: 1,
+  },
+  statusPillActive: { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' },
+  statusPillInactive: { backgroundColor: '#F1F5F9', borderColor: '#E2E8F0' },
+  statusPillText: { fontSize: 11, fontWeight: '700' },
+
+  tpBodyText: { fontSize: 15, color: '#1A1818', lineHeight: 23 },
+  tpFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  btnEdit: {
+    minHeight: GOLDEN.space.xl,
+    paddingHorizontal: 14,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#ECEEFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  btnEditText: { fontSize: GOLDEN.text.sm, fontWeight: '700', color: '#1E257F' },
+  btnDelete: {
+    width: GOLDEN.space.xl,
+    height: GOLDEN.space.xl,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#FEF2F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  emptyCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: GOLDEN.radius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: GOLDEN.space.lg,
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyTitle: { fontSize: 15, fontWeight: '700', color: '#334155', marginTop: 4 },
+  emptySub: { fontSize: 12, color: '#64748B', textAlign: 'center', lineHeight: 18 },
+  emptyCtaBtn: {
+    marginTop: 8,
+    minHeight: GOLDEN.space.xl,
+    paddingHorizontal: 16,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#1E257F',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyCtaText: { fontSize: GOLDEN.text.sm, fontWeight: '700', color: '#FFFFFF' },
+
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15,23,42,0.6)',
+    justifyContent: 'flex-end',
+  },
+  sheetCard: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: GOLDEN.radius.xl,
+    borderTopRightRadius: GOLDEN.radius.xl,
+    maxHeight: '90%',
+    overflow: 'hidden',
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#F8F9FA',
+  },
+  sheetTitle: { fontSize: GOLDEN.text.base, fontWeight: '700', color: '#1E257F' },
+  sheetSubtitle: { fontSize: 12, color: '#64748B', marginTop: 2 },
+  sheetCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetBody: { paddingHorizontal: 20, paddingTop: 14 },
   moveNoticeBox: {
     backgroundColor: '#FFFBEB',
     borderWidth: 1,
     borderColor: '#FDE68A',
-    borderRadius: 10,
+    borderRadius: GOLDEN.radius.md,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginBottom: 14,
+    paddingVertical: 10,
   },
-  moveNoticeText: {
-    fontSize: 11.5,
-    color: '#92400E',
-    fontWeight: '600',
-    lineHeight: 16,
+  moveNoticeText: { fontSize: 12, color: '#92400E', fontWeight: '600', lineHeight: 17 },
+  textArea: {
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: GOLDEN.radius.md,
+    padding: 14,
+    fontSize: GOLDEN.text.sm,
+    color: '#1A1818',
+    minHeight: 112,
+    textAlignVertical: 'top',
   },
-  inputField: { 
-    backgroundColor: '#F8F9FA', 
-    borderWidth: 1, 
-    borderColor: '#E2E8F0', 
-    borderRadius: 12, 
-    padding: 14, 
-    fontSize: 14, 
-    color: '#1A1818', 
-    minHeight: 110, 
-    textAlignVertical: 'top', 
-    marginBottom: 16 
+  sheetFooter: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
   },
-  modalActions: { 
-    flexDirection: 'row', 
-    gap: 12 
-  },
-  btnCancel: { 
-    flex: 1, 
-    backgroundColor: '#F1F3F5', 
-    paddingVertical: 13, 
-    borderRadius: 12, 
+  sheetCancelBtn: {
+    minHeight: 46,
+    paddingHorizontal: 18,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  btnCancelText: { 
-    color: '#6C757D', 
-    fontSize: 14, 
-    fontWeight: 'bold' 
-  },
-  btnSave: { 
-    flex: 1.3, 
-    backgroundColor: '#1E257F', 
-    paddingVertical: 13, 
-    borderRadius: 12, 
+  sheetCancelText: { fontSize: GOLDEN.text.sm, fontWeight: '700', color: '#475569' },
+  sheetPrimaryBtn: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: GOLDEN.radius.md,
+    backgroundColor: '#1E257F',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
   },
-  btnSaveText: { 
-    color: '#FFFFFF', 
-    fontSize: 14, 
-    fontWeight: 'bold' 
-  }
+  sheetPrimaryText: { fontSize: GOLDEN.text.sm, fontWeight: '700', color: '#FFFFFF' },
 });

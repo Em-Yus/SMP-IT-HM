@@ -1,28 +1,23 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   TableProperties,
   RefreshCw,
   Download,
   Printer,
   Search,
-  ChevronDown,
-  Check,
   X,
-  Users,
-  TrendingUp,
-  AlertTriangle,
-  CheckCircle2,
   School,
   Lock,
+  RotateCcw,
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { supabase } from '../services/supabaseClient';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 import {
   getDefaultTahunPelajaran,
   getDefaultSemester,
   getDaftarTahunPelajaran,
   fetchAllNilaiForRapor,
-  parseTingkatNumber,
 } from '../utils/nilaiHelper';
 import {
   getLegerJenisOptions,
@@ -32,155 +27,9 @@ import {
 } from '../utils/legerNilaiHelper';
 import { downloadLegerNilaiExcel } from '../utils/legerNilaiExcel';
 
-function RombelMultiSelect({ allowedKelas, selectedKelasNames, onChange, canViewAllRombel }) {
-  const [open, setOpen] = useState(false);
-  const wrapperRef = useRef(null);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const handleOutside = (e) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
-        setOpen(false);
-      }
-    };
-    const handleEsc = (e) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('keydown', handleEsc);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleEsc);
-    };
-  }, [open]);
-
-  const allNames = useMemo(() => allowedKelas.map((k) => k.nama_kelas), [allowedKelas]);
-
-  const tingkatGroups = useMemo(() => {
-    const groups = { 7: [], 8: [], 9: [] };
-    allowedKelas.forEach((k) => {
-      const t = parseTingkatNumber(k.tingkat, k.nama_kelas);
-      if (t && groups[t]) groups[t].push(k.nama_kelas);
-    });
-    return groups;
-  }, [allowedKelas]);
-
-  const toggleOne = (nama) => {
-    if (selectedKelasNames.includes(nama)) {
-      onChange(selectedKelasNames.filter((n) => n !== nama));
-    } else {
-      onChange([...selectedKelasNames, nama]);
-    }
-  };
-
-  const buttonLabel = useMemo(() => {
-    if (selectedKelasNames.length === 0) return 'Pilih Rombel...';
-    if (selectedKelasNames.length === allNames.length && allNames.length > 1) {
-      return `Semua Rombel (${allNames.length})`;
-    }
-    if (selectedKelasNames.length <= 3) {
-      return selectedKelasNames.map((n) => `Kelas ${n}`).join(', ');
-    }
-    return `${selectedKelasNames.length} Rombel Dipilih`;
-  }, [selectedKelasNames, allNames]);
-
-  if (!canViewAllRombel && allowedKelas.length === 1) {
-    return (
-      <div className="w-full px-3.5 py-2.5 bg-indigo-50 border border-indigo-200 rounded-lg text-sm font-bold text-[#1E257F] flex items-center gap-2">
-        <Lock size={14} className="shrink-0" />
-        <span>Kelas {allowedKelas[0].nama_kelas} (Wali Kelas)</span>
-      </div>
-    );
-  }
-
-  return (
-    <div ref={wrapperRef} className="relative w-full">
-      <button
-        type="button"
-        onClick={() => setOpen((p) => !p)}
-        className="w-full px-3.5 py-2.5 bg-gray-50 hover:bg-gray-100 border border-gray-200 rounded-lg text-sm font-semibold text-gray-800 flex items-center justify-between gap-2 transition"
-      >
-        <span className="truncate">{buttonLabel}</span>
-        <ChevronDown size={16} className={`shrink-0 text-gray-500 transition ${open ? 'rotate-180' : ''}`} />
-      </button>
-
-      {open && (
-        <div className="absolute left-0 mt-1.5 w-72 sm:w-80 bg-white rounded-xl shadow-xl border border-gray-200 z-40 p-3">
-          <div className="flex items-center justify-between pb-2 mb-2 border-b border-gray-100">
-            <span className="text-xs font-bold text-gray-600 uppercase">Pilih Rombel</span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => onChange(allNames)}
-                className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-[11px] font-bold"
-              >
-                Semua
-              </button>
-              <button
-                type="button"
-                onClick={() => onChange([])}
-                className="px-2 py-0.5 rounded bg-gray-100 text-gray-600 hover:bg-gray-200 text-[11px] font-semibold"
-              >
-                Reset
-              </button>
-            </div>
-          </div>
-
-          {canViewAllRombel && (
-            <div className="flex flex-wrap gap-1.5 mb-2.5">
-              {[7, 8, 9].map((t) =>
-                tingkatGroups[t].length > 0 ? (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => onChange(tingkatGroups[t])}
-                    className="px-2 py-1 rounded-md border border-indigo-200 bg-indigo-50/60 hover:bg-indigo-100 text-[11px] font-bold text-[#1E257F] transition"
-                  >
-                    Kelas {t} ({tingkatGroups[t].length})
-                  </button>
-                ) : null
-              )}
-            </div>
-          )}
-
-          <div className="max-h-56 overflow-y-auto space-y-1 scrollbar-custom pr-1">
-            {allowedKelas.map((k) => {
-              const checked = selectedKelasNames.includes(k.nama_kelas);
-              return (
-                <button
-                  key={k.id}
-                  type="button"
-                  onClick={() => toggleOne(k.nama_kelas)}
-                  className={`w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center justify-between gap-2 transition ${
-                    checked ? 'bg-indigo-50 text-[#1E257F]' : 'hover:bg-gray-50 text-gray-700'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
-                        checked ? 'bg-[#1E257F] border-[#1E257F] text-white' : 'border-gray-300 bg-white'
-                      }`}
-                    >
-                      {checked && <Check size={11} />}
-                    </span>
-                    <span className="truncate">Kelas {k.nama_kelas}</span>
-                  </div>
-                  {k.wali_kelas_nama && (
-                    <span className="text-[10px] text-gray-400 truncate max-w-[110px]">
-                      {k.wali_kelas_nama}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 export default function LegerNilai() {
+  const stickyHeaderRef = useStickyPageHeader();
+
   const defaultTahun = getDefaultTahunPelajaran();
   const defaultSemester = getDefaultSemester();
   const tahunOptions = useMemo(() => getDaftarTahunPelajaran(2023), []);
@@ -198,13 +47,14 @@ export default function LegerNilai() {
     scopeMode: 'loading',
     allowedKelas: [],
   });
-  const [selectedKelasNames, setSelectedKelasNames] = useState([]);
+  const [selectedKelas, setSelectedKelas] = useState('');
 
   const [mapelList, setMapelList] = useState([]);
   const [siswaList, setSiswaList] = useState([]);
   const [nilaiRows, setNilaiRows] = useState([]);
   const [isInitializing, setIsInitializing] = useState(true);
   const [isLoadingData, setIsLoadingData] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   const jenisOptions = useMemo(() => getLegerJenisOptions(filterSemester), [filterSemester]);
   const jenisLabel = useMemo(
@@ -218,7 +68,10 @@ export default function LegerNilai() {
     if (!validValues.includes(jenisNilai)) {
       if (filterSemester === 'Genap' && jenisNilai === 'psas') {
         setJenisNilai('psat_psaj');
-      } else if (filterSemester === 'Ganjil' && ['psat_psaj', 'psat', 'psaj'].includes(jenisNilai)) {
+      } else if (
+        filterSemester === 'Ganjil' &&
+        ['psat_psaj', 'psat', 'psaj'].includes(jenisNilai)
+      ) {
         setJenisNilai('psas');
       } else {
         setJenisNilai('akhir');
@@ -266,12 +119,16 @@ export default function LegerNilai() {
         setMapelList(mapelRes.data || []);
 
         if (resolved.allowedKelas.length > 0) {
-          // Default: Wali Kelas -> semua rombel walinya; Operator -> semua rombel (atau rombel pertama jika banyak, tampilkan semua agar langsung lengkap)
-          setSelectedKelasNames(resolved.allowedKelas.map((k) => k.nama_kelas));
+          setSelectedKelas(resolved.allowedKelas[0].nama_kelas);
         }
       } catch (err) {
         console.error(err);
-        Swal.fire('Error', `Gagal memuat master Leger Nilai: ${err.message}`, 'error');
+        Swal.fire({
+          icon: 'error',
+          title: 'Gagal Memuat Master',
+          text: err?.message || 'Gagal memuat master Leger Nilai.',
+          confirmButtonColor: '#1E257F',
+        });
       } finally {
         setIsInitializing(false);
       }
@@ -280,22 +137,26 @@ export default function LegerNilai() {
     init();
   }, []);
 
-  // 2. Muat seluruh siswa & nilai untuk rombel, tahun ajaran, dan semester terpilih
-  const fetchLegerData = async () => {
-    if (selectedKelasNames.length === 0) {
+  // 2. Muat siswa & nilai hanya untuk 1 kelas terpilih agar ringan dan cepat
+  const fetchLegerData = async ({ silent = false } = {}) => {
+    if (!selectedKelas) {
       setSiswaList([]);
       setNilaiRows([]);
       return;
     }
 
-    setIsLoadingData(true);
+    if (silent) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoadingData(true);
+    }
+
     try {
       const { data: siswaData, error: sErr } = await supabase
         .from('data_siswa')
         .select('id, nipd, nisn, nama, kelas, status_keaktifan')
-        .in('kelas', selectedKelasNames)
+        .eq('kelas', selectedKelas)
         .eq('status_keaktifan', 'Aktif')
-        .order('kelas', { ascending: true })
         .order('nama', { ascending: true });
 
       if (sErr) throw sErr;
@@ -313,18 +174,24 @@ export default function LegerNilai() {
       setNilaiRows(allNilai || []);
     } catch (err) {
       console.error(err);
-      Swal.fire('Error', `Gagal memuat nilai leger: ${err.message}`, 'error');
+      Swal.fire({
+        icon: 'error',
+        title: 'Gagal Memuat Data',
+        text: err?.message || 'Gagal memuat nilai leger.',
+        confirmButtonColor: '#1E257F',
+      });
     } finally {
       setIsLoadingData(false);
+      setIsRefreshing(false);
     }
   };
 
   useEffect(() => {
     if (!isInitializing && accessInfo.hasAccess) {
-      fetchLegerData();
+      fetchLegerData({ silent: false });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isInitializing, accessInfo.hasAccess, filterTahun, filterSemester, selectedKelasNames]);
+  }, [isInitializing, accessInfo.hasAccess, filterTahun, filterSemester, selectedKelas]);
 
   const matrix = useMemo(
     () =>
@@ -351,22 +218,31 @@ export default function LegerNilai() {
     );
   }, [matrix.rows, searchQuery]);
 
-  const showGabunganRank = matrix.selectedRombelCount > 1;
+  const rombelSummaryLabel = selectedKelas ? `Kelas ${selectedKelas}` : '-';
 
-  const rombelSummaryLabel = useMemo(() => {
-    if (selectedKelasNames.length === 0) return '-';
-    if (
-      accessInfo.allowedKelas.length > 1 &&
-      selectedKelasNames.length === accessInfo.allowedKelas.length
-    ) {
-      return `Seluruh Rombel (${selectedKelasNames.length})`;
-    }
-    return selectedKelasNames.join(', ');
-  }, [selectedKelasNames, accessInfo.allowedKelas]);
+  const isFilterModified =
+    filterTahun !== defaultTahun ||
+    filterSemester !== defaultSemester ||
+    jenisNilai !== 'akhir' ||
+    sortBy !== 'nama' ||
+    Boolean(searchQuery.trim());
+
+  const handleResetFilter = () => {
+    setFilterTahun(defaultTahun);
+    setFilterSemester(defaultSemester);
+    setJenisNilai('akhir');
+    setSortBy('nama');
+    setSearchQuery('');
+  };
 
   const handleExportExcel = () => {
     if (matrix.rows.length === 0) {
-      Swal.fire('Perhatian', 'Tidak ada data siswa untuk diekspor.', 'warning');
+      Swal.fire({
+        icon: 'warning',
+        title: 'Perhatian',
+        text: 'Tidak ada data siswa untuk diekspor.',
+        confirmButtonColor: '#1E257F',
+      });
       return;
     }
     downloadLegerNilaiExcel({
@@ -381,7 +257,12 @@ export default function LegerNilai() {
 
   const handlePrint = () => {
     if (matrix.rows.length === 0) {
-      Swal.fire('Perhatian', 'Tidak ada data siswa untuk dicetak.', 'warning');
+      Swal.fire({
+        icon: 'warning',
+        title: 'Perhatian',
+        text: 'Tidak ada data siswa untuk dicetak.',
+        confirmButtonColor: '#1E257F',
+      });
       return;
     }
     window.print();
@@ -389,398 +270,537 @@ export default function LegerNilai() {
 
   if (!isInitializing && !accessInfo.hasAccess) {
     return (
-      <div className="bg-white p-10 rounded-2xl border border-gray-200 text-center max-w-xl mx-auto mt-10">
-        <Lock size={40} className="mx-auto text-gray-300 mb-3" />
-        <h3 className="text-lg font-bold text-gray-800">Akses Terbatas</h3>
-        <p className="text-sm text-gray-500 mt-1">
-          Halaman Leger Nilai hanya dapat diakses oleh Wali Kelas (untuk rombel walinya) serta Operator, Kepala Sekolah, Waka Kurikulum, atau Admin.
-        </p>
+      <div className="min-h-full bg-bgSoft py-10 px-4">
+        <div className="bg-white p-10 rounded-2xl border border-gray-200 shadow-sm text-center max-w-xl mx-auto">
+          <div className="w-12 h-12 rounded-xl bg-gray-100 text-gray-500 flex items-center justify-center mx-auto mb-3">
+            <Lock className="w-6 h-6" aria-hidden="true" />
+          </div>
+          <h2 className="text-lg font-bold text-gray-900">Akses Terbatas</h2>
+          <p className="text-sm text-gray-600 mt-1.5 leading-relaxed">
+            Halaman Leger Nilai hanya dapat diakses oleh Wali Kelas (untuk rombel walinya) serta
+            Operator, Kepala Sekolah, Waka Kurikulum, atau Admin.
+          </p>
+        </div>
       </div>
     );
   }
 
+  const showTableSkeleton = isInitializing || isLoadingData;
+
   return (
-    <div>
-      {/* HEADER & TOMBOL AKSI (Layar) */}
-      <div className="no-print">
-        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-6 gap-4">
-          <div>
-            <h2 className="text-2xl font-bold text-primary flex items-center gap-2">
-              <TableProperties className="text-primary" /> Leger Nilai Semester
-            </h2>
-            <p className="text-gray-500 text-sm mt-1">
-              Rekap seluruh nilai mata pelajaran rapor per semester lintas rombel.{' '}
-              <span className="font-semibold text-[#1E257F]">
+    <div className="min-h-full bg-bgSoft">
+      {/* Sticky Page Header (Standar SMP IT HM 4B) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 no-print"
+      >
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 lg:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <TableProperties className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight truncate">
+                Leger Nilai Semester
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5 truncate">
                 {accessInfo.canViewAllRombel
-                  ? 'Mode Operator/Admin: dapat memfilter seluruh rombel.'
-                  : 'Mode Wali Kelas: menampilkan rombel wali Bapak/Ibu.'}
-              </span>
-            </p>
+                  ? 'Mode Operator/Admin • rekap nilai seluruh kelas per semester'
+                  : 'Mode Wali Kelas • rekap nilai kelas wali Bapak/Ibu'}
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 w-full lg:w-auto">
             <button
               type="button"
-              onClick={fetchLegerData}
-              disabled={isLoadingData || selectedKelasNames.length === 0}
-              className="px-3.5 py-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 font-semibold text-sm flex items-center gap-1.5 transition"
+              onClick={() => fetchLegerData({ silent: true })}
+              disabled={showTableSkeleton || isRefreshing || !selectedKelas}
+              aria-busy={isRefreshing}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 text-xs font-bold transition disabled:opacity-50"
             >
-              <RefreshCw size={15} className={isLoadingData ? 'animate-spin' : ''} /> Refresh
+              <RefreshCw
+                className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-primary' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{isRefreshing ? 'Memuat...' : 'Muat Ulang'}</span>
             </button>
+
             <button
               type="button"
               onClick={handleExportExcel}
-              disabled={isLoadingData || matrix.rows.length === 0}
-              className="flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 text-white px-4 py-2 rounded-lg font-semibold text-sm flex items-center justify-center gap-1.5 shadow-sm transition"
+              disabled={showTableSkeleton || matrix.rows.length === 0}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition disabled:opacity-50"
             >
-              <Download size={16} /> Ekspor Excel
+              <Download className="w-4 h-4" aria-hidden="true" />
+              <span>Ekspor Excel</span>
             </button>
+
             <button
               type="button"
               onClick={handlePrint}
-              disabled={isLoadingData || matrix.rows.length === 0}
-              className="flex-1 sm:flex-none bg-primary hover:bg-blue-900 disabled:bg-gray-300 text-white px-4 py-2 rounded-lg font-semibold text-sm flex items-center justify-center gap-1.5 shadow-sm transition"
+              disabled={showTableSkeleton || matrix.rows.length === 0}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-bold shadow-sm transition disabled:opacity-50"
             >
-              <Printer size={16} /> Cetak A4
+              <Printer className="w-4 h-4" aria-hidden="true" />
+              <span>Cetak A4</span>
             </button>
           </div>
         </div>
+      </header>
 
-        {/* BAR FILTER */}
-        <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 mb-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
-          <div className="lg:col-span-2">
-            <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Tahun Pelajaran</label>
-            <select
-              value={filterTahun}
-              onChange={(e) => setFilterTahun(e.target.value)}
-              className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary outline-none text-sm font-semibold"
-            >
-              {tahunOptions.map((tp) => (
-                <option key={tp} value={tp}>{tp}</option>
-              ))}
-            </select>
+      <div className="space-y-6 pb-8">
+        {/* KPI Seragam Putih (Standar 4C & Golden Ratio) */}
+        <section
+          aria-label="Ringkasan leger nilai"
+          className="no-print grid grid-cols-2 lg:grid-cols-4 gap-4"
+        >
+          <div className="rounded-2xl bg-white border border-gray-200 p-4 sm:p-5 shadow-sm">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+              Total Siswa
+            </p>
+            <p className="mt-1.5 text-2xl font-extrabold text-gray-900 tabular-nums">
+              {showTableSkeleton ? '—' : matrix.summary.totalSiswa}
+            </p>
+            <p className="mt-1 text-xs text-gray-600 truncate">
+              {selectedKelas ? `Rombel ${rombelSummaryLabel}` : 'Belum ada kelas dipilih'}
+            </p>
           </div>
 
-          <div className="lg:col-span-2">
-            <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Semester</label>
-            <select
-              value={filterSemester}
-              onChange={(e) => setFilterSemester(e.target.value)}
-              className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary outline-none text-sm font-semibold"
-            >
-              <option value="Ganjil">Ganjil</option>
-              <option value="Genap">Genap</option>
-            </select>
+          <div className="rounded-2xl bg-white border border-gray-200 p-4 sm:p-5 shadow-sm">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+              Rata-Rata Leger
+            </p>
+            <p className="mt-1.5 text-2xl font-extrabold text-primary tabular-nums">
+              {showTableSkeleton
+                ? '—'
+                : matrix.summary.avgKeseluruhan !== null
+                  ? matrix.summary.avgKeseluruhan.toFixed(1)
+                  : '-'}
+            </p>
+            <p className="mt-1 text-xs text-gray-600 truncate">{jenisLabel}</p>
           </div>
 
-          <div className="lg:col-span-3">
-            <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Filter Rombel</label>
-            <RombelMultiSelect
-              allowedKelas={accessInfo.allowedKelas}
-              selectedKelasNames={selectedKelasNames}
-              onChange={setSelectedKelasNames}
-              canViewAllRombel={accessInfo.canViewAllRombel}
-            />
-          </div>
-
-          <div className="lg:col-span-3">
-            <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Jenis Nilai</label>
-            <select
-              value={jenisNilai}
-              onChange={(e) => setJenisNilai(e.target.value)}
-              className="w-full px-3 py-2.5 bg-indigo-50/70 border border-indigo-200 text-[#1E257F] rounded-lg focus:ring-2 focus:ring-primary outline-none text-sm font-bold"
-            >
-              {jenisOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="lg:col-span-2">
-            <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Urutkan</label>
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
-              className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary outline-none text-sm font-semibold"
-            >
-              <option value="nama">Abjad per Kelas</option>
-              <option value="peringkat">Peringkat Tertinggi</option>
-            </select>
-          </div>
-        </div>
-
-        {/* KARTU STATISTIK RINGKAS */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-5">
-          <div className="bg-white rounded-xl p-4 border border-gray-100 shadow-sm flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-50 text-[#1E257F] flex items-center justify-center shrink-0">
-              <Users size={20} />
-            </div>
-            <div>
-              <div className="text-[11px] font-bold text-gray-400 uppercase">Total Siswa</div>
-              <div className="text-xl font-extrabold text-gray-800">{matrix.summary.totalSiswa}</div>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl p-4 border border-gray-100 shadow-sm flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
-              <TrendingUp size={20} />
-            </div>
-            <div>
-              <div className="text-[11px] font-bold text-gray-400 uppercase">Rata-rata Leger</div>
-              <div className="text-xl font-extrabold text-[#1E257F]">
-                {matrix.summary.avgKeseluruhan !== null ? matrix.summary.avgKeseluruhan.toFixed(1) : '-'}
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl p-4 border border-gray-100 shadow-sm flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-              <CheckCircle2 size={20} />
-            </div>
-            <div>
-              <div className="text-[11px] font-bold text-gray-400 uppercase">Tuntas Semua Mapel</div>
-              <div className="text-xl font-extrabold text-emerald-700">
-                {matrix.summary.siswaTuntasSemua}
-                <span className="text-xs font-semibold text-gray-400 ml-1">
+          <div className="rounded-2xl bg-white border border-gray-200 p-4 sm:p-5 shadow-sm">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+              Tuntas Semua Mapel
+            </p>
+            <p className="mt-1.5 text-2xl font-extrabold text-emerald-700 tabular-nums">
+              {showTableSkeleton ? '—' : matrix.summary.siswaTuntasSemua}
+              {!showTableSkeleton && (
+                <span className="text-xs font-semibold text-gray-500 ml-1">
                   / {matrix.summary.countSiswaDenganNilai}
                 </span>
-              </div>
-            </div>
+              )}
+            </p>
+            <p className="mt-1 text-xs text-gray-600">Dari siswa yang sudah bernilai</p>
           </div>
 
-          <div className="bg-white rounded-xl p-4 border border-gray-100 shadow-sm flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center shrink-0">
-              <AlertTriangle size={20} />
-            </div>
-            <div>
-              <div className="text-[11px] font-bold text-gray-400 uppercase">Nilai Di Bawah KKM</div>
-              <div className="text-xl font-extrabold text-red-600">{matrix.summary.totalSelBelowKkm}</div>
-            </div>
+          <div className="rounded-2xl bg-white border border-gray-200 p-4 sm:p-5 shadow-sm">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+              Sel Di Bawah KKM
+            </p>
+            <p
+              className={`mt-1.5 text-2xl font-extrabold tabular-nums ${
+                matrix.summary.totalSelBelowKkm > 0 ? 'text-red-700' : 'text-emerald-700'
+              }`}
+            >
+              {showTableSkeleton ? '—' : matrix.summary.totalSelBelowKkm}
+            </p>
+            <p className="mt-1 text-xs text-gray-600">
+              {matrix.summary.totalSelBelowKkm > 0
+                ? 'Ditandai warna merah pada tabel'
+                : 'Seluruh nilai memenuhi KKM'}
+            </p>
           </div>
-        </div>
-      </div>
+        </section>
 
-      {/* KOP KHUSUS CETAK A4 LANDSCAPE */}
-      <div className="hidden print:block mb-3 text-center">
-        <h1 className="text-base font-bold uppercase text-black">
-          LEGER NILAI SEMESTER — {jenisLabel.toUpperCase()}
-        </h1>
-        <p className="text-xs text-black mt-0.5">
-          {schoolName} &bull; Tahun Pelajaran {filterTahun} &bull; Semester {filterSemester} &bull; Rombel: {rombelSummaryLabel}
-        </p>
-      </div>
-
-      {/* TABEL LEGER NILAI */}
-      <div id="legerPrintArea" className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="no-print p-4 border-b border-gray-100 bg-gray-50/70 flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-bold text-gray-700 flex items-center gap-1.5">
-              <School size={14} className="text-[#1E257F]" />
-              {rombelSummaryLabel}
-            </span>
-            <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-[#1E257F] font-bold">
-              {jenisLabel}
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 font-semibold">
-              <span className="w-2.5 h-2.5 rounded-sm bg-red-200 border border-red-400 inline-block" />
-              Merah = Di bawah KKM
-            </span>
-          </div>
-
-          <div className="relative w-full sm:w-64">
-            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari nama / NIPD / kelas..."
-              className="w-full pl-9 pr-8 py-1.5 bg-white border border-gray-200 rounded-lg text-xs focus:ring-2 focus:ring-primary outline-none"
-            />
-            {searchQuery && (
+        {/* Kartu Filter */}
+        <section
+          aria-label="Filter leger nilai"
+          className="no-print rounded-2xl bg-white border border-gray-200 p-4 sm:p-5 shadow-sm space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold uppercase tracking-wider text-gray-600">
+              Filter Leger Kelas
+            </p>
+            {isFilterModified && (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                onClick={handleResetFilter}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-primary hover:underline"
               >
-                <X size={13} />
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Reset ke Periode Berjalan</span>
               </button>
             )}
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
+            <div className="lg:col-span-2">
+              <label
+                htmlFor="leger-filter-tahun"
+                className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1.5"
+              >
+                Tahun Pelajaran
+              </label>
+              <select
+                id="leger-filter-tahun"
+                value={filterTahun}
+                onChange={(e) => setFilterTahun(e.target.value)}
+                className="w-full min-h-[42px] px-3 py-2 bg-gray-50 focus:bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary text-xs sm:text-sm font-semibold text-gray-900 tabular-nums"
+              >
+                {tahunOptions.map((tp) => (
+                  <option key={tp} value={tp}>
+                    {tp}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="lg:col-span-2">
+              <label
+                htmlFor="leger-filter-semester"
+                className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1.5"
+              >
+                Semester
+              </label>
+              <select
+                id="leger-filter-semester"
+                value={filterSemester}
+                onChange={(e) => setFilterSemester(e.target.value)}
+                className="w-full min-h-[42px] px-3 py-2 bg-gray-50 focus:bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary text-xs sm:text-sm font-semibold text-gray-900"
+              >
+                <option value="Ganjil">Ganjil</option>
+                <option value="Genap">Genap</option>
+              </select>
+            </div>
+
+            <div className="lg:col-span-3">
+              <label
+                htmlFor="leger-filter-kelas"
+                className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1.5"
+              >
+                Filter Kelas
+              </label>
+              {!accessInfo.canViewAllRombel && accessInfo.allowedKelas.length === 1 ? (
+                <div className="w-full min-h-[42px] px-3.5 py-2 bg-primaryContainer/70 border border-primary/20 rounded-xl text-xs sm:text-sm font-bold text-primary flex items-center gap-2">
+                  <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    Kelas {accessInfo.allowedKelas[0].nama_kelas} (Wali Kelas)
+                  </span>
+                </div>
+              ) : (
+                <select
+                  id="leger-filter-kelas"
+                  value={selectedKelas}
+                  onChange={(e) => setSelectedKelas(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 bg-gray-50 focus:bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary text-xs sm:text-sm font-semibold text-gray-900"
+                >
+                  {accessInfo.allowedKelas.length === 0 && (
+                    <option value="">-- Tidak ada kelas --</option>
+                  )}
+                  {accessInfo.allowedKelas.map((k) => (
+                    <option key={k.id} value={k.nama_kelas}>
+                      Kelas {k.nama_kelas}
+                      {k.wali_kelas_nama ? ` — ${k.wali_kelas_nama}` : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="lg:col-span-3">
+              <label
+                htmlFor="leger-filter-jenis"
+                className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1.5"
+              >
+                Jenis Nilai
+              </label>
+              <select
+                id="leger-filter-jenis"
+                value={jenisNilai}
+                onChange={(e) => setJenisNilai(e.target.value)}
+                className="w-full min-h-[42px] px-3 py-2 bg-primaryContainer/60 focus:bg-white border border-primary/25 text-primary rounded-xl focus:outline-none focus:ring-2 focus:ring-primary text-xs sm:text-sm font-bold"
+              >
+                {jenisOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="lg:col-span-2">
+              <label
+                htmlFor="leger-filter-sort"
+                className="block text-[11px] font-bold uppercase tracking-wider text-gray-600 mb-1.5"
+              >
+                Urutkan
+              </label>
+              <select
+                id="leger-filter-sort"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="w-full min-h-[42px] px-3 py-2 bg-gray-50 focus:bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary text-xs sm:text-sm font-semibold text-gray-900"
+              >
+                <option value="nama">Abjad Nama</option>
+                <option value="peringkat">Peringkat Tertinggi</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        {/* KOP KHUSUS CETAK A4 LANDSCAPE */}
+        <div className="hidden print:block mb-3 text-center">
+          <h1 className="text-base font-bold uppercase text-black">
+            LEGER NILAI SEMESTER — {jenisLabel.toUpperCase()}
+          </h1>
+          <p className="text-xs text-black mt-0.5">
+            {schoolName} &bull; Tahun Pelajaran {filterTahun} &bull; Semester {filterSemester}{' '}
+            &bull; Rombel: {rombelSummaryLabel}
+          </p>
         </div>
 
-        {isInitializing || isLoadingData ? (
-          <div className="p-14 text-center text-gray-500">
-            <RefreshCw size={28} className="animate-spin mx-auto text-primary mb-2" />
-            <p className="text-sm font-medium">Memuat seluruh nilai semester...</p>
+        {/* TABEL MATRIKS LEGER NILAI (Standar 4G #2: Wide Table Scroll Internal) */}
+        <section
+          id="legerPrintArea"
+          aria-label="Tabel leger nilai siswa"
+          className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden print:border-none print:shadow-none print:rounded-none"
+        >
+          <div className="no-print px-4 sm:px-5 py-3.5 border-b border-gray-100 bg-bgSoft/70 flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-bold text-gray-800 flex items-center gap-1.5">
+                <School className="w-4 h-4 text-primary" aria-hidden="true" />
+                <span>{rombelSummaryLabel}</span>
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full bg-primaryContainer text-primary font-bold">
+                {jenisLabel}
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 font-semibold">
+                <span className="w-2.5 h-2.5 rounded-sm bg-red-200 border border-red-400 inline-block" />
+                <span>Merah = Di bawah KKM</span>
+              </span>
+            </div>
+
+            <search className="relative w-full sm:w-64">
+              <Search
+                className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                aria-label="Cari siswa pada leger nilai"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari nama / NIPD..."
+                className="w-full min-h-[38px] pl-9 pr-8 py-1.5 bg-white border border-gray-200 rounded-xl text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-primary"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Hapus pencarian"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </search>
           </div>
-        ) : selectedKelasNames.length === 0 ? (
-          <div className="p-14 text-center text-gray-400">
-            <School size={40} className="mx-auto opacity-30 mb-2" />
-            <p className="text-sm font-semibold text-gray-600">Belum ada rombel yang dipilih.</p>
-            <p className="text-xs mt-1">Pilih satu atau beberapa rombel pada filter di atas untuk menampilkan leger nilai.</p>
-          </div>
-        ) : filteredRows.length === 0 ? (
-          <div className="p-14 text-center text-gray-400">
-            <Search size={36} className="mx-auto opacity-30 mb-2" />
-            <p className="text-sm font-semibold text-gray-600">Data siswa tidak ditemukan.</p>
-          </div>
-        ) : (
-          <div className="overflow-auto max-h-[68vh] print:max-h-none print:overflow-visible">
-            <table className="w-full border-separate border-spacing-0 text-xs leger-print-table">
-              <thead className="sticky top-0 z-20">
-                <tr>
-                  <th className="bg-[#1E257F] text-white px-2.5 py-2.5 text-center border-b border-r border-indigo-900/40 w-10 sticky left-0 z-30">
-                    No
-                  </th>
-                  <th className="bg-[#1E257F] text-white px-3 py-2.5 text-left border-b border-r border-indigo-900/40 min-w-[190px] sticky left-10 z-30 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.2)]">
-                    Nama Siswa
-                  </th>
-                  <th className="bg-[#1E257F] text-white px-2.5 py-2.5 text-center border-b border-r border-indigo-900/40 w-16">
-                    Kelas
-                  </th>
-                  {matrix.mapelColumns.map((col) => (
+
+          {showTableSkeleton ? (
+            <div className="p-5 space-y-3" aria-busy="true" aria-label="Memuat data leger nilai">
+              <div className="h-10 rounded-xl bg-gray-200/80 animate-pulse" />
+              {[1, 2, 3, 4, 5, 6].map((i) => (
+                <div key={i} className="h-11 rounded-xl bg-gray-100 animate-pulse" />
+              ))}
+            </div>
+          ) : !selectedKelas ? (
+            <div className="p-14 text-center text-gray-500">
+              <School className="w-10 h-10 mx-auto text-gray-300 mb-2" aria-hidden="true" />
+              <p className="text-sm font-bold text-gray-700">Belum ada kelas yang dipilih</p>
+              <p className="text-xs text-gray-500 mt-1">
+                Pilih salah satu kelas pada filter di atas untuk menampilkan leger nilai.
+              </p>
+            </div>
+          ) : filteredRows.length === 0 ? (
+            <div className="p-14 text-center text-gray-500">
+              <Search className="w-9 h-9 mx-auto text-gray-300 mb-2" aria-hidden="true" />
+              <p className="text-sm font-bold text-gray-700">Data siswa tidak ditemukan</p>
+              <p className="text-xs text-gray-500 mt-1">
+                Coba ubah kata kunci pencarian atau pilih kelas lainnya.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-auto max-h-[68vh] print:max-h-none print:overflow-visible">
+              <table className="w-full border-separate border-spacing-0 text-xs leger-print-table">
+                <thead className="sticky top-0 z-20">
+                  <tr>
                     <th
-                      key={col.id}
-                      title={`${col.nama_mapel} (KKM ${col.kkm})`}
-                      className="bg-[#273096] text-white px-2 py-2 text-center border-b border-r border-indigo-900/40 min-w-[66px]"
+                      scope="col"
+                      className="bg-primary text-white px-2.5 py-2.5 text-center border-b border-r border-indigo-900/40 w-10 min-w-[40px] sticky left-0 z-[25]"
                     >
-                      <div className="font-bold leading-tight">{col.kode_mapel}</div>
-                      <div className="text-[9px] font-medium text-indigo-200 mt-0.5">
-                        KKM {col.kkm}
-                      </div>
+                      No
                     </th>
-                  ))}
-                  <th className="bg-[#1E257F] text-white px-2.5 py-2.5 text-center border-b border-r border-indigo-900/40 min-w-[62px]">
-                    Jumlah
-                  </th>
-                  <th className="bg-[#1E257F] text-white px-2.5 py-2.5 text-center border-b border-r border-indigo-900/40 min-w-[66px]">
-                    Rata-rata
-                  </th>
-                  <th className="bg-[#1E257F] text-white px-2.5 py-2.5 text-center border-b border-r border-indigo-900/40 min-w-[70px]">
-                    Rank Rombel
-                  </th>
-                  {showGabunganRank && (
-                    <th className="bg-[#14195C] text-white px-2.5 py-2.5 text-center border-b border-indigo-900/40 min-w-[76px]">
-                      Rank Gabungan
+                    <th
+                      scope="col"
+                      className="bg-primary text-white px-3 py-2.5 text-left border-b border-r border-indigo-900/40 min-w-[196px] sticky left-10 z-[25] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.22)]"
+                    >
+                      Nama Siswa
                     </th>
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {filteredRows.map((row, idx) => {
-                  const zebraBg = idx % 2 === 1 ? 'bg-slate-50/80' : 'bg-white';
-                  return (
-                    <tr key={row.id || row.nipd} className={`${zebraBg} hover:bg-indigo-50/40 transition`}>
-                      <td
-                        className={`px-2.5 py-2 text-center text-gray-500 font-medium border-b border-r border-gray-200 sticky left-0 z-10 ${zebraBg}`}
+                    <th
+                      scope="col"
+                      className="bg-primary text-white px-2.5 py-2.5 text-center border-b border-r border-indigo-900/40 w-16"
+                    >
+                      Kelas
+                    </th>
+                    {matrix.mapelColumns.map((col) => (
+                      <th
+                        key={col.id}
+                        scope="col"
+                        title={`${col.nama_mapel} (KKM ${col.kkm})`}
+                        className="bg-[#273096] text-white px-2 py-2 text-center border-b border-r border-indigo-900/40 min-w-[66px]"
                       >
-                        {idx + 1}
-                      </td>
-                      <td
-                        className={`px-3 py-2 border-b border-r border-gray-200 sticky left-10 z-10 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)] ${zebraBg}`}
+                        <div className="font-bold leading-tight">{col.kode_mapel}</div>
+                        <div className="text-[9px] font-medium text-indigo-200 mt-0.5 tabular-nums">
+                          KKM {col.kkm}
+                        </div>
+                      </th>
+                    ))}
+                    <th
+                      scope="col"
+                      className="bg-primary text-white px-2.5 py-2.5 text-center border-b border-r border-indigo-900/40 min-w-[64px]"
+                    >
+                      Jumlah
+                    </th>
+                    <th
+                      scope="col"
+                      className="bg-primary text-white px-2.5 py-2.5 text-center border-b border-r border-indigo-900/40 min-w-[68px]"
+                    >
+                      Rata-rata
+                    </th>
+                    <th
+                      scope="col"
+                      className="bg-primary text-white px-2.5 py-2.5 text-center border-b border-indigo-900/40 min-w-[74px]"
+                    >
+                      Rank Rombel
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredRows.map((row, idx) => {
+                    const rowSolidBg = idx % 2 === 1 ? 'bg-slate-50' : 'bg-white';
+                    return (
+                      <tr
+                        key={row.id || row.nipd}
+                        className={`${rowSolidBg} hover:bg-indigo-50/40 transition-colors`}
                       >
-                        <div className="font-bold text-gray-800 whitespace-nowrap">{row.nama}</div>
-                        <div className="text-[10px] text-gray-400 print:hidden">{row.nipd || '-'}</div>
-                      </td>
-                      <td className="px-2 py-2 text-center font-semibold text-gray-700 border-b border-r border-gray-200 whitespace-nowrap">
-                        {row.kelas}
-                      </td>
-                      {matrix.mapelColumns.map((col) => {
-                        const cell = row.scoresByMapel[col.id];
-                        const val = cell?.value;
-                        const below = Boolean(cell?.belowKkm);
-                        return (
-                          <td
-                            key={col.id}
-                            title={`${row.nama} • ${col.nama_mapel}: ${val ?? '-'} (KKM ${col.kkm})`}
-                            className={`px-2 py-2 text-center border-b border-r border-gray-200 ${
-                              below
-                                ? 'bg-red-100 text-red-700 font-bold leger-cell-below-kkm'
-                                : val !== null && val !== undefined
-                                ? 'text-gray-800 font-semibold'
-                                : 'text-gray-300'
-                            }`}
-                          >
-                            {val !== null && val !== undefined ? val : '-'}
-                          </td>
-                        );
-                      })}
-                      <td className="px-2 py-2 text-center font-bold text-[#1E257F] bg-indigo-50/40 border-b border-r border-gray-200">
-                        {row.jumlah !== null ? row.jumlah : '-'}
-                      </td>
-                      <td className="px-2 py-2 text-center font-extrabold text-[#1E257F] bg-indigo-50/60 border-b border-r border-gray-200">
-                        {row.rataRata !== null ? row.rataRata.toFixed(1) : '-'}
-                      </td>
-                      <td className="px-2 py-2 text-center border-b border-r border-gray-200">
-                        {row.rankRombel !== null ? (
-                          <span className="inline-block px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">
-                            #{row.rankRombel}
-                          </span>
-                        ) : (
-                          <span className="text-gray-300">-</span>
-                        )}
-                      </td>
-                      {showGabunganRank && (
+                        <td
+                          className={`px-2.5 py-2 text-center text-gray-500 font-medium tabular-nums border-b border-r border-gray-200 sticky left-0 z-10 ${rowSolidBg}`}
+                        >
+                          {idx + 1}
+                        </td>
+                        <td
+                          className={`px-3 py-2 border-b border-r border-gray-200 sticky left-10 z-10 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)] ${rowSolidBg}`}
+                        >
+                          <div className="font-bold text-gray-900 whitespace-nowrap">
+                            {row.nama}
+                          </div>
+                          <div className="text-[10px] text-gray-500 tabular-nums print:hidden">
+                            {row.nipd || '-'}
+                          </div>
+                        </td>
+                        <td className="px-2 py-2 text-center font-semibold text-gray-700 border-b border-r border-gray-200 whitespace-nowrap">
+                          {row.kelas}
+                        </td>
+                        {matrix.mapelColumns.map((col) => {
+                          const cell = row.scoresByMapel[col.id];
+                          const val = cell?.value;
+                          const below = Boolean(cell?.belowKkm);
+                          return (
+                            <td
+                              key={col.id}
+                              title={`${row.nama} • ${col.nama_mapel}: ${val ?? '-'} (KKM ${col.kkm})`}
+                              className={`px-2 py-2 text-center tabular-nums border-b border-r border-gray-200 ${
+                                below
+                                  ? 'bg-red-100 text-red-700 font-bold leger-cell-below-kkm'
+                                  : val !== null && val !== undefined
+                                    ? 'text-gray-800 font-semibold'
+                                    : 'text-gray-300'
+                              }`}
+                            >
+                              {val !== null && val !== undefined ? val : '-'}
+                            </td>
+                          );
+                        })}
+                        <td className="px-2 py-2 text-center font-bold tabular-nums text-primary bg-indigo-50/40 border-b border-r border-gray-200">
+                          {row.jumlah !== null ? row.jumlah : '-'}
+                        </td>
+                        <td className="px-2 py-2 text-center font-extrabold tabular-nums text-primary bg-indigo-50/60 border-b border-r border-gray-200">
+                          {row.rataRata !== null ? row.rataRata.toFixed(1) : '-'}
+                        </td>
                         <td className="px-2 py-2 text-center border-b border-gray-200">
-                          {row.rankGabungan !== null ? (
-                            <span className="inline-block px-2 py-0.5 rounded-full bg-indigo-100 text-[#1E257F] font-bold">
-                              #{row.rankGabungan}
+                          {row.rankRombel !== null ? (
+                            <span className="inline-block px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold tabular-nums">
+                              #{row.rankRombel}
                             </span>
                           ) : (
                             <span className="text-gray-300">-</span>
                           )}
                         </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot>
-                <tr className="bg-[#ECEEFF] font-bold text-[#1E257F]">
-                  <td
-                    colSpan={3}
-                    className="px-3 py-2.5 text-left border-t-2 border-r border-[#1E257F]/30 sticky left-0 z-10 bg-[#ECEEFF]"
-                  >
-                    RATA-RATA PER MATA PELAJARAN
-                  </td>
-                  {matrix.mapelColumns.map((col) => {
-                    const avg = matrix.mapelAverages[col.id]?.avg;
-                    return (
-                      <td
-                        key={col.id}
-                        className="px-2 py-2.5 text-center border-t-2 border-r border-[#1E257F]/30"
-                      >
-                        {avg !== null && avg !== undefined ? avg.toFixed(1) : '-'}
-                      </td>
+                      </tr>
                     );
                   })}
-                  <td className="px-2 py-2.5 text-center border-t-2 border-r border-[#1E257F]/30">-</td>
-                  <td className="px-2 py-2.5 text-center border-t-2 border-r border-[#1E257F]/30">
-                    {matrix.summary.avgKeseluruhan !== null
-                      ? matrix.summary.avgKeseluruhan.toFixed(1)
-                      : '-'}
-                  </td>
-                  <td className="px-2 py-2.5 border-t-2 border-r border-[#1E257F]/30" />
-                  {showGabunganRank && <td className="px-2 py-2.5 border-t-2 border-[#1E257F]/30" />}
-                </tr>
-              </tfoot>
-            </table>
+                </tbody>
+                <tfoot>
+                  <tr className="bg-primaryContainer font-bold text-primary">
+                    <td
+                      colSpan={3}
+                      className="px-3 py-2.5 text-left border-t-2 border-r border-primary/30 sticky left-0 z-10 bg-primaryContainer"
+                    >
+                      RATA-RATA PER MATA PELAJARAN
+                    </td>
+                    {matrix.mapelColumns.map((col) => {
+                      const avg = matrix.mapelAverages[col.id]?.avg;
+                      return (
+                        <td
+                          key={col.id}
+                          className="px-2 py-2.5 text-center tabular-nums border-t-2 border-r border-primary/30"
+                        >
+                          {avg !== null && avg !== undefined ? avg.toFixed(1) : '-'}
+                        </td>
+                      );
+                    })}
+                    <td className="px-2 py-2.5 text-center border-t-2 border-r border-primary/30">
+                      -
+                    </td>
+                    <td className="px-2 py-2.5 text-center tabular-nums border-t-2 border-r border-primary/30">
+                      {matrix.summary.avgKeseluruhan !== null
+                        ? matrix.summary.avgKeseluruhan.toFixed(1)
+                        : '-'}
+                    </td>
+                    <td className="px-2 py-2.5 border-t-2 border-primary/30" />
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* LEGENDA KODE MAPEL (Layar & Cetak) */}
+        {matrix.mapelColumns.length > 0 && (
+          <div className="bg-white rounded-2xl border border-gray-200 p-4 text-[11px] text-gray-600 leading-relaxed print:border-black print:rounded-none print:mt-2 print:p-2">
+            <span className="font-bold text-gray-800 mr-2">Keterangan Kode Mapel:</span>
+            {matrix.mapelColumns.map((col, idx) => (
+              <span key={col.id} className="inline-block mr-3">
+                <strong>{col.kode_mapel}</strong> = {col.nama_mapel} (KKM {col.kkm})
+                {idx < matrix.mapelColumns.length - 1 ? ';' : ''}
+              </span>
+            ))}
           </div>
         )}
       </div>
-
-      {/* LEGENDA KODE MAPEL (Layar & Cetak) */}
-      {matrix.mapelColumns.length > 0 && (
-        <div className="mt-4 bg-white rounded-xl border border-gray-100 p-3.5 text-[11px] text-gray-600 print:border-black print:rounded-none print:mt-2 print:p-2">
-          <span className="font-bold text-gray-800 mr-2">Keterangan Kode Mapel:</span>
-          {matrix.mapelColumns.map((col, idx) => (
-            <span key={col.id} className="inline-block mr-3">
-              <strong>{col.kode_mapel}</strong> = {col.nama_mapel} (KKM {col.kkm})
-              {idx < matrix.mapelColumns.length - 1 ? ';' : ''}
-            </span>
-          ))}
-        </div>
-      )}
 
       <style>{`
         @media print {

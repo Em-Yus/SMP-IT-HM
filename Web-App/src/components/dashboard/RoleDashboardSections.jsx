@@ -47,8 +47,6 @@ function RoleSectionCard({
   subtitle,
   badgeText,
   icon: Icon,
-  accentClass = 'bg-[#1E257F]/10 text-[#1E257F]',
-  borderAccent = 'border-l-[#1E257F]',
   shortcuts = [],
   allowedPermissions = [],
   onNavigate,
@@ -58,51 +56,69 @@ function RoleSectionCard({
   const visibleShortcuts = shortcuts.filter((s) => canAccessRoute(allowedPermissions, s.to));
 
   return (
-    <section
-      className={`bg-white rounded-2xl shadow-sm border border-gray-100 border-l-4 ${borderAccent} overflow-hidden transition-all`}
-    >
-      <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 bg-gray-50/60 border-b border-gray-100">
+    <section className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-clip">
+      <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 bg-surface border-b border-gray-200">
         <button
           type="button"
+          aria-expanded={isOpen}
           onClick={() => setIsOpen((prev) => !prev)}
-          className="flex items-center gap-3 text-left flex-1 min-w-[200px] group"
+          className="flex items-center gap-3 text-left flex-1 min-w-[200px] group rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
-          <div className={`p-2.5 rounded-xl shrink-0 ${accentClass}`}>
-            <Icon size={20} />
+          <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+            <Icon size={19} aria-hidden="true" />
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-base sm:text-lg font-bold text-gray-800 group-hover:text-[#1E257F] transition">
+              <h3 className="text-base sm:text-lg font-bold text-[#1A1818] group-hover:text-primary transition">
                 {title}
               </h3>
               {badgeText && (
-                <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full bg-[#1E257F]/10 text-[#1E257F]">
+                <span
+                  className={`px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full ${
+                    badgeText === 'Jabatan Utama'
+                      ? 'bg-secondary text-primary'
+                      : 'bg-primaryContainer text-primary'
+                  }`}
+                >
                   {badgeText}
                 </span>
               )}
             </div>
-            {subtitle && <p className="text-xs text-gray-500 mt-0.5">{subtitle}</p>}
+            {subtitle && <p className="text-xs text-gray-600 mt-0.5">{subtitle}</p>}
           </div>
-          <span className="ml-auto p-1.5 rounded-lg text-gray-400 group-hover:bg-gray-200/70 group-hover:text-gray-700 transition">
-            {isOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
-          </span>
         </button>
 
-        {isOpen && visibleShortcuts.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {visibleShortcuts.map((sc) => (
-              <button
-                key={sc.to}
-                type="button"
-                onClick={() => onNavigate(sc.to)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-[#1E257F] text-[#1E257F] hover:text-white border border-gray-200 hover:border-[#1E257F] text-xs font-semibold transition shadow-sm"
-              >
-                <span>{sc.label}</span>
-                <ArrowUpRight size={13} />
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2 ml-auto shrink-0">
+          {isOpen && visibleShortcuts.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {visibleShortcuts.map((sc) => (
+                <button
+                  key={sc.to}
+                  type="button"
+                  onClick={() => onNavigate(sc.to)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white hover:bg-primary text-primary hover:text-white border border-gray-200 hover:border-primary text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                >
+                  <span>{sc.label}</span>
+                  <ArrowUpRight size={13} aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {isOpen && visibleShortcuts.length > 0 && (
+            <span className="hidden sm:block w-px h-6 bg-gray-200" aria-hidden="true" />
+          )}
+
+          <button
+            type="button"
+            aria-expanded={isOpen}
+            aria-label={isOpen ? `Tutup bagian ${title}` : `Buka bagian ${title}`}
+            onClick={() => setIsOpen((prev) => !prev)}
+            className="w-9 h-9 rounded-xl border border-gray-200 bg-white hover:bg-gray-100 text-gray-700 hover:text-primary flex items-center justify-center transition shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            {isOpen ? <ChevronUp size={18} aria-hidden="true" /> : <ChevronDown size={18} aria-hidden="true" />}
+          </button>
+        </div>
       </div>
 
       {isOpen && <div className="p-5 space-y-5">{children}</div>}
@@ -111,32 +127,48 @@ function RoleSectionCard({
 }
 
 function MetricCard({ label, value, subtext, tone = 'indigo', onClick, clickable = false }) {
-  const tones = {
-    indigo: 'bg-indigo-50/70 border-indigo-100 text-[#1E257F]',
-    blue: 'bg-blue-50/70 border-blue-100 text-blue-900',
-    emerald: 'bg-emerald-50/70 border-emerald-100 text-emerald-900',
-    amber: 'bg-amber-50/70 border-amber-100 text-amber-900',
-    rose: 'bg-rose-50/70 border-rose-100 text-rose-900',
-    purple: 'bg-purple-50/70 border-purple-100 text-purple-900',
-    teal: 'bg-teal-50/70 border-teal-100 text-teal-900',
-    slate: 'bg-gray-50 border-gray-200 text-gray-800',
+  const valueColors = {
+    indigo: 'text-primary',
+    blue: 'text-primary',
+    emerald: 'text-emerald-700',
+    teal: 'text-emerald-700',
+    amber: 'text-amber-800',
+    rose: 'text-red-700',
+    purple: 'text-primary',
+    slate: 'text-[#1A1818]',
   };
-  const cls = tones[tone] || tones.indigo;
+  const dotColors = {
+    indigo: 'bg-primary',
+    blue: 'bg-primary',
+    emerald: 'bg-emerald-600',
+    teal: 'bg-emerald-600',
+    amber: 'bg-amber-600',
+    rose: 'bg-red-600',
+    purple: 'bg-primary',
+    slate: 'bg-gray-400',
+  };
+  const valueCls = valueColors[tone] || 'text-[#1A1818]';
+  const dotCls = dotColors[tone] || 'bg-primary';
   const Comp = clickable && onClick ? 'button' : 'div';
   return (
     <Comp
       type={clickable && onClick ? 'button' : undefined}
       onClick={clickable ? onClick : undefined}
-      className={`p-4 rounded-xl border text-left transition ${cls} ${
-        clickable && onClick ? 'hover:shadow-md hover:-translate-y-0.5 cursor-pointer' : ''
+      className={`p-4 rounded-xl bg-white border border-gray-200 text-left transition flex flex-col justify-between min-w-0 ${
+        clickable && onClick
+          ? 'hover:border-primary/40 hover:bg-surface/70 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40'
+          : ''
       }`}
     >
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-bold uppercase tracking-wide opacity-75">{label}</p>
-        {clickable && onClick && <ArrowUpRight size={14} className="opacity-60 shrink-0" />}
+        <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600 flex items-center gap-1.5 min-w-0">
+          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotCls}`} aria-hidden="true" />
+          <span className="truncate">{label}</span>
+        </p>
+        {clickable && onClick && <ArrowUpRight size={14} className="text-primary shrink-0" aria-hidden="true" />}
       </div>
-      <p className="text-2xl font-extrabold mt-1.5 leading-tight">{value}</p>
-      {subtext && <p className="text-xs opacity-75 mt-1">{subtext}</p>}
+      <p className={`text-2xl font-extrabold mt-2 leading-tight tabular-nums ${valueCls}`}>{value}</p>
+      {subtext && <p className="text-xs text-gray-600 mt-1.5 leading-snug">{subtext}</p>}
     </Comp>
   );
 }
@@ -185,15 +217,15 @@ function ClassBreakdownTable({ classBreakdown = [], totalSummary }) {
   };
 
   return (
-    <div className="rounded-xl border border-gray-100 overflow-hidden">
-      <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-bold text-gray-700 uppercase tracking-wider flex items-center gap-1.5">
-          <School size={14} className="text-[#1E257F]" aria-hidden="true" /> Rincian Siswa Aktif per Kelas (L / P)
+    <div className="rounded-2xl border border-gray-200 bg-white overflow-clip shadow-sm">
+      <div className="px-4 py-3 bg-surface border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-bold text-primary uppercase tracking-wider flex items-center gap-1.5">
+          <School size={14} className="text-primary" aria-hidden="true" /> Rincian Siswa Aktif per Kelas (L / P)
         </span>
         <div className="flex items-center gap-2">
           <span
             className={`text-xs font-semibold ${
-              isFiltered ? 'px-2 py-0.5 rounded-full bg-indigo-50 text-[#1E257F]' : 'text-gray-500'
+              isFiltered ? 'px-2.5 py-0.5 rounded-full bg-primaryContainer text-primary' : 'text-gray-600'
             }`}
           >
             {isFiltered
@@ -204,7 +236,7 @@ function ClassBreakdownTable({ classBreakdown = [], totalSummary }) {
             <button
               type="button"
               onClick={() => setSelectedClasses([])}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 transition cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
             >
               <RotateCcw size={11} aria-hidden="true" />
               <span>Reset</span>
@@ -218,10 +250,10 @@ function ClassBreakdownTable({ classBreakdown = [], totalSummary }) {
         <div
           role="group"
           aria-label="Filter beberapa kelas siswa aktif"
-          className="px-4 py-2.5 bg-white border-b border-gray-100 flex flex-wrap items-center gap-1.5"
+          className="px-4 py-2.5 bg-white border-b border-gray-200 flex flex-wrap items-center gap-1.5"
         >
-          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-gray-500 mr-1">
-            <Filter size={12} className="text-[#1E257F]" aria-hidden="true" />
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-gray-600 mr-1">
+            <Filter size={12} className="text-primary" aria-hidden="true" />
             <span>Filter Kelas:</span>
           </span>
 
@@ -229,10 +261,10 @@ function ClassBreakdownTable({ classBreakdown = [], totalSummary }) {
             type="button"
             aria-pressed={!isFiltered}
             onClick={() => setSelectedClasses([])}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
               !isFiltered
-                ? 'bg-[#1E257F] text-white border-[#1E257F] shadow-2xs'
-                : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                ? 'bg-primary text-white border-primary'
+                : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
             }`}
           >
             {!isFiltered && <Check size={12} aria-hidden="true" />}
@@ -247,10 +279,10 @@ function ClassBreakdownTable({ classBreakdown = [], totalSummary }) {
                 type="button"
                 aria-pressed={isSelected}
                 onClick={() => toggleClass(cls.nama_kelas)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
                   isSelected
-                    ? 'bg-[#1E257F] text-white border-[#1E257F] shadow-2xs'
-                    : 'bg-white text-gray-700 border-gray-200 hover:border-indigo-300 hover:bg-indigo-50/50'
+                    ? 'bg-primary text-white border-primary'
+                    : 'bg-white text-gray-700 border-gray-200 hover:border-primary/40 hover:bg-primaryContainer/40'
                 }`}
               >
                 {isSelected && <Check size={12} aria-hidden="true" />}
@@ -261,38 +293,47 @@ function ClassBreakdownTable({ classBreakdown = [], totalSummary }) {
         </div>
       )}
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse text-sm">
+      {/* Tabel Data Standar SKILL.md 4G: Sticky Solid #1E257F nyangkut tepat di bawah Page Header & bergantian antar tabel */}
+      <div className="w-full print:overflow-visible">
+        <table className="w-full text-left border-separate border-spacing-0 text-sm">
           <caption className="sr-only">Rincian jumlah siswa aktif laki-laki dan perempuan per kelas</caption>
-          <thead className="bg-white text-gray-500 text-xs uppercase border-b border-gray-100">
+          <thead className="sticky-page-thead bg-primary text-white">
             <tr>
-              <th scope="col" className="px-4 py-2.5">Kelas</th>
-              <th scope="col" className="px-4 py-2.5 text-center">Laki-Laki</th>
-              <th scope="col" className="px-4 py-2.5 text-center">Perempuan</th>
-              <th scope="col" className="px-4 py-2.5 text-center">Total</th>
+              <th scope="col" className="px-3 sm:px-4 py-3 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-white border-b border-indigo-900/40 whitespace-nowrap text-left">
+                Kelas
+              </th>
+              <th scope="col" className="px-3 sm:px-4 py-3 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-white border-b border-indigo-900/40 whitespace-nowrap text-center">
+                Laki-Laki
+              </th>
+              <th scope="col" className="px-3 sm:px-4 py-3 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-white border-b border-indigo-900/40 whitespace-nowrap text-center">
+                Perempuan
+              </th>
+              <th scope="col" className="px-3 sm:px-4 py-3 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-white border-b border-indigo-900/40 whitespace-nowrap text-center">
+                Total
+              </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
-            {displayedClasses.map((cls) => (
-              <tr key={cls.nama_kelas} className="hover:bg-gray-50/70">
-                <td className="px-4 py-2.5 font-semibold text-gray-800">{cls.nama_kelas}</td>
-                <td className="px-4 py-2.5 text-center text-blue-700 font-semibold">{cls.lk}</td>
-                <td className="px-4 py-2.5 text-center text-rose-600 font-semibold">{cls.pr}</td>
-                <td className="px-4 py-2.5 text-center font-bold text-[#1E257F]">{cls.total}</td>
+          <tbody>
+            {displayedClasses.map((cls, idx) => (
+              <tr key={cls.nama_kelas} className={idx % 2 === 1 ? 'bg-slate-50/70 hover:bg-primaryContainer/30' : 'bg-white hover:bg-primaryContainer/30'}>
+                <td className="px-4 py-2.5 font-semibold text-[#1A1818] border-b border-gray-100">{cls.nama_kelas}</td>
+                <td className="px-4 py-2.5 text-center text-blue-700 font-semibold tabular-nums border-b border-gray-100">{cls.lk}</td>
+                <td className="px-4 py-2.5 text-center text-rose-700 font-semibold tabular-nums border-b border-gray-100">{cls.pr}</td>
+                <td className="px-4 py-2.5 text-center font-bold text-primary tabular-nums border-b border-gray-100">{cls.total}</td>
               </tr>
             ))}
           </tbody>
           {activeSummary && (
-            <tfoot className="bg-indigo-50/50 border-t-2 border-indigo-100 font-bold text-xs sm:text-sm">
+            <tfoot className="bg-primaryContainer font-bold text-xs sm:text-sm">
               <tr>
-                <td className="px-4 py-2.5 text-[#1E257F]">
+                <td className="px-4 py-3 text-primary border-t-2 border-indigo-200">
                   {isFiltered
                     ? `TOTAL TERPILIH (${displayedClasses.length} KELAS)`
                     : 'TOTAL KESELURUHAN'}
                 </td>
-                <td className="px-4 py-2.5 text-center text-blue-800">{activeSummary.lk}</td>
-                <td className="px-4 py-2.5 text-center text-rose-700">{activeSummary.pr}</td>
-                <td className="px-4 py-2.5 text-center text-[#1E257F]">{activeSummary.total}</td>
+                <td className="px-4 py-3 text-center text-blue-800 tabular-nums border-t-2 border-indigo-200">{activeSummary.lk}</td>
+                <td className="px-4 py-3 text-center text-rose-800 tabular-nums border-t-2 border-indigo-200">{activeSummary.pr}</td>
+                <td className="px-4 py-3 text-center text-primary tabular-nums border-t-2 border-indigo-200">{activeSummary.total}</td>
               </tr>
             </tfoot>
           )}
@@ -329,8 +370,6 @@ export default function RoleDashboardSections({
             subtitle={`Pemantauan Eksekutif Sekolah (Read-Only) • TP ${tahunAjaran} Semester ${semester}`}
             badgeText={badgeText}
             icon={Landmark}
-            accentClass="bg-[#1E257F] text-white"
-            borderAccent="border-l-[#1E257F]"
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
             shortcuts={[
@@ -384,74 +423,74 @@ export default function RoleDashboardSections({
             {/* 2. Pemantauan Keuangan & Tagihan Siswa (Bagian Ringkas dari Bendahara) */}
             {fin && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-100 space-y-3">
+                <div className="p-4 rounded-xl bg-surface border border-gray-200 space-y-3">
                   <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
-                      <Wallet size={15} /> Rekap Keuangan TP {tahunAjaran}
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
+                      <Wallet size={15} aria-hidden="true" /> Rekap Keuangan TP {tahunAjaran}
                     </h4>
                     {can('/rekap-keuangan') && (
                       <button
                         type="button"
                         onClick={() => onNavigate('/rekap-keuangan')}
-                        className="text-xs font-bold text-emerald-700 hover:underline flex items-center gap-0.5"
+                        className="text-xs font-bold text-primary hover:underline flex items-center gap-0.5"
                       >
-                        Detail <ArrowUpRight size={13} />
+                        Detail <ArrowUpRight size={13} aria-hidden="true" />
                       </button>
                     )}
                   </div>
                   <div className="grid grid-cols-3 gap-2.5 text-xs">
-                    <div className="bg-white p-2.5 rounded-lg border border-emerald-100">
-                      <p className="text-gray-500">Total Masuk</p>
-                      <p className="font-extrabold text-emerald-700 text-sm mt-0.5" title={formatRupiah(fin.totalPemasukanTP)}>
+                    <div className="bg-white p-3 rounded-xl border border-gray-200">
+                      <p className="text-gray-600 font-medium">Total Masuk</p>
+                      <p className="font-extrabold text-emerald-700 text-sm mt-1 tabular-nums" title={formatRupiah(fin.totalPemasukanTP)}>
                         {formatRupiahCompact(fin.totalPemasukanTP)}
                       </p>
                     </div>
-                    <div className="bg-white p-2.5 rounded-lg border border-rose-100">
-                      <p className="text-gray-500">Pengeluaran</p>
-                      <p className="font-extrabold text-rose-600 text-sm mt-0.5" title={formatRupiah(fin.totalPengeluaranTP)}>
+                    <div className="bg-white p-3 rounded-xl border border-gray-200">
+                      <p className="text-gray-600 font-medium">Pengeluaran</p>
+                      <p className="font-extrabold text-red-700 text-sm mt-1 tabular-nums" title={formatRupiah(fin.totalPengeluaranTP)}>
                         {formatRupiahCompact(fin.totalPengeluaranTP)}
                       </p>
                     </div>
-                    <div className="bg-white p-2.5 rounded-lg border border-indigo-100">
-                      <p className="text-gray-500">Saldo Kas</p>
-                      <p className="font-extrabold text-[#1E257F] text-sm mt-0.5" title={formatRupiah(fin.saldoKasTP)}>
+                    <div className="bg-white p-3 rounded-xl border border-gray-200">
+                      <p className="text-gray-600 font-medium">Saldo Kas</p>
+                      <p className="font-extrabold text-primary text-sm mt-1 tabular-nums" title={formatRupiah(fin.saldoKasTP)}>
                         {formatRupiahCompact(fin.saldoKasTP)}
                       </p>
                     </div>
                   </div>
                 </div>
 
-                <div className="p-4 rounded-xl bg-amber-50/50 border border-amber-100 space-y-3">
+                <div className="p-4 rounded-xl bg-surface border border-gray-200 space-y-3">
                   <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
-                      <CreditCard size={15} /> Pantauan Tagihan Semester {semester}
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
+                      <CreditCard size={15} aria-hidden="true" /> Pantauan Tagihan Semester {semester}
                     </h4>
                     {can('/tagihan-siswa') && (
                       <button
                         type="button"
                         onClick={() => onNavigate('/tagihan-siswa')}
-                        className="text-xs font-bold text-amber-800 hover:underline flex items-center gap-0.5"
+                        className="text-xs font-bold text-primary hover:underline flex items-center gap-0.5"
                       >
-                        Lihat Tagihan <ArrowUpRight size={13} />
+                        Lihat Tagihan <ArrowUpRight size={13} aria-hidden="true" />
                       </button>
                     )}
                   </div>
                   <div className="grid grid-cols-3 gap-2.5 text-xs">
-                    <div className="bg-white p-2.5 rounded-lg border border-emerald-100">
-                      <p className="text-gray-500">Lunas</p>
-                      <p className="font-extrabold text-emerald-700 text-sm mt-0.5">
-                        {fin.jumlahLunas} <span className="font-normal text-gray-400">({fin.rasioLunas}%)</span>
+                    <div className="bg-white p-3 rounded-xl border border-gray-200">
+                      <p className="text-gray-600 font-medium">Lunas</p>
+                      <p className="font-extrabold text-emerald-700 text-sm mt-1 tabular-nums">
+                        {fin.jumlahLunas} <span className="font-normal text-gray-600">({fin.rasioLunas}%)</span>
                       </p>
                     </div>
-                    <div className="bg-white p-2.5 rounded-lg border border-amber-100">
-                      <p className="text-gray-500">Belum Lunas</p>
-                      <p className="font-extrabold text-amber-700 text-sm mt-0.5">
+                    <div className="bg-white p-3 rounded-xl border border-gray-200">
+                      <p className="text-gray-600 font-medium">Belum Lunas</p>
+                      <p className="font-extrabold text-amber-800 text-sm mt-1 tabular-nums">
                         {fin.jumlahBelumLunas + fin.jumlahBelumBayar} siswa
                       </p>
                     </div>
-                    <div className="bg-white p-2.5 rounded-lg border border-rose-100">
-                      <p className="text-gray-500">Total Kurang</p>
-                      <p className="font-extrabold text-rose-600 text-sm mt-0.5" title={formatRupiah(fin.totalKekurangan)}>
+                    <div className="bg-white p-3 rounded-xl border border-gray-200">
+                      <p className="text-gray-600 font-medium">Total Kurang</p>
+                      <p className="font-extrabold text-red-700 text-sm mt-1 tabular-nums" title={formatRupiah(fin.totalKekurangan)}>
                         {formatRupiahCompact(fin.totalKekurangan)}
                       </p>
                     </div>
@@ -462,28 +501,28 @@ export default function RoleDashboardSections({
 
             {/* 3. Presensi Hari Ini (Guru & Siswa) */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
-              <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-100 flex items-center justify-between">
+              <div className="p-3.5 rounded-xl bg-surface border border-gray-200 flex items-center justify-between gap-3">
                 <div>
-                  <p className="font-bold text-gray-700">Presensi Pegawai Hari Ini</p>
-                  <p className="text-gray-500 mt-0.5">
-                    Hadir: <strong className="text-emerald-700">{d.presensiGuru.hadir}</strong> • Izin/Sakit:{' '}
-                    <strong className="text-amber-700">{d.presensiGuru.izinSakit}</strong> • Belum Presensi:{' '}
-                    <strong className="text-gray-700">{d.presensiGuru.belumPresensi}</strong>
+                  <p className="font-bold text-[#1A1818]">Presensi Pegawai Hari Ini</p>
+                  <p className="text-gray-600 mt-0.5">
+                    Hadir: <strong className="text-emerald-700">{d.presensiGuru.hadir}</strong> · Izin/Sakit:{' '}
+                    <strong className="text-amber-800">{d.presensiGuru.izinSakit}</strong> · Belum Presensi:{' '}
+                    <strong className="text-[#1A1818]">{d.presensiGuru.belumPresensi}</strong>
                   </p>
                 </div>
-                <Clock size={18} className="text-[#1E257F] shrink-0" />
+                <Clock size={18} className="text-primary shrink-0" aria-hidden="true" />
               </div>
-              <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-100 flex items-center justify-between">
+              <div className="p-3.5 rounded-xl bg-surface border border-gray-200 flex items-center justify-between gap-3">
                 <div>
-                  <p className="font-bold text-gray-700">Presensi Siswa Hari Ini</p>
-                  <p className="text-gray-500 mt-0.5">
-                    Hadir: <strong className="text-emerald-700">{d.presensiSiswa.hadir}</strong> • Sakit:{' '}
-                    <strong className="text-blue-700">{d.presensiSiswa.sakit}</strong> • Izin:{' '}
-                    <strong className="text-amber-700">{d.presensiSiswa.izin}</strong> • Alpha:{' '}
-                    <strong className="text-rose-600">{d.presensiSiswa.alpha}</strong>
+                  <p className="font-bold text-[#1A1818]">Presensi Siswa Hari Ini</p>
+                  <p className="text-gray-600 mt-0.5">
+                    Hadir: <strong className="text-emerald-700">{d.presensiSiswa.hadir}</strong> · Sakit:{' '}
+                    <strong className="text-primary">{d.presensiSiswa.sakit}</strong> · Izin:{' '}
+                    <strong className="text-amber-800">{d.presensiSiswa.izin}</strong> · Alpha:{' '}
+                    <strong className="text-red-700">{d.presensiSiswa.alpha}</strong>
                   </p>
                 </div>
-                <Users size={18} className="text-[#1E257F] shrink-0" />
+                <Users size={18} className="text-primary shrink-0" aria-hidden="true" />
               </div>
             </div>
 
@@ -504,8 +543,6 @@ export default function RoleDashboardSections({
             subtitle="Statistik Master Data & Kesehatan Data Dapodik"
             badgeText={badgeText}
             icon={Building2}
-            accentClass="bg-blue-100 text-blue-700"
-            borderAccent="border-l-blue-600"
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
             shortcuts={[
@@ -552,26 +589,26 @@ export default function RoleDashboardSections({
             </div>
 
             {/* Kesehatan Data VerVal Dapodik */}
-            <div className="p-4 rounded-xl bg-blue-50/50 border border-blue-100 space-y-2.5">
+            <div className="p-4 rounded-xl bg-surface border border-gray-200 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-blue-900 flex items-center gap-1.5">
-                  <ShieldCheck size={15} /> Kelengkapan Data Pokok Siswa (VerVal)
+                <span className="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
+                  <ShieldCheck size={15} aria-hidden="true" /> Kelengkapan Data Pokok Siswa (VerVal)
                 </span>
-                <span className="text-xs font-extrabold text-blue-800">
+                <span className="text-xs font-extrabold text-primary tabular-nums">
                   {d.verval.lengkap}/{d.totalSiswaAktif} Siswa ({d.verval.persenLengkap}%)
                 </span>
               </div>
-              <div className="w-full h-2 bg-blue-100 rounded-full overflow-hidden">
+              <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-[#1E257F] rounded-full transition-all"
+                  className="h-full bg-primary rounded-full transition-all"
                   style={{ width: `${d.verval.persenLengkap}%` }}
                 />
               </div>
               <div className="flex flex-wrap gap-3 text-xs text-gray-600 pt-1">
-                <span>NIK kosong: <strong className={d.verval.missingNik > 0 ? 'text-rose-600' : 'text-emerald-700'}>{d.verval.missingNik}</strong></span>
-                <span>NISN kosong: <strong className={d.verval.missingNisn > 0 ? 'text-rose-600' : 'text-emerald-700'}>{d.verval.missingNisn}</strong></span>
-                <span>NIPD kosong: <strong className={d.verval.missingNipd > 0 ? 'text-rose-600' : 'text-emerald-700'}>{d.verval.missingNipd}</strong></span>
-                <span>Tanpa kelas: <strong className={d.verval.missingKelas > 0 ? 'text-rose-600' : 'text-emerald-700'}>{d.verval.missingKelas}</strong></span>
+                <span>NIK kosong: <strong className={d.verval.missingNik > 0 ? 'text-red-700' : 'text-emerald-700'}>{d.verval.missingNik}</strong></span>
+                <span>NISN kosong: <strong className={d.verval.missingNisn > 0 ? 'text-red-700' : 'text-emerald-700'}>{d.verval.missingNisn}</strong></span>
+                <span>NIPD kosong: <strong className={d.verval.missingNipd > 0 ? 'text-red-700' : 'text-emerald-700'}>{d.verval.missingNipd}</strong></span>
+                <span>Tanpa kelas: <strong className={d.verval.missingKelas > 0 ? 'text-red-700' : 'text-emerald-700'}>{d.verval.missingKelas}</strong></span>
               </div>
             </div>
 
@@ -592,8 +629,6 @@ export default function RoleDashboardSections({
             subtitle={`Rekap Kas & Tagihan Semester ${semester} • TP ${tahunAjaran}`}
             badgeText={badgeText}
             icon={Wallet}
-            accentClass="bg-emerald-100 text-emerald-700"
-            borderAccent="border-l-emerald-600"
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
             shortcuts={[
@@ -640,42 +675,42 @@ export default function RoleDashboardSections({
             </div>
 
             {/* Status Tagihan Semester */}
-            <div className="p-4 rounded-xl bg-gray-50 border border-gray-100 space-y-2.5">
+            <div className="p-4 rounded-xl bg-surface border border-gray-200 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold uppercase text-gray-700">
+                <span className="text-xs font-bold uppercase text-primary">
                   Progress Pelunasan Tagihan Semester {semester}
                 </span>
-                <span className="text-xs font-extrabold text-emerald-700">
+                <span className="text-xs font-extrabold text-emerald-700 tabular-nums">
                   {d.jumlahLunas}/{d.totalSiswaTagihan} Lunas ({d.rasioLunas}%)
                 </span>
               </div>
               <div className="w-full h-2.5 bg-gray-200 rounded-full overflow-hidden">
-                <div className="h-full bg-[#84D43F] rounded-full transition-all" style={{ width: `${d.rasioLunas}%` }} />
+                <div className="h-full bg-secondary rounded-full transition-all" style={{ width: `${d.rasioLunas}%` }} />
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-xs">
-                <div className="bg-white p-2.5 rounded-lg border border-gray-100">
-                  <span className="text-gray-500 block">Belum Lunas</span>
-                  <strong className="text-amber-700">{d.jumlahBelumLunas} siswa</strong>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 text-xs">
+                <div className="bg-white p-3 rounded-xl border border-gray-200">
+                  <span className="text-gray-600 block">Belum Lunas</span>
+                  <strong className="text-amber-800 text-sm tabular-nums">{d.jumlahBelumLunas} siswa</strong>
                 </div>
-                <div className="bg-white p-2.5 rounded-lg border border-gray-100">
-                  <span className="text-gray-500 block">Belum Bayar</span>
-                  <strong className="text-rose-600">{d.jumlahBelumBayar} siswa</strong>
+                <div className="bg-white p-3 rounded-xl border border-gray-200">
+                  <span className="text-gray-600 block">Belum Bayar</span>
+                  <strong className="text-red-700 text-sm tabular-nums">{d.jumlahBelumBayar} siswa</strong>
                 </div>
-                <div className="bg-white p-2.5 rounded-lg border border-gray-100">
-                  <span className="text-gray-500 block">Total Kekurangan</span>
-                  <strong className="text-rose-700">{formatRupiahCompact(d.totalKekurangan)}</strong>
+                <div className="bg-white p-3 rounded-xl border border-gray-200">
+                  <span className="text-gray-600 block">Total Kekurangan</span>
+                  <strong className="text-red-700 text-sm tabular-nums">{formatRupiahCompact(d.totalKekurangan)}</strong>
                 </div>
-                <div className="bg-white p-2.5 rounded-lg border border-gray-100">
-                  <span className="text-gray-500 block">Kelebihan (Carry-over)</span>
-                  <strong className="text-emerald-700">{formatRupiahCompact(d.totalKelebihan)}</strong>
+                <div className="bg-white p-3 rounded-xl border border-gray-200">
+                  <span className="text-gray-600 block">Kelebihan (Carry-over)</span>
+                  <strong className="text-emerald-700 text-sm tabular-nums">{formatRupiahCompact(d.totalKelebihan)}</strong>
                 </div>
               </div>
             </div>
 
             {d.recentTx?.length > 0 && (
               <div>
-                <h4 className="text-xs font-bold uppercase text-gray-500 mb-2">Transaksi Terbaru (Non-Tagihan)</h4>
-                <div className="divide-y divide-gray-100 border border-gray-100 rounded-xl overflow-hidden">
+                <h4 className="text-xs font-bold uppercase text-gray-600 mb-2">Transaksi Terbaru (Non-Tagihan)</h4>
+                <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden bg-white">
                   {d.recentTx.map((tx) => (
                     <div key={tx.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs bg-white">
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -686,7 +721,7 @@ export default function RoleDashboardSections({
                         )}
                         <div className="min-w-0">
                           <p className="font-bold text-gray-800 truncate">{tx.judul}</p>
-                          <p className="text-gray-400 truncate">{tx.tanggal} • {tx.keterangan}</p>
+                          <p className="text-gray-600 truncate">{tx.tanggal} • {tx.keterangan}</p>
                         </div>
                       </div>
                       <span className={`font-extrabold whitespace-nowrap ${tx.tipe === 'masuk' ? 'text-emerald-700' : 'text-rose-600'}`}>
@@ -711,8 +746,6 @@ export default function RoleDashboardSections({
             subtitle={`Fokus Pos BOS Reguler, BOSDA & Pengganti Dana BOS (> 31 Agt) • TP ${tahunAjaran}`}
             badgeText={badgeText}
             icon={Landmark}
-            accentClass="bg-teal-100 text-teal-700"
-            borderAccent="border-l-teal-600"
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
             shortcuts={[
@@ -758,18 +791,18 @@ export default function RoleDashboardSections({
             </div>
 
             {d.bosReplacementStudents?.length > 0 && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50/40 overflow-hidden">
-                <div className="px-4 py-2.5 bg-amber-50 border-b border-amber-200 text-xs font-bold text-amber-900">
+              <div className="rounded-xl border border-gray-200 bg-white overflow-hidden">
+                <div className="px-4 py-2.5 bg-amber-50 border-b border-amber-200 text-xs font-bold text-amber-800">
                   Siswa Terkena Pengganti Dana BOS (Masuk &gt; 31 Agustus)
                 </div>
-                <div className="divide-y divide-amber-100">
+                <div className="divide-y divide-gray-100">
                   {d.bosReplacementStudents.map((s) => (
-                    <div key={s.id} className="px-4 py-2 flex items-center justify-between text-xs bg-white/80">
+                    <div key={s.id} className="px-4 py-2.5 flex items-center justify-between text-xs bg-white">
                       <div>
-                        <span className="font-bold text-gray-800">{s.nama}</span>
-                        <span className="text-gray-500 ml-2">({s.kelas} • Masuk: {s.tanggal_masuk})</span>
+                        <span className="font-bold text-[#1A1818]">{s.nama}</span>
+                        <span className="text-gray-600 ml-2">({s.kelas} · Masuk: {s.tanggal_masuk})</span>
                       </div>
-                      <span className="font-extrabold text-amber-800">{formatRupiah(s.nominal)}</span>
+                      <span className="font-extrabold text-amber-800 tabular-nums">{formatRupiah(s.nominal)}</span>
                     </div>
                   ))}
                 </div>
@@ -778,15 +811,15 @@ export default function RoleDashboardSections({
 
             {d.recentBosTx?.length > 0 ? (
               <div>
-                <h4 className="text-xs font-bold uppercase text-gray-500 mb-2">Transaksi Pos BOS Terbaru</h4>
-                <div className="divide-y divide-gray-100 border border-gray-100 rounded-xl overflow-hidden">
+                <h4 className="text-xs font-bold uppercase text-gray-600 mb-2">Transaksi Pos BOS Terbaru</h4>
+                <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden bg-white">
                   {d.recentBosTx.map((tx) => (
                     <div key={tx.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs bg-white">
                       <div className="min-w-0">
-                        <p className="font-bold text-gray-800 truncate">{tx.judul}</p>
-                        <p className="text-gray-400 truncate">{tx.tanggal} • {tx.keterangan}</p>
+                        <p className="font-bold text-[#1A1818] truncate">{tx.judul}</p>
+                        <p className="text-gray-600 truncate">{tx.tanggal} · {tx.keterangan}</p>
                       </div>
-                      <span className={`font-extrabold whitespace-nowrap ${tx.tipe === 'masuk' ? 'text-emerald-700' : 'text-rose-600'}`}>
+                      <span className={`font-extrabold whitespace-nowrap tabular-nums ${tx.tipe === 'masuk' ? 'text-emerald-700' : 'text-red-700'}`}>
                         {tx.tipe === 'masuk' ? '+' : '-'}{formatRupiah(tx.nominal)}
                       </span>
                     </div>
@@ -794,7 +827,7 @@ export default function RoleDashboardSections({
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-gray-500 italic bg-gray-50 px-3.5 py-2.5 rounded-xl border border-gray-100">
+              <p className="text-xs text-gray-600 bg-surface px-4 py-3 rounded-xl border border-gray-200">
                 Belum ada transaksi pemasukan/pengeluaran berketerangan BOS pada TP {tahunAjaran}. Gunakan sumber dana &ldquo;BOS Reguler/BOSDA&rdquo; di Pemasukan Lainnya atau sertakan kata &ldquo;BOS&rdquo; di keterangan Pengeluaran agar otomatis masuk pos ini.
               </p>
             )}
@@ -812,8 +845,6 @@ export default function RoleDashboardSections({
             subtitle={`Kesiapan Akademik & Penilaian • TP ${tahunAjaran} Semester ${semester}`}
             badgeText={badgeText}
             icon={Target}
-            accentClass="bg-indigo-100 text-indigo-700"
-            borderAccent="border-l-indigo-600"
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
             shortcuts={[
@@ -871,8 +902,6 @@ export default function RoleDashboardSections({
             subtitle={`Pembinaan Siswa, Presensi & Kegiatan • TP ${tahunAjaran} Semester ${semester}`}
             badgeText={badgeText}
             icon={Users}
-            accentClass="bg-teal-100 text-teal-700"
-            borderAccent="border-l-teal-500"
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
             shortcuts={[
@@ -916,15 +945,15 @@ export default function RoleDashboardSections({
             </div>
 
             {d.topAlpha?.length > 0 && (
-              <div className="rounded-xl border border-rose-100 bg-rose-50/40 overflow-hidden">
-                <div className="px-4 py-2 bg-rose-50 border-b border-rose-100 text-xs font-bold text-rose-800">
+              <div className="rounded-xl border border-gray-200 bg-white overflow-hidden">
+                <div className="px-4 py-2.5 bg-red-50 border-b border-red-200 text-xs font-bold text-red-700">
                   Siswa Perlu Perhatian (Alpha Terbanyak Semester {semester})
                 </div>
-                <div className="divide-y divide-rose-100">
+                <div className="divide-y divide-gray-100">
                   {d.topAlpha.map((s) => (
-                    <div key={s.nipd || s.nama} className="px-4 py-2 flex items-center justify-between text-xs bg-white">
-                      <span className="font-semibold text-gray-800">{s.nama} <span className="text-gray-400 font-normal">({s.kelas})</span></span>
-                      <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-bold">{s.count}x Alpha</span>
+                    <div key={s.nipd || s.nama} className="px-4 py-2.5 flex items-center justify-between text-xs bg-white">
+                      <span className="font-semibold text-[#1A1818]">{s.nama} <span className="text-gray-600 font-normal">({s.kelas})</span></span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 font-bold">{s.count}x Alpha</span>
                     </div>
                   ))}
                 </div>
@@ -948,8 +977,6 @@ export default function RoleDashboardSections({
             subtitle="Ringkasan Persuratan, Administrasi SPMB & Portal CMS"
             badgeText={badgeText}
             icon={Mail}
-            accentClass="bg-amber-100 text-amber-700"
-            borderAccent="border-l-amber-500"
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
             shortcuts={[
@@ -996,15 +1023,15 @@ export default function RoleDashboardSections({
             </div>
 
             {d.recentSurat?.length > 0 && (
-              <div className="rounded-xl border border-gray-100 overflow-hidden">
-                <div className="px-4 py-2 bg-gray-50 border-b border-gray-100 text-xs font-bold text-gray-600">
+              <div className="rounded-xl border border-gray-200 overflow-hidden bg-white">
+                <div className="px-4 py-2.5 bg-surface border-b border-gray-200 text-xs font-bold text-primary uppercase tracking-wider">
                   Surat Terbaru
                 </div>
                 <div className="divide-y divide-gray-100">
                   {d.recentSurat.map((sr) => (
-                    <div key={sr.id} className="px-4 py-2 flex items-center justify-between text-xs bg-white">
-                      <span className="font-semibold text-gray-800 truncate">{sr.jenis_surat || 'Surat'} — {sr.nama_pihak || '-'}</span>
-                      <span className="text-gray-400 shrink-0 ml-2">{String(sr.created_at || '').slice(0, 10)}</span>
+                    <div key={sr.id} className="px-4 py-2.5 flex items-center justify-between text-xs bg-white">
+                      <span className="font-semibold text-[#1A1818] truncate">{sr.jenis_surat || 'Surat'} · {sr.nama_pihak || '-'}</span>
+                      <span className="text-gray-600 shrink-0 ml-2">{String(sr.created_at || '').slice(0, 10)}</span>
                     </div>
                   ))}
                 </div>
@@ -1024,8 +1051,6 @@ export default function RoleDashboardSections({
             subtitle={`Pembinaan Rombel & Kesiapan Rapor Semester ${semester}`}
             badgeText={badgeText}
             icon={Award}
-            accentClass="bg-purple-100 text-purple-700"
-            borderAccent="border-l-purple-600"
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
             shortcuts={[
@@ -1069,15 +1094,15 @@ export default function RoleDashboardSections({
             </div>
 
             {d.absenHariIni?.length > 0 && (
-              <div className="rounded-xl border border-amber-100 bg-amber-50/40 overflow-hidden">
-                <div className="px-4 py-2 bg-amber-50 border-b border-amber-100 text-xs font-bold text-amber-900">
+              <div className="rounded-xl border border-gray-200 bg-white overflow-hidden">
+                <div className="px-4 py-2.5 bg-amber-50 border-b border-amber-200 text-xs font-bold text-amber-800">
                   Siswa Kelas Perwalian Tidak Hadir Hari Ini
                 </div>
-                <div className="divide-y divide-amber-100">
+                <div className="divide-y divide-gray-100">
                   {d.absenHariIni.map((a, idx) => (
-                    <div key={`${a.nipd}-${idx}`} className="px-4 py-2 flex items-center justify-between text-xs bg-white">
-                      <span className="font-semibold text-gray-800">{a.nama || a.nipd} ({a.kelas})</span>
-                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">{a.status}</span>
+                    <div key={`${a.nipd}-${idx}`} className="px-4 py-2.5 flex items-center justify-between text-xs bg-white">
+                      <span className="font-semibold text-[#1A1818]">{a.nama || a.nipd} ({a.kelas})</span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold">{a.status}</span>
                     </div>
                   ))}
                 </div>
@@ -1097,8 +1122,6 @@ export default function RoleDashboardSections({
             subtitle={`Jadwal Hari ${d.todayDayName} & Progress Penilaian Semester ${semester}`}
             badgeText={badgeText}
             icon={BookOpen}
-            accentClass="bg-rose-100 text-rose-700"
-            borderAccent="border-l-rose-500"
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
             shortcuts={[
@@ -1142,15 +1165,15 @@ export default function RoleDashboardSections({
             </div>
 
             {/* Jadwal Mengajar Hari Ini */}
-            <div className="rounded-xl border border-gray-100 overflow-hidden">
-              <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-100 flex items-center justify-between">
-                <span className="text-xs font-bold text-gray-700 uppercase flex items-center gap-1.5">
-                  <CalendarDays size={14} className="text-rose-600" /> Jadwal Mengajar Hari {d.todayDayName}
+            <div className="rounded-xl border border-gray-200 overflow-hidden bg-white">
+              <div className="px-4 py-2.5 bg-surface border-b border-gray-200 flex items-center justify-between">
+                <span className="text-xs font-bold text-primary uppercase tracking-wider flex items-center gap-1.5">
+                  <CalendarDays size={14} className="text-primary" aria-hidden="true" /> Jadwal Mengajar Hari {d.todayDayName}
                 </span>
-                <span className="text-xs font-semibold text-gray-500">{d.jadwalHariIni.length} sesi</span>
+                <span className="text-xs font-semibold text-gray-600">{d.jadwalHariIni.length} sesi</span>
               </div>
               {d.jadwalHariIni.length === 0 ? (
-                <p className="px-4 py-4 text-xs text-gray-400 italic text-center bg-white">
+                <p className="px-4 py-5 text-xs text-gray-600 text-center bg-white">
                   Tidak ada jadwal mengajar pada hari {d.todayDayName}.
                 </p>
               ) : (
@@ -1158,26 +1181,26 @@ export default function RoleDashboardSections({
                   {d.jadwalHariIni.map((slot) => (
                     <div
                       key={slot.id}
-                      className={`px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
-                        slot.statusWaktu === 'berlangsung' ? 'bg-emerald-50/70' : 'bg-white'
+                      className={`px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                        slot.statusWaktu === 'berlangsung' ? 'bg-secondaryContainer/60' : 'bg-white'
                       }`}
                     >
                       <div className="flex items-center gap-3">
-                        <span className="px-2 py-1 rounded-lg bg-indigo-50 text-[#1E257F] font-bold">
+                        <span className="px-2.5 py-1 rounded-lg bg-primaryContainer text-primary font-bold tabular-nums">
                           {slot.waktu}
                         </span>
                         <div>
-                          <p className="font-bold text-gray-800">{slot.namaMapel}</p>
-                          <p className="text-gray-500">Kelas {slot.namaKelas} • {slot.jamLabel}</p>
+                          <p className="font-bold text-[#1A1818]">{slot.namaMapel}</p>
+                          <p className="text-gray-600">Kelas {slot.namaKelas} · {slot.jamLabel}</p>
                         </div>
                       </div>
                       <span
                         className={`px-2.5 py-0.5 rounded-full font-bold text-[10px] uppercase ${
                           slot.statusWaktu === 'berlangsung'
-                            ? 'bg-emerald-600 text-white'
+                            ? 'bg-secondary text-primary'
                             : slot.statusWaktu === 'selesai'
-                            ? 'bg-gray-100 text-gray-500'
-                            : 'bg-blue-50 text-blue-700'
+                            ? 'bg-gray-100 text-gray-700'
+                            : 'bg-primaryContainer text-primary'
                         }`}
                       >
                         {slot.statusWaktu === 'berlangsung' ? 'Sedang Berlangsung' : slot.statusWaktu === 'selesai' ? 'Selesai' : 'Berikutnya'}
@@ -1201,18 +1224,16 @@ export default function RoleDashboardSections({
             subtitle="Pembinaan Kelas Mengaji & Santri Binaan"
             badgeText={badgeText}
             icon={Book}
-            accentClass="bg-emerald-100 text-emerald-700"
-            borderAccent="border-l-[#84D43F]"
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
             shortcuts={[{ label: 'Kelas Mengaji', to: '/kelas-mengaji' }]}
           >
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <MetricCard
                 label="Kelompok Binaan"
                 value={d.totalKelompok}
                 subtext={`Dari ${d.totalSemuaKelompokSekolah} kelompok di sekolah`}
-                tone="emerald"
+                tone="indigo"
                 clickable={can('/kelas-mengaji')}
                 onClick={() => onNavigate('/kelas-mengaji')}
               />
@@ -1220,26 +1241,34 @@ export default function RoleDashboardSections({
                 label="Total Santri Binaan"
                 value={d.totalSantriBinaan}
                 subtext="Siswa aktif terdaftar"
-                tone="teal"
+                tone="emerald"
               />
             </div>
 
             {d.groups?.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {d.groups.map((g) => (
-                  <div key={g.id} className="p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-100 flex items-center justify-between">
-                    <div>
-                      <p className="font-bold text-gray-800 text-sm">{g.nama_kelas}</p>
-                      <p className="text-xs text-gray-500">Tingkat: {g.tingkat}</p>
+              <div className="rounded-xl border border-gray-200 overflow-hidden bg-white">
+                <div className="px-4 py-2.5 bg-surface border-b border-gray-200 flex items-center justify-between">
+                  <span className="text-xs font-bold text-primary uppercase tracking-wider">
+                    Daftar Kelompok Binaan
+                  </span>
+                  <span className="text-xs font-semibold text-gray-600">{d.groups.length} kelompok</span>
+                </div>
+                <div className="divide-y divide-gray-100">
+                  {d.groups.map((g) => (
+                    <div key={g.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#1A1818] text-sm truncate">{g.nama_kelas}</p>
+                        <p className="text-xs text-gray-600">Tingkat: {g.tingkat}</p>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-full bg-secondaryContainer text-[#166534] font-bold text-xs whitespace-nowrap shrink-0">
+                        {g.santriCount} Santri
+                      </span>
                     </div>
-                    <span className="px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-emerald-800 font-extrabold text-xs">
-                      {g.santriCount} Santri
-                    </span>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             ) : (
-              <p className="text-xs text-gray-500 italic bg-gray-50 px-3.5 py-2.5 rounded-xl border border-gray-100">
+              <p className="text-xs text-gray-600 bg-surface px-4 py-3 rounded-xl border border-gray-200">
                 Belum ada kelompok mengaji yang terhubung dengan nama {getSapaanPegawai()} di menu Kelas Mengaji.
               </p>
             )}
@@ -1257,8 +1286,6 @@ export default function RoleDashboardSections({
             subtitle={`Operasional Ujian CBT & Asesmen • TP ${tahunAjaran} Semester ${semester}`}
             badgeText={badgeText}
             icon={MonitorCheck}
-            accentClass="bg-indigo-100 text-[#1E257F]"
-            borderAccent="border-l-[#1E257F]"
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
             shortcuts={[
@@ -1301,19 +1328,19 @@ export default function RoleDashboardSections({
             </div>
 
             {d.jadwalMendatang?.length > 0 && (
-              <div className="rounded-xl border border-gray-100 overflow-hidden">
-                <div className="px-4 py-2 bg-gray-50 border-b border-gray-100 text-xs font-bold text-gray-600">
+              <div className="rounded-xl border border-gray-200 overflow-hidden bg-white">
+                <div className="px-4 py-2.5 bg-surface border-b border-gray-200 text-xs font-bold text-primary uppercase tracking-wider">
                   Jadwal Ujian CBT Terdekat
                 </div>
                 <div className="divide-y divide-gray-100">
                   {d.jadwalMendatang.map((j) => (
-                    <div key={j.id} className="px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs bg-white">
+                    <div key={j.id} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs bg-white">
                       <div>
-                        <span className="font-bold text-gray-800">{j.nama_ujian}</span>
-                        <span className="ml-2 px-1.5 py-0.5 rounded bg-indigo-50 text-[#1E257F] font-bold text-[10px]">{j.jenis_ujian || 'CBT'}</span>
+                        <span className="font-bold text-[#1A1818]">{j.nama_ujian}</span>
+                        <span className="ml-2 px-2 py-0.5 rounded-full bg-primaryContainer text-primary font-bold text-[10px]">{j.jenis_ujian || 'CBT'}</span>
                       </div>
-                      <span className="text-gray-500">
-                        {j.tanggal_ujian} • {String(j.jam_mulai || '').slice(0, 5)}–{String(j.jam_selesai || '').slice(0, 5)}
+                      <span className="text-gray-600">
+                        {j.tanggal_ujian} · {String(j.jam_mulai || '').slice(0, 5)} - {String(j.jam_selesai || '').slice(0, 5)}
                       </span>
                     </div>
                   ))}
@@ -1334,8 +1361,6 @@ export default function RoleDashboardSections({
             subtitle="Penerimaan Murid Baru (SPMB / PPDB)"
             badgeText={badgeText}
             icon={UserPlus}
-            accentClass="bg-blue-100 text-blue-700"
-            borderAccent="border-l-blue-500"
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
             shortcuts={[
@@ -1365,15 +1390,15 @@ export default function RoleDashboardSections({
             </div>
 
             {d.recentMenunggu?.length > 0 && (
-              <div className="rounded-xl border border-amber-100 overflow-hidden">
-                <div className="px-4 py-2 bg-amber-50 border-b border-amber-100 text-xs font-bold text-amber-900">
+              <div className="rounded-xl border border-gray-200 overflow-hidden bg-white">
+                <div className="px-4 py-2.5 bg-amber-50 border-b border-amber-200 text-xs font-bold text-amber-800">
                   Pendaftar Terbaru Menunggu Verifikasi
                 </div>
-                <div className="divide-y divide-amber-100">
+                <div className="divide-y divide-gray-100">
                   {d.recentMenunggu.map((p) => (
-                    <div key={p.id} className="px-4 py-2 flex items-center justify-between text-xs bg-white">
-                      <span className="font-semibold text-gray-800">{p.nama || p.nama_lengkap || 'Calon Siswa'}</span>
-                      <span className="text-gray-400">{String(p.created_at || '').slice(0, 10)}</span>
+                    <div key={p.id} className="px-4 py-2.5 flex items-center justify-between text-xs bg-white">
+                      <span className="font-semibold text-[#1A1818]">{p.nama || p.nama_lengkap || 'Calon Siswa'}</span>
+                      <span className="text-gray-600">{String(p.created_at || '').slice(0, 10)}</span>
                     </div>
                   ))}
                 </div>
@@ -1391,8 +1416,6 @@ export default function RoleDashboardSections({
             subtitle="Gunakan menu di sidebar untuk mengakses fitur jabatan ini."
             badgeText={badgeText}
             icon={FileCheck}
-            accentClass="bg-gray-100 text-gray-600"
-            borderAccent="border-l-gray-400"
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
           >

@@ -2,6 +2,22 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer base {
+  button:not(:disabled),
+  select:not(:disabled),
+  summary,
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled,
+  textarea:disabled {
+    cursor: not-allowed;
+  }
+}
+
 /* =========================================================
    Standar Tipografi Aksara Arab SIAKAD (Font Amiri 1.5x):
    Setiap karakter Aksara Arab otomatis dirender menggunakan
@@ -86,6 +102,72 @@ body {
    ========================================================= */
 :root {
   --in-oklab: ;
+  --main-pad-t: 1rem;
+  --page-header-h: 73px;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --main-pad-t: 2rem;
+  }
+}
+
+/* Header tabel yang nyangkut persis di bawah Sticky Page Header dan bergantian antar tabel */
+.sticky-page-thead {
+  position: sticky;
+  top: calc(var(--page-header-h, 73px) - var(--main-pad-t, 2rem));
+  z-index: 20;
+}
+
+/* Native <dialog> modal scroll containment & backdrop (modern-web-guidance: dialog) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgb(15 23 42 / 0.55);
+  backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Accessible tab indicator driven by aria-selected with non-color underline (WCAG 1.4.1) */
+.smp-tab[aria-selected="true"] {
+  color: #1E257F;
+}
+
+.smp-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 3px solid #1E257F;
+}
+
+/* Native HTML switch progressive enhancement + accessible focus indicator */
+.smp-switch-input {
+  accent-color: #1E257F;
+  cursor: pointer;
+}
+
+.smp-switch-input:focus-visible {
+  outline: 3px solid #1E257F;
+  outline-offset: 3px;
+}
+
+/* Auto-sizing textarea progressive enhancement (modern-web-guidance: form-fields-automatically-fit-contents) */
+.smp-autosize-textarea {
+  field-sizing: content;
+  height: auto;
+  width: 100%;
+  min-block-size: 4lh;
+  max-block-size: 12lh;
+}
+
+@media print {
+  .sticky-page-thead {
+    position: static;
+    display: table-header-group;
+  }
 }
 
 @supports (background: linear-gradient(in oklab, white, black)) {

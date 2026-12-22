@@ -13,10 +13,10 @@ import {
   DeviceEventEmitter,
   PanResponder,
   RefreshControl,
+  StatusBar,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Print from 'expo-print';
 import DateTimePicker from '@react-native-community/datetimepicker';
@@ -41,6 +41,8 @@ import {
 import { supabase } from '../../../services/supabaseClient';
 import { getSapaanPegawai } from '../../utils/sapaanHelper';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
+import { getDefaultSemester, getDefaultTahunPelajaran } from '../../utils/nilaiHelper';
+import { getLocalDate } from '../../utils/dateUtils';
 
 function MobileSignatureCanvas({
   onSave,
@@ -167,8 +169,8 @@ export default function UjianTataTertib() {
 
   // State Modal Pemilihan Jenis Ujian, Tanggal & TTD untuk Ketua Panitia
   const [showKetuaModal, setShowKetuaModal] = useState<boolean>(false);
-  const [selectedJenisUjian, setSelectedJenisUjian] = useState<string>('PSAJ');
-  const [tanggalPersetujuan, setTanggalPersetujuan] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [selectedJenisUjian, setSelectedJenisUjian] = useState<string>('PSAS');
+  const [tanggalPersetujuan, setTanggalPersetujuan] = useState<string>(getLocalDate());
   const [showDatePicker, setShowDatePicker] = useState<boolean>(false);
   const [tempSignature, setTempSignature] = useState<string>('');
   const [isDrawingOnCanvas, setIsDrawingOnCanvas] = useState<boolean>(false);
@@ -255,6 +257,22 @@ export default function UjianTataTertib() {
           .maybeSingle();
         if (ketuaGuruData?.nama) {
           ketuaName = ketuaGuruData.nama;
+        }
+      } else {
+        try {
+          const { data: skAktif } = await supabase
+            .from('cbt_sk_panitia')
+            .select('ketua_guru_id, ketua_nama')
+            .neq('status', 'diberhentikan')
+            .order('updated_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (skAktif) {
+            if (skAktif.ketua_guru_id) ketuaGuruId = skAktif.ketua_guru_id;
+            if (skAktif.ketua_nama) ketuaName = skAktif.ketua_nama;
+          }
+        } catch {
+          // Abaikan jika tabel belum tersedia
         }
       }
 
@@ -373,15 +391,15 @@ export default function UjianTataTertib() {
 
     try {
       setIsSubmitting(true);
-      const todayStr = tanggalPersetujuan || new Date().toISOString().split('T')[0];
+      const todayStr = tanggalPersetujuan || getLocalDate();
 
       let currentSopId = sopData?.id;
       const tempat = sopData?.titimangsa_tempat || (lembaga?.kecamatan ? `Kec. ${lembaga.kecamatan}` : 'Compreng');
 
       const sopPayload: any = {
-        jenis_ujian: selectedJenisUjian || 'PSAJ',
-        tahun_ajaran: sopData?.tahun_ajaran || '2025/2026',
-        semester: sopData?.semester || 'Genap',
+        jenis_ujian: selectedJenisUjian || 'PSAS',
+        tahun_ajaran: sopData?.tahun_ajaran || getDefaultTahunPelajaran(),
+        semester: sopData?.semester || getDefaultSemester(),
         is_tata_tertib_approved: true,
         is_approved: true,
         tanda_tangan_ketua: tempSignature,
@@ -594,21 +612,24 @@ export default function UjianTataTertib() {
 
   return (
     <View style={styles.container}>
-      {/* Header */}
-      <LinearGradient colors={['#2a2c87', '#3b3e9e']} style={styles.header}>
+      <StatusBar barStyle="light-content" backgroundColor="#1E257F" />
+      {/* Header Solid #1E257F */}
+      <View style={[styles.header, { backgroundColor: '#1E257F', paddingTop: insets.top + 12 }]}>
         <View style={styles.headerRow}>
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
             <ChevronLeft color="#fff" size={24} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle} numberOfLines={1}>SOP & Tata Tertib {jenisUjianText}</Text>
+          <Text style={styles.headerTitle} numberOfLines={1}>SOP &amp; Tata Tertib {jenisUjianText}</Text>
           {isKetuaSigned && (
             <TouchableOpacity onPress={handlePrintMobile} style={styles.printHeaderBtn} accessibilityLabel="Cetak Dokumen">
               <Printer color="#fff" size={20} />
             </TouchableOpacity>
           )}
         </View>
-        <Text style={styles.headerSubtitle} numberOfLines={1}>Pedoman Resmi Pelaksanaan {jenisUjianText} CBT</Text>
-      </LinearGradient>
+        <Text style={styles.headerSubtitle} numberOfLines={1}>
+          Pedoman Resmi {jenisUjianText} • T.A. {sopData?.tahun_ajaran || getDefaultTahunPelajaran()}
+        </Text>
+      </View>
 
       {loading ? (
         <View style={styles.centerBox}>
@@ -658,7 +679,7 @@ export default function UjianTataTertib() {
                 {isKetuaSigned ? `SOP ${jenisUjianText} Telah Disahkan` : 'Menunggu Pengesahan Ketua Panitia'}
               </Text>
               <Text style={[styles.statusDesc, !isKetuaSigned && { color: '#92400e' }]}>
-                Penilaian {jenisUjianText} • T.A. {sopData?.tahun_ajaran || '2025/2026'}
+                Penilaian {jenisUjianText} • T.A. {sopData?.tahun_ajaran || getDefaultTahunPelajaran()}
               </Text>
               {sopData?.titimangsa_tempat && (
                 <Text style={styles.statusDate}>

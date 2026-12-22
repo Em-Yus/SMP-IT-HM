@@ -71,6 +71,8 @@ import UnderConstruction from './pages/UnderConstruction';
 import DataPeriodik from './pages/DataPeriodik';
 
 // Modul CBT (Computer-Based Test)
+import CbtSkPanitia from './pages/cbt/CbtSkPanitia';
+import CbtProgramKerja from './pages/cbt/CbtProgramKerja';
 import CbtTataTertibPengawas from './pages/cbt/CbtTataTertibPengawas';
 import CbtTataTertibGuru from './pages/cbt/CbtTataTertibGuru';
 import CbtSopUjian from './pages/cbt/CbtSopUjian';
@@ -159,6 +161,8 @@ function App() {
           <Route path="/prestasi" element={<Prestasi />} />
           <Route path="/kartu-siswa" element={<KartuSiswa />} />
           {/* Menu CBT (Computer-Based Test) */}
+          <Route path="/cbt/sk-panitia" element={<CbtSkPanitia />} />
+          <Route path="/cbt/program-kerja" element={<CbtProgramKerja />} />
           <Route path="/cbt/tata-tertib-pengawas" element={<CbtTataTertibPengawas />} />
           <Route path="/cbt/tata-tertib-ujian" element={<CbtTataTertibGuru />} />
           <Route path="/cbt/sop-ujian" element={<CbtSopUjian />} />

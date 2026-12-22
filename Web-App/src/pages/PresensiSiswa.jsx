@@ -1,116 +1,321 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { supabase } from '../services/supabaseClient';
 import {
-  Clock, Search, QrCode, CheckCircle, AlertCircle, Calendar, Edit3,
-  XCircle, FileText, PieChart, Filter, Settings, AlertTriangle,
-  ChevronLeft, ChevronRight, Printer, Send, Eye, X, ShieldAlert,
-  Info, CalendarDays, ArrowUpDown, Download, Check, Sparkles, RefreshCw, SwitchCamera, Camera
+  Clock,
+  Search,
+  QrCode,
+  CheckCircle,
+  AlertCircle,
+  Calendar,
+  Edit3,
+  XCircle,
+  FileText,
+  Settings,
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Printer,
+  Send,
+  Eye,
+  X,
+  ShieldAlert,
+  CalendarDays,
+  CalendarOff,
+  Sparkles,
+  RefreshCw,
+  SwitchCamera,
+  Camera,
+  Loader2,
+  RotateCcw,
+  Users,
+  Info,
+  FileSpreadsheet,
 } from 'lucide-react';
 import Swal from 'sweetalert2';
-import { Html5QrcodeScanner, Html5QrcodeSupportedFormats, Html5Qrcode } from 'html5-qrcode';
+import { Html5QrcodeSupportedFormats, Html5Qrcode } from 'html5-qrcode';
 import CryptoJS from 'crypto-js';
 import { Link } from 'react-router-dom';
-import { getOperationalDate, getOperationalDayIndex, getLocalDate } from '../utils/dateUtils';
+import { getLocalDate } from '../utils/dateUtils';
 import KopSurat from '../components/KopSurat';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
+import { exportRekapPresensiSiswaExcel } from '../utils/presensiSiswaExcel';
+import {
+  DEFAULT_PENGATURAN_HARI_PRESENSI,
+  fetchPengaturanHariPresensi,
+  checkHariLibur,
+  getJamPulangEfektif,
+} from '../utils/presensiHariHelper';
+
+const MAIN_TABS = [
+  { id: 'scan', label: 'Scan QR', Icon: QrCode },
+  { id: 'manual', label: 'Input Manual', Icon: Edit3 },
+  { id: 'rekap', label: 'Rekap Data', Icon: FileText },
+  { id: 'peringatan', label: 'Peringatan Disiplin', Icon: ShieldAlert },
+];
+
+const REKAP_MODES = [
+  { id: 'harian', label: 'Harian' },
+  { id: 'mingguan', label: 'Mingguan' },
+  { id: 'bulanan', label: 'Bulanan' },
+  { id: 'semester', label: 'Semester' },
+];
+
+const PERINGATAN_MODES = [
+  { id: 'semua', label: 'Semua Peringatan' },
+  { id: '7_hari', label: '7 Hari Terakhir (≥ 3x)' },
+  { id: 'mingguan', label: 'Mingguan (≥ 3x)' },
+  { id: '30_hari', label: '30 Hari Terakhir (≥ 6x)' },
+  { id: 'bulanan', label: 'Bulanan (≥ 6x)' },
+];
+
+const BULAN_NAMA_LIST = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+const TIPE_DEFAULTS = {
+  reguler: { masuk: '07:00', pulang: '13:00', label: 'Hari Reguler' },
+  ramadhan: { masuk: '07:30', pulang: '11:30', label: 'Bulan Ramadhan' },
+  spesial: { masuk: '08:00', pulang: '11:00', label: 'Hari Spesial/Event' },
+};
+
+const STATUS_OPTIONS = ['Hadir', 'Dispensasi', 'Terlambat', 'Sakit', 'Izin', 'Bolos', 'Alfa'];
+
+function classifyRekapStatus(status) {
+  const st = (status || '').toLowerCase();
+  if (st.includes('dispensasi')) return 'Dispensasi';
+  if (st.includes('terlambat')) return 'Terlambat';
+  if (st.includes('hadir')) return 'Hadir';
+  if (st.includes('sakit')) return 'Sakit';
+  if (st.includes('izin')) return 'Izin';
+  if (st.includes('bolos')) return 'Bolos';
+  return 'Alfa';
+}
+
+const REKAP_BADGE_MAP = {
+  Hadir: { className: 'bg-emerald-50 text-emerald-700 border-emerald-200', Icon: CheckCircle },
+  Dispensasi: { className: 'bg-primaryContainer text-primary border-primary/20', Icon: Sparkles },
+  Terlambat: { className: 'bg-amber-50 text-amber-800 border-amber-200', Icon: Clock },
+  Sakit: { className: 'bg-amber-50 text-amber-800 border-amber-200', Icon: AlertCircle },
+  Izin: { className: 'bg-primaryContainer text-primary border-primary/20', Icon: AlertCircle },
+  Bolos: { className: 'bg-red-50 text-red-700 border-red-200', Icon: XCircle },
+  Alfa: { className: 'bg-red-50 text-red-700 border-red-200', Icon: XCircle },
+};
+
+const getRekapBadgeMeta = (status) => REKAP_BADGE_MAP[classifyRekapStatus(status)];
+
+/**
+ * Mengambil seluruh baris presensi_siswa pada rentang tanggal secara berpaginasi (bebas limit 1000 baris Supabase).
+ */
+async function fetchAllPresensiRange({
+  startDate,
+  endDate,
+  selectCols = '*',
+  statuses = null,
+  nipds = null,
+}) {
+  const PAGE_SIZE = 1000;
+  const allRows = [];
+  let from = 0;
+
+  while (true) {
+    let query = supabase
+      .from('presensi_siswa')
+      .select(selectCols)
+      .gte('tanggal', startDate)
+      .lte('tanggal', endDate)
+      .order('tanggal', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (statuses?.length) query = query.in('status', statuses);
+    if (nipds?.length && nipds.length <= 200) query = query.in('nipd', nipds);
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    const chunk = data || [];
+    allRows.push(...chunk);
+    if (chunk.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return allRows;
+}
+
+const timeToMinutes = (timeStr) => {
+  if (!timeStr) return 0;
+  const [h, m] = timeStr.split(':').map((n) => parseInt(n, 10));
+  return h * 60 + m;
+};
+
+const getWeekRangeByOffset = (offset = 0) => {
+  const today = new Date();
+  const dayOfWeek = today.getDay() || 7;
+  const monday = new Date(today);
+  monday.setDate(today.getDate() - dayOfWeek + 1 + offset * 7);
+  const saturday = new Date(monday);
+  saturday.setDate(monday.getDate() + 5);
+  return { monday, saturday, startStr: getLocalDate(monday), endStr: getLocalDate(saturday) };
+};
+
+const formatWeekRangeLabel = (offset) => {
+  const { monday, saturday } = getWeekRangeByOffset(offset);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  return `${monday.getDate()} ${months[monday.getMonth()]} - ${saturday.getDate()} ${months[saturday.getMonth()]} ${saturday.getFullYear()}`;
+};
 
 export default function PresensiSiswa() {
-  const [currentTab, setCurrentTab] = useState('scan'); // 'scan' | 'manual' | 'rekap' | 'peringatan'
+  const stickyHeaderRef = useStickyPageHeader();
+  const mainTabRefs = useRef({});
+
+  const [currentTab, setCurrentTab] = useState('scan');
   const [tanggal, setTanggal] = useState(getLocalDate());
   const [isProcessing, setIsProcessing] = useState(false);
   const isProcessingRef = useRef(false);
 
-  // Settings Kedisiplinan & Master Jam Global
   const [tipeHari, setTipeHari] = useState('reguler');
   const [jamMasuk, setJamMasuk] = useState('07:00');
+  const [baseJamPulang, setBaseJamPulang] = useState('13:00');
   const [jamPulang, setJamPulang] = useState('13:00');
   const [masterOpsi, setMasterOpsi] = useState([]);
+  const [pengaturanHari, setPengaturanHari] = useState(DEFAULT_PENGATURAN_HARI_PRESENSI);
+  const [isPengaturanHariLoaded, setIsPengaturanHariLoaded] = useState(false);
 
-  useEffect(() => {
-    const fetchMasterOpsi = async () => {
-      try {
-        const { data, error } = await supabase.from('master_jam_presensi').select('*').order('id', { ascending: true });
-        if (!error && data && data.length > 0) {
-          setMasterOpsi(data);
-          const active = data.find(d => d.is_active) || data[0];
-          if (active) {
-            setTipeHari(active.id.toString());
-            setJamMasuk((active.jam_masuk || '07:00').substring(0, 5));
-            const isJumat = getOperationalDayIndex() === 5;
-            setJamPulang(isJumat ? '10:00' : (active.jam_pulang || '13:00').substring(0, 5));
-          }
-        }
-      } catch (err) {
-        console.log('Using default fallback:', err);
-      }
-    };
-    fetchMasterOpsi();
-  }, []);
+  const holidayInfo = useMemo(
+    () => checkHariLibur(tanggal, pengaturanHari),
+    [tanggal, pengaturanHari]
+  );
 
-  // Manual Mode State
   const [siswaList, setSiswaList] = useState([]);
   const [isManualLoading, setIsManualLoading] = useState(false);
-
-  // Bulk Izin State
+  const [hasLoadedManual, setHasLoadedManual] = useState(false);
   const [manualKelas, setManualKelas] = useState('');
   const [manualStatus, setManualStatus] = useState('Sakit');
   const [manualAlasan, setManualAlasan] = useState('');
+  const [manualSearch, setManualSearch] = useState('');
   const [selectedSiswaIds, setSelectedSiswaIds] = useState([]);
   const [availableKelas, setAvailableKelas] = useState([]);
 
-  // Rekap Advanced Filter State
-  const [rekapFilterMode, setRekapFilterMode] = useState('harian'); // 'harian' | 'mingguan' | 'bulanan' | 'semester'
+  const nowMonth = new Date().getMonth() + 1;
+  const nowYear = new Date().getFullYear();
+  const yearOptions = Array.from({ length: 5 }, (_, i) => nowYear - i);
+
+  const [rekapFilterMode, setRekapFilterMode] = useState('harian');
   const [rekapTanggal, setRekapTanggal] = useState(getLocalDate());
-  const [rekapWeekOffset, setRekapWeekOffset] = useState(0); // 0 = current week
-  const [rekapBulan, setRekapBulan] = useState(new Date().getMonth() + 1);
-  const [rekapTahun, setRekapTahun] = useState(new Date().getFullYear());
+  const [rekapWeekOffset, setRekapWeekOffset] = useState(0);
+  const [rekapBulan, setRekapBulan] = useState(nowMonth);
+  const [rekapTahun, setRekapTahun] = useState(nowYear);
+  const [rekapSemester, setRekapSemester] = useState(nowMonth >= 7 ? 'ganjil' : 'genap');
+  const [rekapTahunSemester, setRekapTahunSemester] = useState(nowYear);
   const [rekapFilterKelas, setRekapFilterKelas] = useState('');
   const [rekapFilterStatus, setRekapFilterStatus] = useState('');
   const [rekapSearch, setRekapSearch] = useState('');
-
   const [rekapData, setRekapData] = useState([]);
+  const [visibleRekapLimit, setVisibleRekapLimit] = useState(100);
   const [isRekapLoading, setIsRekapLoading] = useState(false);
-  const [rekapStats, setRekapStats] = useState({ hadir: 0, dispensasi: 0, izin: 0, terlambat: 0, bolos: 0 });
+  const [hasLoadedRekap, setHasLoadedRekap] = useState(false);
+  const [isExportingExcel, setIsExportingExcel] = useState(false);
 
-  // Peringatan Kedisiplinan State
-  const [peringatanFilterMode, setPeringatanFilterMode] = useState('semua'); // 'semua' | '7_hari' | 'mingguan' | '30_hari' | 'bulanan'
+  const [peringatanFilterMode, setPeringatanFilterMode] = useState('semua');
   const [peringatanWeekOffset, setPeringatanWeekOffset] = useState(0);
   const [peringatanBulan, setPeringatanBulan] = useState(new Date().getMonth() + 1);
   const [peringatanTahun, setPeringatanTahun] = useState(new Date().getFullYear());
   const [peringatanFilterKelas, setPeringatanFilterKelas] = useState('');
-  const [peringatanFilterKategori, setPeringatanFilterKategori] = useState('semua'); // 'semua' | 'bolos_alfa' | 'terlambat'
+  const [peringatanFilterKategori, setPeringatanFilterKategori] = useState('semua');
   const [peringatanSearch, setPeringatanSearch] = useState('');
   const [peringatanList, setPeringatanList] = useState([]);
   const [isPeringatanLoading, setIsPeringatanLoading] = useState(false);
-  const [warningSummary, setWarningSummary] = useState({ totalSiswa: 0, count7Days: 0, count30Days: 0, mingguanCount: 0, bulananCount: 0, totalKasus: 0 });
+  const [hasLoadedPeringatan, setHasLoadedPeringatan] = useState(false);
+  const [warningSummary, setWarningSummary] = useState({
+    totalSiswa: 0,
+    count7Days: 0,
+    count30Days: 0,
+    mingguanCount: 0,
+    bulananCount: 0,
+    totalKasus: 0,
+  });
   const [selectedViolator, setSelectedViolator] = useState(null);
   const [suratPeringatanModal, setSuratPeringatanModal] = useState(null);
   const [isSendingWa, setIsSendingWa] = useState(false);
 
-  // Identitas Lembaga & Kepala Sekolah dari Database
   const [dataLembaga, setDataLembaga] = useState({
     nama_lembaga: 'SMP IT Hidayatul Mubtadi-ien',
     npsn: '70004822',
     alamat: 'Dusun Sukaseneng RT 025 RW 010 Desa Compreng Kec. Compreng Kab. Subang',
     kepala_sekolah: 'Abdul Manaf, S.Pd',
-    nip_kepsek: '-'
+    nip_kepsek: '-',
   });
   const [dataKepsek, setDataKepsek] = useState({
     nama: 'Abdul Manaf, S.Pd',
     nip: '',
     nuptk: '',
     niy: '',
-    nipLabel: ''
+    nipLabel: '',
   });
+
+  const fetchMasterOpsi = async () => {
+    try {
+      const [jamRes, hariRes] = await Promise.all([
+        supabase.from('master_jam_presensi').select('*').order('id', { ascending: true }),
+        fetchPengaturanHariPresensi(supabase),
+      ]);
+      const loadedHari = hariRes.data;
+      setPengaturanHari(loadedHari);
+
+      if (!jamRes.error && jamRes.data && jamRes.data.length > 0) {
+        setMasterOpsi(jamRes.data);
+        const active = jamRes.data.find((d) => d.is_active) || jamRes.data[0];
+        if (active) {
+          const basePulang = (active.jam_pulang || '13:00').substring(0, 5);
+          setTipeHari(active.id.toString());
+          setJamMasuk((active.jam_masuk || '07:00').substring(0, 5));
+          setBaseJamPulang(basePulang);
+          setJamPulang(getJamPulangEfektif(tanggal, basePulang, loadedHari));
+        }
+      } else {
+        setJamPulang(getJamPulangEfektif(tanggal, '13:00', loadedHari));
+      }
+    } catch (err) {
+      console.log('Using default fallback:', err);
+    } finally {
+      setIsPengaturanHariLoaded(true);
+    }
+  };
+
+  useEffect(() => {
+    fetchMasterOpsi();
+  }, []);
+
+  useEffect(() => {
+    setJamPulang(getJamPulangEfektif(tanggal, baseJamPulang, pengaturanHari));
+  }, [tanggal, baseJamPulang, pengaturanHari]);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (suratPeringatanModal) setSuratPeringatanModal(null);
+      else if (selectedViolator) setSelectedViolator(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedViolator, suratPeringatanModal]);
 
   const fetchLembagaAndKepsek = async () => {
     try {
-      // 1. Fetch data_lembaga
       const { data: lemb } = await supabase.from('data_lembaga').select('*').limit(1).maybeSingle();
-      if (lemb) {
-        setDataLembaga(lemb);
-      }
+      if (lemb) setDataLembaga(lemb);
 
-      // 2. Fetch data_guru for Kepala Sekolah (via jabatan_guru or by nama)
       let kepsekGuru = null;
       try {
         const { data: jg } = await supabase
@@ -132,7 +337,6 @@ export default function PresensiSiswa() {
         console.warn('Gagal fetch jabatan_guru:', e);
       }
 
-      // Fallback query data_guru by name from data_lembaga.kepala_sekolah
       if (!kepsekGuru && lemb?.kepala_sekolah) {
         const cleanName = lemb.kepala_sekolah.split(',')[0].trim();
         const { data: g } = await supabase
@@ -145,29 +349,30 @@ export default function PresensiSiswa() {
       }
 
       if (kepsekGuru) {
-        let nipLabel = '';
-        if (kepsekGuru.nip && kepsekGuru.nip !== '-') {
-          nipLabel = `NIP. ${kepsekGuru.nip}`;
-        } else if (kepsekGuru.niy && kepsekGuru.niy !== '-') {
-          nipLabel = `NIY. ${kepsekGuru.niy}`;
-        } else if (kepsekGuru.nuptk && kepsekGuru.nuptk !== '-') {
-          nipLabel = `NUPTK. ${kepsekGuru.nuptk}`;
-        }
+        const nipLabel =
+          kepsekGuru.nip && kepsekGuru.nip !== '-'
+            ? `NIP. ${kepsekGuru.nip}`
+            : kepsekGuru.niy && kepsekGuru.niy !== '-'
+              ? `NIY. ${kepsekGuru.niy}`
+              : kepsekGuru.nuptk && kepsekGuru.nuptk !== '-'
+                ? `NUPTK. ${kepsekGuru.nuptk}`
+                : '';
 
         setDataKepsek({
           nama: kepsekGuru.nama || lemb?.kepala_sekolah || 'Abdul Manaf, S.Pd',
           nip: kepsekGuru.nip || '',
           nuptk: kepsekGuru.nuptk || '',
           niy: kepsekGuru.niy || '',
-          nipLabel
+          nipLabel,
         });
       } else if (lemb?.kepala_sekolah) {
+        const hasNip = lemb.nip_kepsek && lemb.nip_kepsek !== '-';
         setDataKepsek({
           nama: lemb.kepala_sekolah,
-          nip: lemb.nip_kepsek && lemb.nip_kepsek !== '-' ? lemb.nip_kepsek : '',
+          nip: hasNip ? lemb.nip_kepsek : '',
           nuptk: '',
           niy: '',
-          nipLabel: lemb.nip_kepsek && lemb.nip_kepsek !== '-' ? `NIP. ${lemb.nip_kepsek}` : ''
+          nipLabel: hasNip ? `NIP. ${lemb.nip_kepsek}` : '',
         });
       }
     } catch (err) {
@@ -175,117 +380,99 @@ export default function PresensiSiswa() {
     }
   };
 
-  // Fetch initial master kelas & lembaga on mount
   useEffect(() => {
     fetchLembagaAndKepsek();
-    const fetchInitialKelas = async () => {
+    fetchPeringatanData();
+
+    (async () => {
       try {
-        const { data: dataKelas } = await supabase.from('data_kelas').select('nama_kelas').order('nama_kelas');
-        if (dataKelas && dataKelas.length > 0) {
-          setAvailableKelas(dataKelas.map(k => k.nama_kelas));
+        const { data } = await supabase
+          .from('data_kelas')
+          .select('nama_kelas')
+          .order('nama_kelas');
+        if (data && data.length > 0) {
+          setAvailableKelas(data.map((k) => k.nama_kelas));
         } else {
-          const { data: dataSiswa } = await supabase.from('data_siswa').select('kelas').ilike('status_keaktifan', 'aktif');
-          if (dataSiswa) {
-            setAvailableKelas([...new Set(dataSiswa.map(s => s.kelas).filter(Boolean))].sort());
+          const { data: siswa } = await supabase
+            .from('data_siswa')
+            .select('kelas')
+            .ilike('status_keaktifan', 'aktif');
+          if (siswa) {
+            setAvailableKelas([...new Set(siswa.map((s) => s.kelas).filter(Boolean))].sort());
           }
         }
       } catch (err) {
         console.error('Error fetching initial kelas:', err);
       }
-    };
-    fetchInitialKelas();
-  }, []);
 
-  useEffect(() => {
-    if (currentTab === 'manual') {
-      fetchSiswaData();
-    } else if (currentTab === 'rekap') {
-      fetchRekapData();
-    } else if (currentTab === 'peringatan') {
-      fetchPeringatanData();
-    }
-  }, [
-    currentTab,
-    rekapFilterMode,
-    rekapTanggal,
-    rekapWeekOffset,
-    rekapBulan,
-    rekapTahun,
-    peringatanFilterMode,
-    peringatanWeekOffset,
-    peringatanBulan,
-    peringatanTahun,
-    peringatanFilterKategori
-  ]);
-
-  // Load badge count on mount
-  useEffect(() => {
-    fetchPeringatanData();
-  }, []);
-
-  // One-time effect untuk merestore kolom kelas pada siswa yang Lulus menjadi 'IX'
-  useEffect(() => {
-    const restoreKelasLulus = async () => {
       try {
         await supabase
           .from('data_siswa')
           .update({ kelas: 'IX' })
           .ilike('status_keaktifan', 'lulus')
           .is('kelas', null);
-      } catch (e) {
-        console.error(e);
+      } catch (err) {
+        console.error(err);
       }
-    };
-    restoreKelasLulus();
+    })();
   }, []);
+
+  useEffect(() => {
+    if (currentTab === 'manual') fetchSiswaData();
+    else if (currentTab === 'rekap') fetchRekapData();
+    else if (currentTab === 'peringatan') fetchPeringatanData();
+  }, [
+    currentTab,
+    tanggal,
+    rekapFilterMode,
+    rekapTanggal,
+    rekapWeekOffset,
+    rekapBulan,
+    rekapTahun,
+    rekapSemester,
+    rekapTahunSemester,
+    peringatanFilterMode,
+    peringatanWeekOffset,
+    peringatanBulan,
+    peringatanTahun,
+    peringatanFilterKategori,
+  ]);
+
+  useEffect(() => {
+    setVisibleRekapLimit(100);
+  }, [
+    rekapFilterMode,
+    rekapTanggal,
+    rekapWeekOffset,
+    rekapBulan,
+    rekapTahun,
+    rekapSemester,
+    rekapTahunSemester,
+    rekapFilterKelas,
+    rekapFilterStatus,
+    rekapSearch,
+  ]);
 
   const sendWhatsAppNotification = (nama, kelas, wa_ortu, status, waktu) => {
     try {
-      console.log("Fonnte: Mulai mengirim WA untuk", nama);
       const token = import.meta.env.VITE_FONNTE_TOKEN;
-      console.log("Fonnte Token loaded:", token ? "YES" : "NO");
-
-      if (!token) return; // Jika belum disetting di .env, lewati saja
-
-      // Bersihkan karakter selain angka (menghapus spasi, strip, tanda plus, dll)
+      if (!token) return;
       let noWa = (wa_ortu || '').toString().replace(/\D/g, '');
-      console.log("Fonnte: Nomor raw dari DB:", wa_ortu, "-> Bersih:", noWa);
+      if (noWa.startsWith('0')) noWa = '62' + noWa.substring(1);
+      if (!noWa || noWa.length < 9) return;
 
-      // (Opsional) Jika Fonnte butuh format 62, ubah awalan 0 menjadi 62
-      if (noWa.startsWith('0')) {
-        noWa = '62' + noWa.substring(1);
-      }
-
-      console.log("Fonnte: Nomor final dikirim:", noWa);
-      if (!noWa || noWa.length < 9) {
-        console.log("Fonnte: Batal kirim, nomor tidak valid");
-        return;
-      }
-
-      // Generate Random ID untuk variasi pesan agar tidak terdeteksi spam/pesan berulang
       const uniqueId = Math.random().toString(36).substring(2, 8).toUpperCase();
       const pesan = `*NOTIFIKASI ABSENSI SMP IT HM*\n\nYth. Bapak/Ibu Wali Murid,\nMemberitahukan bahwa ananda:\n\nNama: *${nama}*\nKelas: *${kelas}*\nStatus: *${status}*\nWaktu: *${waktu}*\n\nTerima kasih.\n\n_Ref: ${uniqueId}_`;
-
       const data = new URLSearchParams();
       data.append('target', noWa);
       data.append('message', pesan);
-
-      // Mengatur delay Fonnte antara 15 hingga 30 detik untuk menghindari blokir
-      const randomDelay = Math.floor(Math.random() * (30 - 15 + 1)) + 15;
-      data.append('delay', randomDelay.toString());
+      data.append('delay', String(Math.floor(Math.random() * 16) + 15));
 
       fetch('/api/fonnte/send', {
         method: 'POST',
-        headers: {
-          'Authorization': token
-        },
-        body: data
-      })
-        .then(res => res.json())
-        .then(res => {
-          console.log("Fonnte Response:", res);
-        })
-        .catch(err => console.error('Fonnte fetch error:', err));
+        headers: { Authorization: token },
+        body: data,
+      }).catch((err) => console.error('Fonnte fetch error:', err));
     } catch (e) {
       console.error('Gagal menyiapkan kirim WA:', e);
     }
@@ -293,57 +480,59 @@ export default function PresensiSiswa() {
 
   const sendPushNotification = async (nipd, title, body) => {
     try {
-      const { data } = await supabase.from('user_push_tokens').select('expo_push_token').eq('nipd', nipd).maybeSingle();
-      if (data && data.expo_push_token) {
-        await fetch('https://exp.host/--/api/v2/push/send', {
-          method: 'POST',
-          headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            to: data.expo_push_token,
-            sound: 'default',
-            title: title,
-            body: body,
-            data: { route: '/dashboard' },
-          }),
-        });
-      }
+      const { data } = await supabase
+        .from('user_push_tokens')
+        .select('expo_push_token')
+        .eq('nipd', nipd)
+        .maybeSingle();
+      if (!data?.expo_push_token) return;
+      await fetch('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: data.expo_push_token,
+          sound: 'default',
+          title,
+          body,
+          data: { route: '/dashboard' },
+        }),
+      });
     } catch (e) {
       console.error('Gagal Push Notif:', e);
     }
   };
 
-  const bulanNamaList = [
-    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-  ];
+  const evaluateBolosStatus = (records) => {
+    const todayStr = getLocalDate();
+    const now = new Date();
+    const currentMinutes = now.getHours() * 60 + now.getMinutes();
+    const pulangMinutes = timeToMinutes(jamPulang);
 
-  // Helper rentang minggu (Senin - Sabtu)
-  const getWeekRangeByOffset = (offset = 0) => {
-    const today = new Date();
-    const dayOfWeek = today.getDay() || 7; // 1: Senin, ..., 7: Minggu
-    const monday = new Date(today);
-    monday.setDate(today.getDate() - dayOfWeek + 1 + (offset * 7));
-    const saturday = new Date(monday);
-    saturday.setDate(monday.getDate() + 5);
-
-    const startStr = getLocalDate(monday);
-    const endStr = getLocalDate(saturday);
-    return { monday, saturday, startStr, endStr };
+    return (records || []).map((d) => {
+      let evalStatus = d.status || '';
+      const isHadirOrTerlambat = /hadir|terlambat/i.test(evalStatus);
+      if (
+        d.waktu_masuk &&
+        !d.waktu_pulang &&
+        isHadirOrTerlambat &&
+        (d.tanggal < todayStr || (d.tanggal === todayStr && currentMinutes > pulangMinutes))
+      ) {
+        evalStatus = 'Bolos';
+      }
+      return { ...d, status: evalStatus };
+    });
   };
 
-  const formatWeekRangeLabel = (arg1, arg2) => {
-    let monday, saturday;
-    if (typeof arg1 === 'number') {
-      const range = getWeekRangeByOffset(arg1);
-      monday = range.monday;
-      saturday = range.saturday;
-    } else {
-      monday = arg1;
-      saturday = arg2;
-    }
-    if (!monday || !saturday) return '';
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-    return `${monday.getDate()} ${months[monday.getMonth()]} - ${saturday.getDate()} ${months[saturday.getMonth()]} ${saturday.getFullYear()}`;
+  const getRekapSemesterBounds = () => {
+    const isGanjil = rekapSemester === 'ganjil';
+    return {
+      semLabel: isGanjil ? 'Ganjil' : 'Genap',
+      taLabel: isGanjil
+        ? `${rekapTahunSemester}/${rekapTahunSemester + 1}`
+        : `${rekapTahunSemester - 1}/${rekapTahunSemester}`,
+      semStart: isGanjil ? `${rekapTahunSemester}-07-01` : `${rekapTahunSemester}-01-01`,
+      semEnd: isGanjil ? `${rekapTahunSemester}-12-31` : `${rekapTahunSemester}-06-30`,
+    };
   };
 
   const fetchRekapData = async () => {
@@ -356,176 +545,217 @@ export default function PresensiSiswa() {
         startDateStr = rekapTanggal;
         endDateStr = rekapTanggal;
       } else if (rekapFilterMode === 'mingguan') {
-        const { startStr, endStr } = getWeekRangeByOffset(rekapWeekOffset);
-        startDateStr = startStr;
-        endDateStr = endStr;
+        ({ startStr: startDateStr, endStr: endDateStr } = getWeekRangeByOffset(rekapWeekOffset));
       } else if (rekapFilterMode === 'bulanan') {
-        const firstDay = new Date(rekapTahun, rekapBulan - 1, 1);
-        const lastDay = new Date(rekapTahun, rekapBulan, 0);
-        startDateStr = getLocalDate(firstDay);
-        endDateStr = getLocalDate(lastDay);
-      } else if (rekapFilterMode === 'semester') {
-        const m = new Date().getMonth();
-        const y = new Date().getFullYear();
-        if (m >= 6) {
-          startDateStr = `${y}-07-01`;
-          endDateStr = `${y}-12-31`;
-        } else {
-          startDateStr = `${y}-01-01`;
-          endDateStr = `${y}-06-30`;
-        }
+        startDateStr = getLocalDate(new Date(rekapTahun, rekapBulan - 1, 1));
+        endDateStr = getLocalDate(new Date(rekapTahun, rekapBulan, 0));
+      } else {
+        ({ semStart: startDateStr, semEnd: endDateStr } = getRekapSemesterBounds());
       }
 
-      let query = supabase
-        .from('presensi_siswa')
-        .select('*')
-        .order('tanggal', { ascending: false })
-        .order('waktu_masuk', { ascending: false });
+      const [rawRows, { data: siswaData }] = await Promise.all([
+        fetchAllPresensiRange({ startDate: startDateStr, endDate: endDateStr }),
+        supabase.from('data_siswa').select('nipd, nama, kelas, wa_ortu'),
+      ]);
 
-      if (startDateStr && endDateStr) {
-        query = query.gte('tanggal', startDateStr).lte('tanggal', endDateStr);
-      }
-
-      const { data, error } = await query;
-      if (error) throw error;
-
-      // Ambil NIPD unik dari data rekap
-      const uniqueNipds = [...new Set((data || []).map(d => d.nipd).filter(Boolean))];
-
-      let siswaMap = {};
-      if (uniqueNipds.length > 0) {
-        const { data: siswaData } = await supabase
-          .from('data_siswa')
-          .select('nipd, nama, kelas, wa_ortu')
-          .in('nipd', uniqueNipds);
-
-        if (siswaData) {
-          siswaData.forEach(s => {
-            siswaMap[s.nipd] = { nama: s.nama, kelas: s.kelas, wa_ortu: s.wa_ortu };
-          });
-        }
-      }
-
-      const todayStr = getLocalDate();
-      const now = new Date();
-      const currentMinutes = now.getHours() * 60 + now.getMinutes();
-      const pulangMinutes = timeToMinutes(jamPulang);
-
-      const finalData = (data || []).map(d => {
-        let evalStatus = d.status || '';
-
-        // Logika Bolos: absen masuk ada tapi pulang tidak ada, dan sudah melewati jam pulang atau hari sebelumnya
-        if (d.waktu_masuk && !d.waktu_pulang) {
-          const isPastDate = d.tanggal < todayStr;
-          const isPastJamPulang = currentMinutes > pulangMinutes;
-
-          if (isPastDate || (d.tanggal === todayStr && isPastJamPulang)) {
-            evalStatus = 'Bolos';
-          }
-        }
-
-        return {
-          ...d,
-          status: evalStatus,
-          nama: siswaMap[d.nipd]?.nama || d.nama || 'Siswa Tidak Ditemukan',
-          kelas: siswaMap[d.nipd]?.kelas || d.kelas || '-',
-          wa_ortu: siswaMap[d.nipd]?.wa_ortu || ''
-        };
+      const siswaMap = {};
+      (siswaData || []).forEach((s) => {
+        siswaMap[s.nipd] = s;
       });
+
+      const finalData = evaluateBolosStatus(rawRows).map((d) => ({
+        ...d,
+        nama: siswaMap[d.nipd]?.nama || d.nama || 'Siswa Tidak Ditemukan',
+        kelas: siswaMap[d.nipd]?.kelas || d.kelas || '-',
+        wa_ortu: siswaMap[d.nipd]?.wa_ortu || '',
+      }));
 
       setRekapData(finalData);
-
-      let hadir = 0, dispensasi = 0, izin = 0, terlambat = 0, bolos = 0;
-      finalData.forEach(d => {
-        const st = d.status || '';
-        if (st.includes('Dispensasi')) dispensasi++;
-        else if (st.includes('Hadir')) hadir++;
-        else if (st.includes('Izin') || st.includes('Sakit')) izin++;
-        else if (st.includes('Terlambat')) terlambat++;
-        else if (st.includes('Bolos') || st === 'Alfa') bolos++;
-      });
-      setRekapStats({ hadir, dispensasi, izin, terlambat, bolos });
-
     } catch (e) {
       console.error(e);
       Swal.fire('Error', 'Gagal memuat data rekap.', 'error');
     } finally {
       setIsRekapLoading(false);
+      setHasLoadedRekap(true);
     }
   };
 
-  const displayRekapData = useMemo(() => {
-    return rekapData.filter(d => {
-      if (rekapFilterKelas && d.kelas !== rekapFilterKelas) return false;
-      if (rekapFilterStatus) {
-        if (rekapFilterStatus === 'Hadir' && !d.status.includes('Hadir')) return false;
-        if (rekapFilterStatus === 'Dispensasi' && !d.status.includes('Dispensasi')) return false;
-        if (rekapFilterStatus === 'Izin' && !(d.status.includes('Izin') || d.status.includes('Sakit'))) return false;
-        if (rekapFilterStatus === 'Terlambat' && !d.status.includes('Terlambat')) return false;
-        if (rekapFilterStatus === 'Bolos' && !(d.status.includes('Bolos') || d.status === 'Alfa')) return false;
+  const handleExportRekapExcel = async () => {
+    if (isExportingExcel) return;
+    setIsExportingExcel(true);
+    try {
+      let targetMonth = rekapBulan;
+      let targetYear = rekapTahun;
+
+      if (rekapFilterMode === 'harian') {
+        const d = new Date(`${rekapTanggal}T00:00:00`);
+        if (!Number.isNaN(d.getTime())) {
+          targetMonth = d.getMonth() + 1;
+          targetYear = d.getFullYear();
+        }
+      } else if (rekapFilterMode === 'mingguan') {
+        const { monday } = getWeekRangeByOffset(rekapWeekOffset);
+        targetMonth = monday.getMonth() + 1;
+        targetYear = monday.getFullYear();
+      } else if (rekapFilterMode === 'semester') {
+        targetMonth = rekapSemester === 'ganjil' ? 12 : 6;
+        targetYear = rekapTahunSemester;
       }
-      if (rekapSearch) {
-        const q = rekapSearch.toLowerCase();
-        const mNama = (d.nama || '').toLowerCase().includes(q);
-        const mNipd = (d.nipd || '').includes(q);
-        if (!mNama && !mNipd) return false;
+
+      let siswaQuery = supabase
+        .from('data_siswa')
+        .select('nipd, nama, kelas, jenis_kelamin')
+        .ilike('status_keaktifan', 'aktif')
+        .order('kelas')
+        .order('nama');
+      if (rekapFilterKelas) siswaQuery = siswaQuery.eq('kelas', rekapFilterKelas);
+
+      const { data: siswaListExport, error: siswaErr } = await siswaQuery;
+      if (siswaErr) throw siswaErr;
+
+      if (!siswaListExport || siswaListExport.length === 0) {
+        Swal.fire('Informasi', 'Tidak ada data siswa aktif untuk diekspor pada filter ini.', 'info');
+        return;
+      }
+
+      const scopedNipds = rekapFilterKelas
+        ? siswaListExport.map((s) => s.nipd).filter(Boolean)
+        : null;
+
+      let monthlyRecords = [];
+      let semesterRecords = [];
+      const { semLabel, taLabel, semStart, semEnd } = getRekapSemesterBounds();
+
+      if (rekapFilterMode === 'semester') {
+        const rawSem = await fetchAllPresensiRange({
+          startDate: semStart,
+          endDate: semEnd,
+          selectCols: 'id, nipd, tanggal, waktu_masuk, waktu_pulang, status',
+          nipds: scopedNipds,
+        });
+        semesterRecords = evaluateBolosStatus(rawSem);
+      } else {
+        const monthStart = getLocalDate(new Date(targetYear, targetMonth - 1, 1));
+        const monthEnd = getLocalDate(new Date(targetYear, targetMonth, 0));
+        const rawMonth = await fetchAllPresensiRange({
+          startDate: monthStart,
+          endDate: monthEnd,
+          selectCols: 'id, nipd, tanggal, waktu_masuk, waktu_pulang, status',
+          nipds: scopedNipds,
+        });
+        monthlyRecords = evaluateBolosStatus(rawMonth);
+      }
+
+      const { data: latestPengaturanHari } = await fetchPengaturanHariPresensi(supabase);
+      setPengaturanHari(latestPengaturanHari);
+
+      const fileName = exportRekapPresensiSiswaExcel({
+        mode: rekapFilterMode,
+        bulan1Based: targetMonth,
+        tahun: targetYear,
+        semesterLabel: semLabel,
+        tahunAjaran: taLabel,
+        tahunSemester: rekapTahunSemester,
+        kelasFilter: rekapFilterKelas,
+        siswaList: siswaListExport,
+        monthlyPresensiList: monthlyRecords,
+        semesterPresensiList: semesterRecords,
+        schoolName: dataLembaga?.nama_lembaga || 'SMP IT Hidayatul Mubtadi-ien',
+        pengaturanHari: latestPengaturanHari,
+      });
+
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: `Berhasil mengunduh ${fileName}`,
+        showConfirmButton: false,
+        timer: 2600,
+      });
+    } catch (err) {
+      console.error('Gagal ekspor Excel rekap presensi:', err);
+      Swal.fire('Gagal', `Tidak dapat membuat file Excel: ${err.message || err}`, 'error');
+    } finally {
+      setIsExportingExcel(false);
+    }
+  };
+
+  // Filter Kelas + Pencarian dulu -> KPI selalu sinkron dengan Kelas & Pencarian (tanpa terpengaruh klik filter Status)
+  const baseFilteredRekap = useMemo(() => {
+    const q = rekapSearch.trim().toLowerCase();
+    return rekapData.filter((d) => {
+      if (rekapFilterKelas && d.kelas !== rekapFilterKelas) return false;
+      if (q && !(d.nama || '').toLowerCase().includes(q) && !String(d.nipd || '').includes(q)) {
+        return false;
       }
       return true;
     });
-  }, [rekapData, rekapFilterKelas, rekapFilterStatus, rekapSearch]);
+  }, [rekapData, rekapFilterKelas, rekapSearch]);
 
-  // Fetch Data Peringatan Kedisiplinan Siswa
+  const rekapStats = useMemo(() => {
+    const counts = {
+      Hadir: 0,
+      Dispensasi: 0,
+      Terlambat: 0,
+      Sakit: 0,
+      Izin: 0,
+      Bolos: 0,
+      Alfa: 0,
+    };
+    baseFilteredRekap.forEach((d) => {
+      counts[classifyRekapStatus(d.status)] += 1;
+    });
+    return counts;
+  }, [baseFilteredRekap]);
+
+  const displayRekapData = useMemo(() => {
+    if (!rekapFilterStatus) return baseFilteredRekap;
+    return baseFilteredRekap.filter((d) => classifyRekapStatus(d.status) === rekapFilterStatus);
+  }, [baseFilteredRekap, rekapFilterStatus]);
+
+  const visibleRekapData = useMemo(
+    () => displayRekapData.slice(0, visibleRekapLimit),
+    [displayRekapData, visibleRekapLimit]
+  );
+
   const fetchPeringatanData = async () => {
     setIsPeringatanLoading(true);
     try {
       const todayObj = new Date();
       const todayStr = getLocalDate(todayObj);
 
-      // Rentang 7 Hari Terakhir (rolling 7 hari)
       const d7 = new Date(todayObj);
       d7.setDate(todayObj.getDate() - 6);
       const start7Str = getLocalDate(d7);
 
-      // Rentang 30 Hari Terakhir (rolling 30 hari)
       const d30 = new Date(todayObj);
       d30.setDate(todayObj.getDate() - 29);
       const start30Str = getLocalDate(d30);
 
-      // Periode Bulan terpilih
-      const firstDayMonth = new Date(peringatanTahun, peringatanBulan - 1, 1);
-      const lastDayMonth = new Date(peringatanTahun, peringatanBulan, 0);
-      const monthStartStr = getLocalDate(firstDayMonth);
-      const monthEndStr = getLocalDate(lastDayMonth);
+      const monthStartStr = getLocalDate(new Date(peringatanTahun, peringatanBulan - 1, 1));
+      const monthEndStr = getLocalDate(new Date(peringatanTahun, peringatanBulan, 0));
+      const { startStr: weekStartStr, endStr: weekEndStr } =
+        getWeekRangeByOffset(peringatanWeekOffset);
 
-      // Periode Minggu terpilih (Senin - Sabtu)
-      const { startStr: weekStartStr, endStr: weekEndStr } = getWeekRangeByOffset(peringatanWeekOffset);
+      const minDate = [start7Str, start30Str, weekStartStr, monthStartStr].sort()[0];
+      const maxDate = [todayStr, weekEndStr, monthEndStr].sort().at(-1);
 
-      // Ambil batas tanggal minimum dan maksimum agar mencakup rentang minggu, bulan, 7 hari & 30 hari
-      const allStarts = [start7Str, start30Str, weekStartStr, monthStartStr].sort();
-      const allEnds = [todayStr, weekEndStr, monthEndStr].sort();
-      const minDate = allStarts[0];
-      const maxDate = allEnds[allEnds.length - 1];
-
-      const { data: rawPresensi, error: errPresensi } = await supabase
-        .from('presensi_siswa')
-        .select('*')
-        .in('status', ['Terlambat', 'Bolos', 'Alfa', 'Hadir (Blm Pulang)'])
-        .gte('tanggal', minDate)
-        .lte('tanggal', maxDate)
-        .order('tanggal', { ascending: false });
-
-      if (errPresensi) throw errPresensi;
-
-      // Ambil data seluruh siswa aktif
-      const { data: siswaData, error: errSiswa } = await supabase
-        .from('data_siswa')
-        .select('nipd, nama, kelas, wa_ortu')
-        .ilike('status_keaktifan', 'aktif');
+      const [rawPresensi, { data: siswaData, error: errSiswa }] = await Promise.all([
+        fetchAllPresensiRange({
+          startDate: minDate,
+          endDate: maxDate,
+          statuses: ['Terlambat', 'Bolos', 'Alfa', 'Hadir (Blm Pulang)'],
+        }),
+        supabase
+          .from('data_siswa')
+          .select('nipd, nama, kelas, wa_ortu')
+          .ilike('status_keaktifan', 'aktif'),
+      ]);
 
       if (errSiswa) throw errSiswa;
 
       const siswaMap = {};
-      (siswaData || []).forEach(s => {
+      (siswaData || []).forEach((s) => {
         siswaMap[s.nipd] = s;
       });
 
@@ -533,27 +763,27 @@ export default function PresensiSiswa() {
       const currentMinutes = now.getHours() * 60 + now.getMinutes();
       const pulangMinutes = timeToMinutes(jamPulang);
 
-      const evaluasiList = (rawPresensi || []).map(d => {
-        let st = d.status;
-        if (st === 'Hadir (Blm Pulang)') {
-          const isPastDate = d.tanggal < todayStr;
-          const isPastJamPulang = currentMinutes > pulangMinutes;
-          if (isPastDate || (d.tanggal === todayStr && isPastJamPulang)) {
+      const evaluasiList = (rawPresensi || [])
+        .map((d) => {
+          let st = d.status;
+          if (
+            st === 'Hadir (Blm Pulang)' &&
+            (d.tanggal < todayStr || (d.tanggal === todayStr && currentMinutes > pulangMinutes))
+          ) {
             st = 'Bolos';
           }
-        }
-        return {
-          ...d,
-          status: st,
-          nama: siswaMap[d.nipd]?.nama || d.nama || 'Siswa',
-          kelas: siswaMap[d.nipd]?.kelas || d.kelas || '-',
-          wa_ortu: siswaMap[d.nipd]?.wa_ortu || ''
-        };
-      }).filter(d => ['Terlambat', 'Bolos', 'Alfa'].includes(d.status));
+          return {
+            ...d,
+            status: st,
+            nama: siswaMap[d.nipd]?.nama || d.nama || 'Siswa',
+            kelas: siswaMap[d.nipd]?.kelas || d.kelas || '-',
+            wa_ortu: siswaMap[d.nipd]?.wa_ortu || '',
+          };
+        })
+        .filter((d) => ['Terlambat', 'Bolos', 'Alfa'].includes(d.status));
 
-      // Grouping per siswa (NIPD)
       const violatorMap = {};
-      evaluasiList.forEach(p => {
+      evaluasiList.forEach((p) => {
         if (!violatorMap[p.nipd]) {
           violatorMap[p.nipd] = {
             nipd: p.nipd,
@@ -564,42 +794,25 @@ export default function PresensiSiswa() {
             violationsWeek: [],
             violations7Days: [],
             violations30Days: [],
-            allViolations: []
+            allViolations: [],
           };
         }
-
-        // Cek masuk dalam bulan terpilih
-        if (p.tanggal >= monthStartStr && p.tanggal <= monthEndStr) {
-          violatorMap[p.nipd].violationsMonth.push(p);
-        }
-
-        // Cek masuk dalam minggu kalender terpilih
-        if (p.tanggal >= weekStartStr && p.tanggal <= weekEndStr) {
-          violatorMap[p.nipd].violationsWeek.push(p);
-        }
-
-        // Cek masuk dalam 7 hari terakhir
-        if (p.tanggal >= start7Str && p.tanggal <= todayStr) {
-          violatorMap[p.nipd].violations7Days.push(p);
-        }
-
-        // Cek masuk dalam 30 hari terakhir
-        if (p.tanggal >= start30Str && p.tanggal <= todayStr) {
-          violatorMap[p.nipd].violations30Days.push(p);
-        }
-
-        violatorMap[p.nipd].allViolations.push(p);
+        const entry = violatorMap[p.nipd];
+        if (p.tanggal >= monthStartStr && p.tanggal <= monthEndStr) entry.violationsMonth.push(p);
+        if (p.tanggal >= weekStartStr && p.tanggal <= weekEndStr) entry.violationsWeek.push(p);
+        if (p.tanggal >= start7Str && p.tanggal <= todayStr) entry.violations7Days.push(p);
+        if (p.tanggal >= start30Str && p.tanggal <= todayStr) entry.violations30Days.push(p);
+        entry.allViolations.push(p);
       });
 
-      // Filter siswa yang melanggar ambang batas
-      let result = [];
+      const result = [];
       let mCount = 0;
       let bCount = 0;
       let count7DaysTotal = 0;
       let count30DaysTotal = 0;
       let totalKasus = 0;
 
-      Object.values(violatorMap).forEach(v => {
+      Object.values(violatorMap).forEach((v) => {
         const countMinggu = v.violationsWeek.length;
         const countBulan = v.violationsMonth.length;
         const count7Days = v.violations7Days.length;
@@ -610,56 +823,51 @@ export default function PresensiSiswa() {
         const is7Days = count7Days >= 3;
         const is30Days = count30Days >= 6;
 
-        if (isMingguan) mCount++;
-        if (isBulanan) bCount++;
-        if (is7Days) count7DaysTotal++;
-        if (is30Days) count30DaysTotal++;
+        if (isMingguan) mCount += 1;
+        if (isBulanan) bCount += 1;
+        if (is7Days) count7DaysTotal += 1;
+        if (is30Days) count30DaysTotal += 1;
 
-        if (isMingguan || isBulanan || is7Days || is30Days) {
-          const candidateLists = [v.violations30Days, v.violationsMonth, v.violations7Days, v.violationsWeek];
-          candidateLists.sort((a, b) => b.length - a.length);
-          const vList = candidateLists[0] || v.allViolations;
+        if (!(isMingguan || isBulanan || is7Days || is30Days)) return;
 
-          const jmlTerlambat = vList.filter(x => x.status === 'Terlambat').length;
-          const jmlBolos = vList.filter(x => x.status === 'Bolos').length;
-          const jmlAlfa = vList.filter(x => x.status === 'Alfa').length;
-          totalKasus += vList.length;
+        const vList =
+          [v.violations30Days, v.violationsMonth, v.violations7Days, v.violationsWeek].sort(
+            (a, b) => b.length - a.length
+          )[0] || v.allViolations;
 
-          let levelPeringatan = '';
-          if (isBulanan || is30Days) {
-            levelPeringatan = 'Peringatan Bulanan (≥6x)';
-          } else if (isMingguan || is7Days) {
-            levelPeringatan = 'Peringatan Mingguan (≥3x)';
-          } else {
-            levelPeringatan = 'Peringatan Kedisiplinan';
-          }
+        const jmlTerlambat = vList.filter((x) => x.status === 'Terlambat').length;
+        const jmlBolos = vList.filter((x) => x.status === 'Bolos').length;
+        const jmlAlfa = vList.filter((x) => x.status === 'Alfa').length;
+        totalKasus += vList.length;
 
-          result.push({
-            nipd: v.nipd,
-            nama: v.nama,
-            kelas: v.kelas,
-            wa_ortu: v.wa_ortu,
-            countMinggu,
-            countBulan,
-            count7Days,
-            count30Days,
-            isMingguan,
-            isBulanan,
-            is7Days,
-            is30Days,
-            levelPeringatan,
-            jmlTerlambat,
-            jmlBolos,
-            jmlAlfa,
-            totalPelanggaran: Math.max(countBulan, countMinggu, count7Days, count30Days),
-            violationsList: v.allViolations
-          });
-        }
+        const levelPeringatan =
+          isBulanan || is30Days
+            ? 'Peringatan Bulanan (≥6x)'
+            : 'Peringatan Mingguan (≥3x)';
+
+        result.push({
+          nipd: v.nipd,
+          nama: v.nama,
+          kelas: v.kelas,
+          wa_ortu: v.wa_ortu,
+          countMinggu,
+          countBulan,
+          count7Days,
+          count30Days,
+          isMingguan,
+          isBulanan,
+          is7Days,
+          is30Days,
+          levelPeringatan,
+          jmlTerlambat,
+          jmlBolos,
+          jmlAlfa,
+          totalPelanggaran: Math.max(countBulan, countMinggu, count7Days, count30Days),
+          violationsList: v.allViolations,
+        });
       });
 
-      // Sort pelanggaran terbanyak ke terendah
       result.sort((a, b) => b.totalPelanggaran - a.totalPelanggaran);
-
       setPeringatanList(result);
       setWarningSummary({
         totalSiswa: result.length,
@@ -667,47 +875,49 @@ export default function PresensiSiswa() {
         count30Days: count30DaysTotal,
         mingguanCount: mCount,
         bulananCount: bCount,
-        totalKasus
+        totalKasus,
       });
-
     } catch (e) {
       console.error('Gagal fetch data peringatan:', e);
       Swal.fire('Error', 'Gagal memuat data peringatan kedisiplinan.', 'error');
     } finally {
       setIsPeringatanLoading(false);
+      setHasLoadedPeringatan(true);
     }
   };
 
   const displayPeringatanList = useMemo(() => {
-    return peringatanList.filter(item => {
-      // Filter Mode Peringatan
+    const q = peringatanSearch.toLowerCase();
+    return peringatanList.filter((item) => {
       if (peringatanFilterMode === '7_hari' && !item.is7Days) return false;
       if (peringatanFilterMode === '30_hari' && !item.is30Days) return false;
       if (peringatanFilterMode === 'mingguan' && !item.isMingguan) return false;
       if (peringatanFilterMode === 'bulanan' && !item.isBulanan) return false;
-
-      // Filter Kelas
       if (peringatanFilterKelas && item.kelas !== peringatanFilterKelas) return false;
-
-      // Filter Kategori Pelanggaran
-      if (peringatanFilterKategori === 'bolos_alfa' && (item.jmlBolos + item.jmlAlfa) === 0) return false;
-      if (peringatanFilterKategori === 'terlambat' && item.jmlTerlambat === 0) return false;
-
-      // Filter Search
-      if (peringatanSearch) {
-        const q = peringatanSearch.toLowerCase();
-        const mNama = (item.nama || '').toLowerCase().includes(q);
-        const mNipd = (item.nipd || '').includes(q);
-        if (!mNama && !mNipd) return false;
+      if (peringatanFilterKategori === 'bolos_alfa' && item.jmlBolos + item.jmlAlfa === 0) {
+        return false;
       }
-
+      if (peringatanFilterKategori === 'terlambat' && item.jmlTerlambat === 0) return false;
+      if (q && !(item.nama || '').toLowerCase().includes(q) && !(item.nipd || '').includes(q)) {
+        return false;
+      }
       return true;
     });
-  }, [peringatanList, peringatanFilterMode, peringatanFilterKelas, peringatanFilterKategori, peringatanSearch]);
+  }, [
+    peringatanList,
+    peringatanFilterMode,
+    peringatanFilterKelas,
+    peringatanFilterKategori,
+    peringatanSearch,
+  ]);
 
   const handleSendWaPeringatan = async (item) => {
     if (!item.wa_ortu) {
-      Swal.fire('Informasi', `Nomor WhatsApp orang tua ${item.nama} belum terdaftar di Data Siswa.`, 'info');
+      Swal.fire(
+        'Informasi',
+        `Nomor WhatsApp orang tua ${item.nama} belum terdaftar di Data Siswa.`,
+        'info'
+      );
       return;
     }
 
@@ -718,119 +928,129 @@ export default function PresensiSiswa() {
       showCancelButton: true,
       confirmButtonText: 'Kirim Sekarang',
       cancelButtonText: 'Batal',
-      confirmButtonColor: '#2a2c87'
+      confirmButtonColor: '#1E257F',
     });
+    if (!confirm.isConfirmed) return;
 
-    if (confirm.isConfirmed) {
-      setIsSendingWa(true);
-      try {
-        const uniqueId = Math.random().toString(36).substring(2, 8).toUpperCase();
-        const namaSekolah = (dataLembaga.nama_lembaga || 'SMP IT HIDAYATUL MUBTADI-IEN').toUpperCase();
-        const pesan = `*SURAT PERINGATAN KEDISIPLINAN SISWA*\n*${namaSekolah}*\n\nYth. Bapak/Ibu Wali Murid dari:\nNama: *${item.nama}*\nKelas: *${item.kelas}*\n\nDengan ini kami memberitahukan bahwa ananda telah tercatat melanggar kedisiplinan presensi sekolah sebanyak *${item.totalPelanggaran} kali*:\n- Terlambat: ${item.jmlTerlambat}x\n- Bolos: ${item.jmlBolos}x\n- Alfa: ${item.jmlAlfa}x\n\nKategori Peringatan: *${item.levelPeringatan}*\n\nMohon kerja sama Bapak/Ibu untuk membimbing dan mengingatkan ananda agar dapat hadir tertib dan tepat waktu di sekolah.\n\nTerima kasih.\n_Ref: ${uniqueId}_`;
+    setIsSendingWa(true);
+    try {
+      const uniqueId = Math.random().toString(36).substring(2, 8).toUpperCase();
+      const namaSekolah = (dataLembaga.nama_lembaga || 'SMP IT HIDAYATUL MUBTADI-IEN').toUpperCase();
+      const pesan = `*SURAT PERINGATAN KEDISIPLINAN SISWA*\n*${namaSekolah}*\n\nYth. Bapak/Ibu Wali Murid dari:\nNama: *${item.nama}*\nKelas: *${item.kelas}*\n\nDengan ini kami memberitahukan bahwa ananda telah tercatat melanggar kedisiplinan presensi sekolah sebanyak *${item.totalPelanggaran} kali*:\n- Terlambat: ${item.jmlTerlambat}x\n- Bolos: ${item.jmlBolos}x\n- Alfa: ${item.jmlAlfa}x\n\nKategori Peringatan: *${item.levelPeringatan}*\n\nMohon kerja sama Bapak/Ibu untuk membimbing dan mengingatkan ananda agar dapat hadir tertib dan tepat waktu di sekolah.\n\nTerima kasih.\n_Ref: ${uniqueId}_`;
 
-        const token = import.meta.env.VITE_FONNTE_TOKEN;
-        if (token) {
-          let noWa = (item.wa_ortu || '').toString().replace(/\D/g, '');
-          if (noWa.startsWith('0')) noWa = '62' + noWa.substring(1);
-          const data = new URLSearchParams();
-          data.append('target', noWa);
-          data.append('message', pesan);
-          await fetch('/api/fonnte/send', {
-            method: 'POST',
-            headers: { 'Authorization': token },
-            body: data
-          });
-        }
-        Swal.fire('Terkirim!', `Pesan peringatan berhasil dikirimkan ke orang tua ${item.nama}.`, 'success');
-      } catch (err) {
-        console.error(err);
-        Swal.fire('Error', 'Gagal mengirim pesan WhatsApp.', 'error');
-      } finally {
-        setIsSendingWa(false);
+      const token = import.meta.env.VITE_FONNTE_TOKEN;
+      if (token) {
+        let noWa = (item.wa_ortu || '').toString().replace(/\D/g, '');
+        if (noWa.startsWith('0')) noWa = '62' + noWa.substring(1);
+        const data = new URLSearchParams();
+        data.append('target', noWa);
+        data.append('message', pesan);
+        await fetch('/api/fonnte/send', {
+          method: 'POST',
+          headers: { Authorization: token },
+          body: data,
+        });
       }
+      Swal.fire(
+        'Terkirim!',
+        `Pesan peringatan berhasil dikirimkan ke orang tua ${item.nama}.`,
+        'success'
+      );
+    } catch (err) {
+      console.error(err);
+      Swal.fire('Error', 'Gagal mengirim pesan WhatsApp.', 'error');
+    } finally {
+      setIsSendingWa(false);
     }
   };
 
   const fetchSiswaData = async () => {
     setIsManualLoading(true);
     try {
-      // Fetch Siswa
-      const { data: dataSiswa, error: errSiswa } = await supabase
-        .from('data_siswa')
-        .select('id, nipd, nama, kelas, status_keaktifan, wa_ortu')
-        .ilike('status_keaktifan', 'aktif')
-        .order('nama');
+      const [{ data: dataSiswa, error: errSiswa }, { data: dataAbsen, error: errAbsen }, { data: dataKelas, error: errKelas }] =
+        await Promise.all([
+          supabase
+            .from('data_siswa')
+            .select('id, nipd, nama, kelas, status_keaktifan, wa_ortu')
+            .ilike('status_keaktifan', 'aktif')
+            .order('nama'),
+          supabase.from('presensi_siswa').select('nipd').eq('tanggal', tanggal),
+          supabase.from('data_kelas').select('nama_kelas').order('nama_kelas'),
+        ]);
 
       if (errSiswa) throw errSiswa;
-
-      // Fetch Presensi Hari Ini
-      const { data: dataAbsen, error: errAbsen } = await supabase
-        .from('presensi_siswa')
-        .select('nipd')
-        .eq('tanggal', tanggal);
-
       if (errAbsen) throw errAbsen;
 
-      // Filter: Hanya siswa yang BELUM ada di tabel presensi_siswa pada tanggal ini
-      const absenNipds = (dataAbsen || []).map(a => a.nipd);
-      const siswaBelumAbsen = (dataSiswa || []).filter(s => !absenNipds.includes(s.nipd));
-
-      setSiswaList(siswaBelumAbsen);
-
-      // Fetch Kelas dari Supabase
-      const { data: dataKelas, error: errKelas } = await supabase
-        .from('data_kelas')
-        .select('nama_kelas')
-        .order('nama_kelas');
+      const absenSet = new Set((dataAbsen || []).map((a) => a.nipd));
+      setSiswaList((dataSiswa || []).filter((s) => !absenSet.has(s.nipd)));
 
       if (!errKelas && dataKelas) {
-        setAvailableKelas(dataKelas.map(k => k.nama_kelas));
+        setAvailableKelas(dataKelas.map((k) => k.nama_kelas));
       } else if (dataSiswa) {
-        // Fallback jika gagal fetch kelas
-        setAvailableKelas([...new Set(dataSiswa.map(s => s.kelas).filter(Boolean))].sort());
+        setAvailableKelas([...new Set(dataSiswa.map((s) => s.kelas).filter(Boolean))].sort());
       }
     } catch (e) {
       console.error(e);
       Swal.fire('Error', 'Gagal memuat data siswa/kelas.', 'error');
     } finally {
       setIsManualLoading(false);
+      setHasLoadedManual(true);
     }
   };
 
-  // Fungsi helper Tahun Ajaran & Semester
   const getTahunAjaranSemester = () => {
-    const d = new Date(tanggal);
+    const d = new Date(`${tanggal}T00:00:00`);
     const m = d.getMonth() + 1;
     const y = d.getFullYear();
-    const semester = m >= 7 ? 'Ganjil' : 'Genap';
-    const tahun_ajaran = m >= 7 ? `${y}/${y + 1}` : `${y - 1}/${y}`;
-    return { tahun_ajaran, semester };
+    return {
+      semester: m >= 7 ? 'Ganjil' : 'Genap',
+      tahun_ajaran: m >= 7 ? `${y}/${y + 1}` : `${y - 1}/${y}`,
+    };
   };
 
-  const filteredSiswa = manualKelas ? siswaList.filter(s => {
-    if (!s.kelas) return false;
-    return String(s.kelas).trim().toLowerCase() === String(manualKelas).trim().toLowerCase();
-  }) : [];
+  const filteredSiswa = useMemo(() => {
+    if (!manualKelas) return [];
+    const target = String(manualKelas).trim().toLowerCase();
+    const q = manualSearch.trim().toLowerCase();
+    return siswaList.filter((s) => {
+      if (!s.kelas || String(s.kelas).trim().toLowerCase() !== target) return false;
+      if (q && !(s.nama || '').toLowerCase().includes(q) && !(s.nipd || '').includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [siswaList, manualKelas, manualSearch]);
 
   const toggleSiswaSelection = (nipd) => {
-    setSelectedSiswaIds(prev =>
-      prev.includes(nipd) ? prev.filter(id => id !== nipd) : [...prev, nipd]
+    setSelectedSiswaIds((prev) =>
+      prev.includes(nipd) ? prev.filter((id) => id !== nipd) : [...prev, nipd]
     );
   };
 
   const handleSelectAll = () => {
-    if (selectedSiswaIds.length === filteredSiswa.length && filteredSiswa.length > 0) {
-      setSelectedSiswaIds([]);
-    } else {
-      setSelectedSiswaIds(filteredSiswa.map(s => s.nipd));
-    }
+    const visibleNipds = filteredSiswa.map((s) => s.nipd);
+    const allSelected =
+      visibleNipds.length > 0 && visibleNipds.every((id) => selectedSiswaIds.includes(id));
+    setSelectedSiswaIds((prev) =>
+      allSelected ? prev.filter((id) => !visibleNipds.includes(id)) : [...new Set([...prev, ...visibleNipds])]
+    );
   };
 
-  const submitBulkManual = async () => {
+  const submitBulkManual = async (e) => {
+    e?.preventDefault?.();
     if (isProcessingRef.current) return;
-
+    if (holidayInfo.isLibur) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Hari Libur — Presensi Ditutup',
+        text: `Tanggal ${tanggal} tercatat sebagai hari libur (${holidayInfo.alasan}). Input presensi manual dinonaktifkan.`,
+        confirmButtonColor: '#1E257F',
+      });
+      return;
+    }
     if (selectedSiswaIds.length === 0) {
-      return Swal.fire('Peringatan', 'Belum ada siswa yang dipilih!', 'warning');
+      Swal.fire('Peringatan', 'Belum ada siswa yang dipilih!', 'warning');
+      return;
     }
 
     isProcessingRef.current = true;
@@ -838,182 +1058,170 @@ export default function PresensiSiswa() {
     try {
       const { tahun_ajaran, semester } = getTahunAjaranSemester();
       const now = new Date();
-      const jamSekarang = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+      const jamSekarang = `${String(now.getHours()).padStart(2, '0')}:${String(
+        now.getMinutes()
+      ).padStart(2, '0')}`;
 
-      const selectedSiswaList = filteredSiswa.filter(s => selectedSiswaIds.includes(s.nipd));
-
-      const payloadArray = selectedSiswaList.map(siswa => ({
+      const selectedList = siswaList.filter((s) => selectedSiswaIds.includes(s.nipd));
+      const payloadArray = selectedList.map((siswa) => ({
         nipd: siswa.nipd,
         nama: siswa.nama,
         kelas: siswa.kelas,
-        tanggal: tanggal,
-        waktu_masuk: jamSekarang,
+        tanggal,
+        waktu_masuk: null,
+        waktu_pulang: null,
         status: manualStatus,
         alasan: manualAlasan || '-',
         tahun_ajaran,
-        semester
+        semester,
       }));
 
-      // Lakukan pengecekan apakah mereka sudah ada absensinya hari ini
-      // Hapus data lama (jika ada) untuk siswa dan tanggal yang sama agar tidak bentrok
-      const nipdList = payloadArray.map(p => p.nipd);
-      await supabase.from('presensi_siswa').delete().in('nipd', nipdList).eq('tanggal', tanggal);
-
-      // Insert data presensi baru
-      const { error } = await supabase
+      await supabase
         .from('presensi_siswa')
-        .insert(payloadArray);
+        .delete()
+        .in('nipd', payloadArray.map((p) => p.nipd))
+        .eq('tanggal', tanggal);
 
+      const { error } = await supabase.from('presensi_siswa').insert(payloadArray);
       if (error) throw error;
 
-      Swal.fire('Berhasil!', `Presensi ${manualStatus} untuk ${payloadArray.length} siswa berhasil disimpan.`, 'success');
+      Swal.fire(
+        'Berhasil!',
+        `Presensi ${manualStatus} untuk ${payloadArray.length} siswa berhasil disimpan.`,
+        'success'
+      );
 
-      // Kirim Notifikasi WA ke masing-masing siswa yang dipilih secara background dengan JEDA (Anti-Spam)
       let currentDelayMs = 0;
-      selectedSiswaList.forEach((siswa, index) => {
-        // Tambahkan delay acak antara 15000ms hingga 30000ms untuk tiap pengiriman berikutnya
-        const randomMs = Math.floor(Math.random() * (30000 - 15000 + 1)) + 15000;
-        currentDelayMs += (index === 0 ? 0 : randomMs);
-
+      selectedList.forEach((siswa, index) => {
+        currentDelayMs += index === 0 ? 0 : Math.floor(Math.random() * 15001) + 15000;
         setTimeout(() => {
           sendWhatsAppNotification(siswa.nama, siswa.kelas, siswa.wa_ortu, manualStatus, jamSekarang);
-          sendPushNotification(siswa.nipd, `Presensi ${manualStatus}`, `Ananda ${siswa.nama} telah dicatat dengan status: ${manualStatus}.`);
+          sendPushNotification(
+            siswa.nipd,
+            `Presensi ${manualStatus}`,
+            `Ananda ${siswa.nama} telah dicatat dengan status: ${manualStatus}.`
+          );
         }, currentDelayMs);
       });
 
-      // Reset form selection
       setSelectedSiswaIds([]);
       setManualAlasan('');
-
-      // Refresh list agar yang barusan disubmit hilang dari layar
       fetchSiswaData();
-    } catch (e) {
-      console.error(e);
-      const errorMsg = e.message || (typeof e === 'string' ? e : JSON.stringify(e));
-      Swal.fire('Error', `Gagal memproses presensi: ${errorMsg}`, 'error');
+    } catch (err) {
+      console.error(err);
+      Swal.fire('Error', `Gagal memproses presensi: ${err.message || err}`, 'error');
     } finally {
       setIsProcessing(false);
       isProcessingRef.current = false;
     }
   };
 
-  const SECRET_KEY = import.meta.env.VITE_KARTU_SISWA_SECRET || "KARTU_SISWA_SECRET";
-
-  const timeToMinutes = (timeStr) => {
-    if (!timeStr) return 0;
-    const parts = timeStr.split(':');
-    return (parseInt(parts[0]) * 60) + parseInt(parts[1]);
-  };
+  const SECRET_KEY = import.meta.env.VITE_KARTU_SISWA_SECRET || 'KARTU_SISWA_SECRET';
 
   const changeTipeHari = (tipe) => {
     setTipeHari(tipe);
-    const selected = masterOpsi.find(o => o.id.toString() === tipe.toString() || o.tipe_hari === tipe);
+    const selected = masterOpsi.find(
+      (o) => o.id.toString() === tipe.toString() || o.tipe_hari === tipe
+    );
     if (selected) {
+      const basePulang = (selected.jam_pulang || '13:00').substring(0, 5);
       setJamMasuk((selected.jam_masuk || '07:00').substring(0, 5));
-      setJamPulang((selected.jam_pulang || '13:00').substring(0, 5));
-    } else {
-      if (tipe === 'reguler') {
-        setJamMasuk('07:00');
-        setJamPulang('13:00');
-      } else if (tipe === 'ramadhan') {
-        setJamMasuk('07:30');
-        setJamPulang('11:30');
-      } else if (tipe === 'spesial') {
-        setJamMasuk('08:00');
-        setJamPulang('11:00');
-      }
+      setBaseJamPulang(basePulang);
+      setJamPulang(getJamPulangEfektif(tanggal, basePulang, pengaturanHari));
+      return;
+    }
+    const preset = TIPE_DEFAULTS[tipe];
+    if (preset) {
+      setJamMasuk(preset.masuk);
+      setBaseJamPulang(preset.pulang);
+      setJamPulang(getJamPulangEfektif(tanggal, preset.pulang, pengaturanHari));
     }
   };
 
   const processScanResult = async (decodedText) => {
     if (isProcessingRef.current) return;
+    if (holidayInfo.isLibur) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Hari Libur — Presensi Ditutup',
+        text: `Tanggal ${tanggal} tercatat sebagai hari libur (${holidayInfo.alasan}). Pemindaian QR dinonaktifkan.`,
+        confirmButtonColor: '#1E257F',
+      });
+      return;
+    }
     isProcessingRef.current = true;
     setIsProcessing(true);
 
     let nipd = '';
     try {
-      const bytes = CryptoJS.AES.decrypt(decodedText, SECRET_KEY);
-      nipd = bytes.toString(CryptoJS.enc.Utf8).trim();
-
-      if (!nipd) {
-        throw new Error('Hasil dekripsi kosong');
-      }
+      nipd = CryptoJS.AES.decrypt(decodedText, SECRET_KEY).toString(CryptoJS.enc.Utf8).trim();
+      if (!nipd) throw new Error('Hasil dekripsi kosong');
     } catch (e) {
-      console.error("Gagal mendeskripsi QR:", e);
+      console.error('Gagal mendeskripsi QR:', e);
       Swal.fire({
         icon: 'error',
         title: 'Tidak Valid',
         text: 'QR Code tidak dikenali atau bukan format resmi.',
         timer: 2000,
-        showConfirmButton: false
+        showConfirmButton: false,
       });
-
-      // Delay to avoid spam
-      setTimeout(() => setIsProcessing(false), 3000);
+      setTimeout(() => {
+        isProcessingRef.current = false;
+        setIsProcessing(false);
+      }, 3000);
       return;
     }
 
     try {
-      // 1. Cari data siswa berdasarkan NIPD
       const { data: dataSiswa, error: errSiswa } = await supabase
         .from('data_siswa')
         .select('nipd, nama, kelas, wa_ortu')
         .eq('nipd', nipd)
         .maybeSingle();
-
       if (errSiswa) throw errSiswa;
+
       if (!dataSiswa) {
         Swal.fire({
           icon: 'warning',
           title: 'Tidak Ditemukan',
           text: `Siswa dengan NIPD ${nipd} tidak ditemukan.`,
           timer: 2000,
-          showConfirmButton: false
+          showConfirmButton: false,
         });
-        setIsProcessing(false);
         return;
       }
 
-      // 2. Cek apakah sudah absen masuk/pulang hari ini
-      const { data: existingDataList, error: errCheck } = await supabase
+      const { data: existingList, error: errCheck } = await supabase
         .from('presensi_siswa')
         .select('*')
         .eq('nipd', nipd)
         .eq('tanggal', tanggal)
         .order('created_at', { ascending: false })
         .limit(1);
-
       if (errCheck) throw errCheck;
 
-      const existingData = existingDataList && existingDataList.length > 0 ? existingDataList[0] : null;
-
+      const existingData = existingList?.[0] || null;
       const now = new Date();
-      const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-
+      const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(
+        now.getMinutes()
+      ).padStart(2, '0')}`;
       const jM = timeToMinutes(jamMasuk);
       const jP = timeToMinutes(jamPulang);
 
       if (!existingData) {
-        // Belum absen masuk
-        let actStatus = 'Hadir (Blm Pulang)';
-        if (timeToMinutes(currentTime) > jM) {
-          actStatus = 'Terlambat';
-        }
-
+        const actStatus = timeToMinutes(currentTime) > jM ? 'Terlambat' : 'Hadir (Blm Pulang)';
         const { tahun_ajaran, semester } = getTahunAjaranSemester();
-
-        const payload = {
+        const { error: errInsert } = await supabase.from('presensi_siswa').insert({
           nipd: dataSiswa.nipd,
           nama: dataSiswa.nama,
           kelas: dataSiswa.kelas,
-          tanggal: tanggal,
+          tanggal,
           waktu_masuk: currentTime,
           status: actStatus,
           alasan: '-',
           tahun_ajaran,
-          semester
-        };
-        const { error: errInsert } = await supabase.from('presensi_siswa').insert(payload);
+          semester,
+        });
         if (errInsert) throw errInsert;
 
         Swal.fire({
@@ -1021,83 +1229,105 @@ export default function PresensiSiswa() {
           title: 'TAP MASUK BERHASIL',
           html: `<b class="text-xl">${dataSiswa.nama}</b><br><span class="text-primary font-bold">Waktu: ${currentTime}</span>`,
           timer: 2000,
-          showConfirmButton: false
+          showConfirmButton: false,
         });
 
-        // Kirim Notifikasi WA Masuk/Terlambat
         sendWhatsAppNotification(dataSiswa.nama, dataSiswa.kelas, dataSiswa.wa_ortu, actStatus, currentTime);
-        sendPushNotification(dataSiswa.nipd, 'Tap Masuk Berhasil', `Ananda ${dataSiswa.nama} telah melakukan tap masuk pada ${currentTime} dengan status: ${actStatus}.`);
-
-      } else {
-        // Sudah ada data presensi hari ini
-        if (existingData.status.includes('Izin') || existingData.status.includes('Sakit') || existingData.status.includes('Dispensasi')) {
-          Swal.fire({ toast: true, position: 'top', icon: 'info', title: 'Siswa Berstatus Izin/Sakit!', showConfirmButton: false, timer: 2000 });
-          return;
-        }
-
-        if (existingData.waktu_masuk && existingData.waktu_pulang) {
-          Swal.fire({ toast: true, position: 'top', icon: 'info', title: 'Sudah Absen Pulang!', showConfirmButton: false, timer: 2000 });
-          return;
-        }
-
-        if (existingData.waktu_masuk) {
-          const diffMins = timeToMinutes(currentTime) - timeToMinutes(existingData.waktu_masuk);
-          if (diffMins < 5) {
-            Swal.fire({ toast: true, position: 'top', icon: 'warning', title: 'Tap Terlalu Cepat!', showConfirmButton: false, timer: 2000 });
-            return;
-          }
-
-          if (timeToMinutes(currentTime) < timeToMinutes('10:00')) {
-            Swal.fire({ toast: true, position: 'top', icon: 'info', title: `Sudah Tap Masuk (${existingData.waktu_masuk}). Belum jam pulang!`, showConfirmButton: false, timer: 3000 });
-            return;
-          }
-
-          // Absen pulang
-          let actStatus = 'Hadir';
-          const wMasuk = existingData.waktu_masuk;
-
-          if (timeToMinutes(wMasuk) > jM) {
-            actStatus = 'Terlambat';
-          } else if (timeToMinutes(currentTime) < jP) {
-            actStatus = 'Bolos';
-          }
-
-          const payload = {
-            waktu_pulang: currentTime,
-            status: actStatus
-          };
-          const { error: errUpdate } = await supabase
-            .from('presensi_siswa')
-            .update(payload)
-            .eq('id', existingData.id);
-
-          if (errUpdate) throw errUpdate;
-
-          Swal.fire({
-            icon: 'success',
-            title: 'TAP PULANG BERHASIL',
-            html: `<b class="text-xl">${dataSiswa.nama}</b><br><span class="text-primary font-bold">Waktu: ${currentTime}</span>`,
-            timer: 2000,
-            showConfirmButton: false
-          });
-
-          // Kirim Notifikasi WA Pulang/Bolos
-          sendWhatsAppNotification(dataSiswa.nama, dataSiswa.kelas, dataSiswa.wa_ortu, actStatus, currentTime);
-          sendPushNotification(dataSiswa.nipd, 'Tap Pulang Berhasil', `Ananda ${dataSiswa.nama} telah melakukan tap pulang pada ${currentTime}.`);
-        }
+        sendPushNotification(
+          dataSiswa.nipd,
+          'Tap Masuk Berhasil',
+          `Ananda ${dataSiswa.nama} telah melakukan tap masuk pada ${currentTime} dengan status: ${actStatus}.`
+        );
+        return;
       }
+
+      if (/Izin|Sakit|Dispensasi/.test(existingData.status || '')) {
+        Swal.fire({
+          toast: true,
+          position: 'top',
+          icon: 'info',
+          title: 'Siswa Berstatus Izin/Sakit!',
+          showConfirmButton: false,
+          timer: 2000,
+        });
+        return;
+      }
+
+      if (existingData.waktu_masuk && existingData.waktu_pulang) {
+        Swal.fire({
+          toast: true,
+          position: 'top',
+          icon: 'info',
+          title: 'Sudah Absen Pulang!',
+          showConfirmButton: false,
+          timer: 2000,
+        });
+        return;
+      }
+
+      if (!existingData.waktu_masuk) return;
+
+      if (timeToMinutes(currentTime) - timeToMinutes(existingData.waktu_masuk) < 5) {
+        Swal.fire({
+          toast: true,
+          position: 'top',
+          icon: 'warning',
+          title: 'Tap Terlalu Cepat!',
+          showConfirmButton: false,
+          timer: 2000,
+        });
+        return;
+      }
+
+      if (timeToMinutes(currentTime) < timeToMinutes('10:00')) {
+        Swal.fire({
+          toast: true,
+          position: 'top',
+          icon: 'info',
+          title: `Sudah Tap Masuk (${existingData.waktu_masuk}). Belum jam pulang!`,
+          showConfirmButton: false,
+          timer: 3000,
+        });
+        return;
+      }
+
+      const actStatus =
+        timeToMinutes(existingData.waktu_masuk) > jM
+          ? 'Terlambat'
+          : timeToMinutes(currentTime) < jP
+            ? 'Bolos'
+            : 'Hadir';
+
+      const { error: errUpdate } = await supabase
+        .from('presensi_siswa')
+        .update({ waktu_pulang: currentTime, status: actStatus })
+        .eq('id', existingData.id);
+      if (errUpdate) throw errUpdate;
+
+      Swal.fire({
+        icon: 'success',
+        title: 'TAP PULANG BERHASIL',
+        html: `<b class="text-xl">${dataSiswa.nama}</b><br><span class="text-primary font-bold">Waktu: ${currentTime}</span>`,
+        timer: 2000,
+        showConfirmButton: false,
+      });
+
+      sendWhatsAppNotification(dataSiswa.nama, dataSiswa.kelas, dataSiswa.wa_ortu, actStatus, currentTime);
+      sendPushNotification(
+        dataSiswa.nipd,
+        'Tap Pulang Berhasil',
+        `Ananda ${dataSiswa.nama} telah melakukan tap pulang pada ${currentTime}.`
+      );
     } catch (e) {
-      console.error("Gagal mencatat presensi:", e);
-      const errorMsg = e.message || (typeof e === 'string' ? e : JSON.stringify(e));
+      console.error('Gagal mencatat presensi:', e);
       Swal.fire({
         icon: 'error',
         title: 'Error',
-        text: `Gagal memproses presensi: ${errorMsg}`,
+        text: `Gagal memproses presensi: ${e.message || e}`,
         timer: 2000,
-        showConfirmButton: false
+        showConfirmButton: false,
       });
     } finally {
-      // Beri delay sedikit sebelum bisa scan lagi untuk menghindari spam
       setTimeout(() => {
         isProcessingRef.current = false;
         setIsProcessing(false);
@@ -1105,1075 +1335,1838 @@ export default function PresensiSiswa() {
     }
   };
 
-  const handleManualAction = async (siswa, status, keterangan) => {
-    Swal.fire({ title: 'Menyimpan...', allowOutsideClick: false, didOpen: () => { Swal.showLoading() } });
-    try {
-      // Cek data existing
-      const { data: existingDataList, error: errCheck } = await supabase
-        .from('presensi_siswa')
-        .select('id')
-        .eq('nipd', siswa.nipd)
-        .eq('tanggal', tanggal)
-        .order('created_at', { ascending: false })
-        .limit(1);
-
-      const existingData = existingDataList && existingDataList.length > 0 ? existingDataList[0] : null;
-
-      const payload = {
-        nipd: siswa.nipd,
-        nama: siswa.nama,
-        kelas: siswa.kelas,
-        tanggal: tanggal,
-        status: status,
-        alasan: keterangan || '-'
-      };
-
-      if (status === 'Hadir') {
-        const now = new Date();
-        const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-        payload.waktu_masuk = currentTime;
-      }
-
-      let error = null;
-      if (existingData) {
-        const { error: errUpdate } = await supabase.from('presensi_siswa').update(payload).eq('id', existingData.id);
-        error = errUpdate;
-      } else {
-        const { error: errInsert } = await supabase.from('presensi_siswa').insert(payload);
-        error = errInsert;
-      }
-
-      if (error) throw error;
-
-      Swal.fire('Berhasil!', `Status ${siswa.nama} berhasil diubah menjadi ${status}.`, 'success');
-    } catch (e) {
-      console.error(e);
-      Swal.fire('Error', 'Gagal menyimpan presensi.', 'error');
-    }
+  const handleSelectMainTab = (tabId) => {
+    setCurrentTab(tabId);
+    mainTabRefs.current[tabId]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
 
-  const openManualForm = (siswa) => {
-    Swal.fire({
-      title: `Input Presensi: ${siswa.nama}`,
-      html: `
-        <select id="swal-status" class="w-full px-4 py-3 border border-gray-200 rounded-xl mb-4">
-          <option value="Izin">Izin</option>
-          <option value="Sakit">Sakit</option>
-          <option value="Dispensasi">Dispensasi</option>
-          <option value="Hadir">Hadir (Manual)</option>
-        </select>
-        <textarea id="swal-alasan" rows="3" placeholder="Keterangan / Alasan (Opsional)" class="w-full px-4 py-3 border border-gray-200 rounded-xl"></textarea>
-      `,
-      showCancelButton: true,
-      confirmButtonText: 'Simpan',
-      cancelButtonText: 'Batal',
-      preConfirm: () => {
-        const status = document.getElementById('swal-status').value;
-        const alasan = document.getElementById('swal-alasan').value;
-        return { status, alasan };
-      }
-    }).then((result) => {
-      if (result.isConfirmed) {
-        handleManualAction(siswa, result.value.status, result.value.alasan);
-      }
-    });
+  const handleMainTabKeyDown = (e, idx) => {
+    const keyMap = {
+      ArrowRight: (idx + 1) % MAIN_TABS.length,
+      ArrowLeft: (idx - 1 + MAIN_TABS.length) % MAIN_TABS.length,
+      Home: 0,
+      End: MAIN_TABS.length - 1,
+    };
+    const nextIdx = keyMap[e.key];
+    if (nextIdx === undefined) return;
+    e.preventDefault();
+    const nextId = MAIN_TABS[nextIdx].id;
+    handleSelectMainTab(nextId);
+    mainTabRefs.current[nextId]?.focus();
   };
+
+  const handleRefreshActiveTab = () => {
+    fetchMasterOpsi();
+    if (currentTab === 'manual') fetchSiswaData();
+    else if (currentTab === 'rekap') fetchRekapData();
+    else fetchPeringatanData();
+  };
+
+  const isAnyLoading =
+    (currentTab === 'manual' && isManualLoading) ||
+    (currentTab === 'rekap' && isRekapLoading) ||
+    (currentTab === 'peringatan' && isPeringatanLoading);
+
+  const activeOpsiLabel =
+    masterOpsi.find((m) => m.id.toString() === tipeHari.toString())?.tipe_hari ||
+    TIPE_DEFAULTS[tipeHari]?.label ||
+    'Hari Reguler';
+
+  const headerSubtitles = {
+    scan: `Pemindai QR Kartu Pelajar • ${activeOpsiLabel} (${jamMasuk}–${jamPulang} WIB)`,
+    manual: `Input izin, sakit, dispensasi, atau alfa massal • Tanggal ${tanggal}`,
+    rekap: 'Rekap dan analisis kehadiran siswa berdasarkan periode',
+    peringatan: 'Monitoring ambang pelanggaran kedisiplinan & surat panggilan wali murid',
+  };
+
+  const rekapKpiCards = [
+    { key: 'Hadir', label: 'Hadir', value: rekapStats.Hadir, valueClass: 'text-emerald-700' },
+    { key: 'Dispensasi', label: 'Dispensasi', value: rekapStats.Dispensasi, valueClass: 'text-primary' },
+    { key: 'Terlambat', label: 'Terlambat', value: rekapStats.Terlambat, valueClass: 'text-amber-800' },
+    { key: 'Sakit', label: 'Sakit', value: rekapStats.Sakit, valueClass: 'text-amber-800' },
+    { key: 'Izin', label: 'Izin', value: rekapStats.Izin, valueClass: 'text-[#1A1818]' },
+    { key: 'Bolos', label: 'Bolos', value: rekapStats.Bolos, valueClass: 'text-red-700' },
+    { key: 'Alfa', label: 'Alfa', value: rekapStats.Alfa, valueClass: 'text-red-700' },
+  ];
+
+  const allVisibleManualSelected =
+    filteredSiswa.length > 0 && filteredSiswa.every((s) => selectedSiswaIds.includes(s.nipd));
+  const hasRekapFilters = Boolean(rekapFilterKelas || rekapFilterStatus || rekapSearch);
+  const hasPeringatanFilters = Boolean(
+    peringatanFilterMode !== 'semua' ||
+      peringatanFilterKelas ||
+      peringatanFilterKategori !== 'semua' ||
+      peringatanSearch
+  );
 
   return (
-    <div className="flex flex-col gap-6 pb-10">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-primary flex items-center gap-2">
-            <Clock className="text-primary" /> Presensi Siswa
-          </h2>
-          <p className="text-gray-500 text-sm mt-1">Sistem presensi QR Code dan input manual.</p>
-        </div>
-        <div className="flex flex-wrap bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-          <button
-            onClick={() => setCurrentTab('scan')}
-            className={`px-4 md:px-5 py-2.5 text-sm font-bold flex items-center gap-2 transition-colors ${currentTab === 'scan' ? 'bg-primary text-white' : 'text-gray-600 hover:bg-gray-50'}`}
-          >
-            <QrCode size={16} /> Scan QR
-          </button>
-          <button
-            onClick={() => setCurrentTab('manual')}
-            className={`px-4 md:px-5 py-2.5 text-sm font-bold flex items-center gap-2 transition-colors border-l border-gray-100 ${currentTab === 'manual' ? 'bg-primary text-white' : 'text-gray-600 hover:bg-gray-50'}`}
-          >
-            <Edit3 size={16} /> Input Manual
-          </button>
-          <button
-            onClick={() => setCurrentTab('rekap')}
-            className={`px-4 md:px-5 py-2.5 text-sm font-bold flex items-center gap-2 transition-colors border-l border-gray-100 ${currentTab === 'rekap' ? 'bg-primary text-white' : 'text-gray-600 hover:bg-gray-50'}`}
-          >
-            <FileText size={16} /> Rekap Data
-          </button>
-          <button
-            onClick={() => setCurrentTab('peringatan')}
-            className={`px-4 md:px-5 py-2.5 text-sm font-bold flex items-center gap-2 transition-colors border-l border-gray-100 relative ${currentTab === 'peringatan' ? 'bg-red-600 text-white' : 'text-red-600 hover:bg-red-50'}`}
-          >
-            <ShieldAlert size={16} />
-            <span>Peringatan Disiplin</span>
-            {warningSummary.totalSiswa > 0 && (
-              <span className={`px-2 py-0.5 text-[11px] rounded-full font-black ${currentTab === 'peringatan' ? 'bg-white text-red-600' : 'bg-red-600 text-white animate-pulse'}`}>
-                {warningSummary.totalSiswa}
-              </span>
-            )}
-          </button>
-        </div>
-      </div>
-
-      {currentTab !== 'rekap' && currentTab !== 'peringatan' && (
-        <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-wrap gap-4 items-center mb-2">
-          <div className="flex items-center gap-2">
-            <label className="text-sm font-bold text-gray-700">Tanggal Aktif:</label>
-            <div className="relative">
-              <Calendar className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={16} />
-              <input
-                type="date"
-                value={tanggal}
-                onChange={e => setTanggal(e.target.value)}
-                className="pl-10 pr-4 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-sm bg-gray-50 font-bold"
-              />
+    <div className="pb-[42px]">
+      {/* STICKY PAGE HEADER (Standar SKILL.md 4B + Skala Golden Ratio) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-[16px] mb-[26px] print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-[16px]">
+          <div className="flex items-center gap-[16px] min-w-0">
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Clock size={20} aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] tracking-[-0.015em] font-bold text-primary truncate">
+                Presensi Siswa
+              </h2>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-[2px] truncate">
+                {headerSubtitles[currentTab]}
+              </p>
             </div>
           </div>
 
-          {currentTab === 'scan' && (
-            <>
-              <div className="w-px h-8 bg-gray-200 hidden md:block"></div>
+          <div className="flex flex-wrap items-center gap-[10px] self-end sm:self-auto">
+            <Link
+              to="/master-jam-presensi"
+              className="inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] rounded-[10px] border border-gray-200 bg-white hover:bg-gray-50 text-gray-800 text-[13px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 whitespace-nowrap"
+            >
+              <Settings size={15} aria-hidden="true" />
+              <span>Master Opsi Jam</span>
+            </Link>
 
-              <div className="flex items-center gap-2">
-                <label className="text-sm font-bold text-gray-700">Tipe Hari:</label>
-                <select
-                  value={tipeHari}
-                  onChange={(e) => changeTipeHari(e.target.value)}
-                  className="px-4 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-sm bg-gray-50 font-bold"
+            <button
+              type="button"
+              onClick={handleRefreshActiveTab}
+              disabled={isAnyLoading}
+              aria-busy={isAnyLoading}
+              className="inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] rounded-[10px] border border-gray-200 bg-white hover:bg-gray-50 text-primary text-[13px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-60"
+            >
+              <RefreshCw size={15} className={isAnyLoading ? 'animate-spin' : ''} aria-hidden="true" />
+              <span>{isAnyLoading ? 'Memperbarui...' : 'Muat Ulang'}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* KONTEN UTAMA (Disembunyikan saat mencetak modal Surat Peringatan) */}
+      <div className={`space-y-[26px] ${suratPeringatanModal ? 'print:hidden' : ''}`}>
+        {/* KARTU NAVIGASI TAB & KONTROL OPERASIONAL */}
+        <section className="bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-hidden print:hidden">
+          <div
+            role="tablist"
+            aria-label="Menu presensi siswa"
+            className="flex items-center gap-[6px] overflow-x-auto px-[16px] sm:px-[26px] pt-[10px] border-b border-gray-200 scrollbar-custom"
+            style={{ scrollSnapType: 'inline proximity' }}
+          >
+            {MAIN_TABS.map((tab, idx) => {
+              const TabIcon = tab.Icon;
+              const selected = currentTab === tab.id;
+              const isDangerTab = tab.id === 'peringatan';
+              return (
+                <button
+                  key={tab.id}
+                  ref={(el) => {
+                    mainTabRefs.current[tab.id] = el;
+                  }}
+                  id={`tab-presensi-guru-${tab.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => handleSelectMainTab(tab.id)}
+                  onKeyDown={(e) => handleMainTabKeyDown(e, idx)}
+                  style={{ scrollSnapAlign: 'start' }}
+                  className={`design-tab-btn flex-none inline-flex items-center gap-[8px] min-h-[42px] px-[16px] py-[10px] text-[13px] font-semibold rounded-t-[10px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                    selected
+                      ? isDangerTab
+                        ? 'text-red-700 bg-red-50/70'
+                        : 'text-primary bg-primaryContainer/50'
+                      : isDangerTab
+                        ? 'text-red-700 hover:bg-red-50/50'
+                        : 'text-gray-600 hover:text-primary hover:bg-surface'
+                  }`}
                 >
-                  {masterOpsi.length > 0 ? (
-                    masterOpsi.map(m => (
-                      <option key={m.id} value={m.id.toString()}>{m.tipe_hari}</option>
-                    ))
+                  <TabIcon size={15} aria-hidden="true" />
+                  <span>{tab.label}</span>
+                  {isDangerTab && warningSummary.totalSiswa > 0 && (
+                    <span className="px-[8px] py-[2px] rounded-full text-[10px] leading-[16px] font-bold tabular-nums bg-red-600 text-white">
+                      {warningSummary.totalSiswa}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {(currentTab === 'scan' || currentTab === 'manual') && (
+            <div className="p-[16px] sm:px-[26px] bg-surface/60 flex flex-wrap items-end gap-[16px]">
+              <div className="flex flex-col gap-[6px]">
+                <label
+                  htmlFor="presensi-tanggal-aktif"
+                  className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600"
+                >
+                  Tanggal Aktif
+                </label>
+                <div className="relative">
+                  <Calendar
+                    size={15}
+                    aria-hidden="true"
+                    className="absolute left-[12px] top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+                  />
+                  <input
+                    id="presensi-tanggal-aktif"
+                    type="date"
+                    value={tanggal}
+                    onChange={(e) => setTanggal(e.target.value)}
+                    className="min-h-[42px] pl-[36px] pr-[16px] py-[10px] border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:border-primary outline-none text-[13px] bg-white font-semibold text-[#1A1818]"
+                  />
+                </div>
+              </div>
+
+              {currentTab === 'scan' && (
+                <>
+                  <div className="flex flex-col gap-[6px]">
+                    <label
+                      htmlFor="presensi-tipe-hari"
+                      className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600"
+                    >
+                      Tipe Hari
+                    </label>
+                    <select
+                      id="presensi-tipe-hari"
+                      value={tipeHari}
+                      onChange={(e) => changeTipeHari(e.target.value)}
+                      className="min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:border-primary outline-none text-[13px] bg-white font-semibold text-[#1A1818]"
+                    >
+                      {masterOpsi.length > 0 ? (
+                        masterOpsi.map((m) => (
+                          <option key={m.id} value={m.id.toString()}>
+                            {m.tipe_hari}
+                          </option>
+                        ))
+                      ) : (
+                        <>
+                          <option value="reguler">Hari Reguler</option>
+                          <option value="ramadhan">Bulan Ramadhan</option>
+                          <option value="spesial">Hari Spesial/Event</option>
+                        </>
+                      )}
+                    </select>
+                  </div>
+
+                  <div className="flex flex-col gap-[6px]">
+                    <label
+                      htmlFor="presensi-jam-masuk"
+                      className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600"
+                    >
+                      Jam Masuk
+                    </label>
+                    <input
+                      id="presensi-jam-masuk"
+                      type="time"
+                      value={jamMasuk}
+                      onChange={(e) => setJamMasuk(e.target.value)}
+                      className="min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:border-primary outline-none text-[13px] bg-white font-semibold text-[#1A1818] tabular-nums"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-[6px]">
+                    <label
+                      htmlFor="presensi-jam-pulang"
+                      className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600"
+                    >
+                      Jam Pulang
+                    </label>
+                    <input
+                      id="presensi-jam-pulang"
+                      type="time"
+                      value={jamPulang}
+                      onChange={(e) => setJamPulang(e.target.value)}
+                      className="min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:border-primary outline-none text-[13px] bg-white font-semibold text-[#1A1818] tabular-nums"
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* PANEL 1: SCAN QR (Proporsi Golden Ratio 61.8% : 38.2% — 1.618fr : 1fr) */}
+        {currentTab === 'scan' && (
+          <div
+            role="tabpanel"
+            aria-labelledby="tab-presensi-guru-scan"
+            className="grid grid-cols-1 lg:grid-cols-[1.618fr_1fr] gap-[26px] items-start"
+          >
+            <section className="bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-hidden min-w-0">
+              <div className="px-[16px] sm:px-[26px] py-[16px] bg-surface border-b border-gray-200 flex items-center justify-between gap-[16px]">
+                <div className="flex items-center gap-[12px] min-w-0">
+                  <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                    <QrCode size={20} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-[16px] leading-[26px] font-semibold text-[#1A1818] truncate">
+                      Pemindai QR Kartu Pelajar
+                    </h3>
+                    <p className="text-[13px] leading-[21px] text-gray-600 truncate">
+                      Arahkan QR Code kartu pelajar ke dalam bingkai kamera.
+                    </p>
+                  </div>
+                </div>
+                <span
+                  role="status"
+                  className={`inline-flex items-center gap-[6px] px-[10px] py-[6px] rounded-full text-[13px] font-semibold shrink-0 ${
+                    !isPengaturanHariLoaded
+                      ? 'bg-gray-100 text-gray-600 border border-gray-200'
+                      : holidayInfo.isLibur
+                        ? 'bg-red-50 text-red-700 border border-red-200'
+                        : isProcessing
+                          ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                          : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  }`}
+                >
+                  {!isPengaturanHariLoaded ? (
+                    <>
+                      <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                      <span>Memeriksa Jadwal</span>
+                    </>
+                  ) : holidayInfo.isLibur ? (
+                    <>
+                      <CalendarOff size={13} aria-hidden="true" />
+                      <span>Hari Libur</span>
+                    </>
+                  ) : isProcessing ? (
+                    <>
+                      <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                      <span>Memproses</span>
+                    </>
                   ) : (
                     <>
-                      <option value="reguler">Hari Reguler</option>
-                      <option value="ramadhan">Bulan Ramadhan</option>
-                      <option value="spesial">Hari Spesial/Event</option>
+                      <CheckCircle size={13} aria-hidden="true" />
+                      <span>Kamera Siap</span>
                     </>
                   )}
-                </select>
+                </span>
               </div>
 
-              <div className="flex items-center gap-2">
-                <label className="text-sm font-bold text-gray-700">Jam Masuk:</label>
-                <input
-                  type="time"
-                  value={jamMasuk}
-                  onChange={(e) => setJamMasuk(e.target.value)}
-                  className="px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-sm bg-gray-50 font-bold"
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <label className="text-sm font-bold text-gray-700">Jam Pulang:</label>
-                <input
-                  type="time"
-                  value={jamPulang}
-                  onChange={(e) => setJamPulang(e.target.value)}
-                  className="px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-sm bg-gray-50 font-bold"
-                />
-              </div>
-
-              <Link
-                to="/master-jam-presensi"
-                className="flex items-center gap-1.5 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition whitespace-nowrap shadow-sm"
-                title="Kelola Master Jam Presensi Global"
-              >
-                <Settings size={14} /> Master Opsi Jam
-              </Link>
-            </>
-          )}
-        </div>
-      )}
-
-      {currentTab === 'scan' && (
-        <div className="bg-white p-6 md:p-10 rounded-3xl shadow-sm border border-gray-100 max-w-3xl mx-auto w-full text-center">
-          <h3 className="text-2xl font-bold text-gray-800 mb-2">Scanner QR Code</h3>
-          <p className="text-gray-500 mb-8">Arahkan QR Code Kartu Pelajar ke kamera untuk presensi.</p>
-
-          <div className="mx-auto overflow-hidden rounded-2xl border-4 border-dashed border-gray-200 p-2 max-w-md bg-gray-50 relative">
-            <QrScanner onScan={processScanResult} isProcessing={isProcessing} />
-            {isProcessing && (
-              <div className="absolute inset-0 bg-white/80 flex items-center justify-center rounded-xl z-10">
-                <div className="flex flex-col items-center">
-                  <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin mb-2"></div>
-                  <p className="font-bold text-primary">Memproses...</p>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="mt-8 flex justify-center gap-8">
-            <div className="flex items-center gap-2 text-green-600 font-medium bg-green-50 px-4 py-2 rounded-xl">
-              <CheckCircle size={20} /> <span className="text-sm">Scan Masuk</span>
-            </div>
-            <div className="flex items-center gap-2 text-blue-600 font-medium bg-blue-50 px-4 py-2 rounded-xl">
-              <CheckCircle size={20} /> <span className="text-sm">Scan Pulang</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {currentTab === 'manual' && (
-        <div className="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-gray-100 max-w-4xl mx-auto">
-          <h3 className="text-xl font-bold text-gray-800 mb-6 flex items-center gap-2">
-            <Edit3 className="text-primary" /> Input Izin / Sakit Massal Siswa
-          </h3>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5">
-            <div>
-              <label className="block text-sm font-bold text-gray-700 mb-2">Pilih Kelas</label>
-              <select
-                value={manualKelas}
-                onChange={e => {
-                  setManualKelas(e.target.value);
-                  setSelectedSiswaIds([]);
-                }}
-                className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary font-semibold text-primary outline-none bg-gray-50"
-              >
-                <option value="">-- Silahkan Pilih Kelas --</option>
-                {availableKelas.map(k => <option key={k} value={k}>{k}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-bold text-gray-700 mb-2">Status Keterangan</label>
-              <select
-                value={manualStatus}
-                onChange={e => setManualStatus(e.target.value)}
-                className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary font-semibold text-orange-600 outline-none bg-gray-50"
-              >
-                <option value="Sakit">Sakit</option>
-                <option value="Izin">Izin / Acara Keluarga</option>
-                <option value="Dispensasi">Dispensasi Sekolah</option>
-                <option value="Alfa">Alfa (Tanpa Keterangan)</option>
-                <option value="Bolos">Bolos</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="mb-6">
-            <label className="block text-sm font-bold text-gray-700 mb-2">Keterangan Tambahan (Opsional)</label>
-            <input
-              type="text"
-              value={manualAlasan}
-              onChange={e => setManualAlasan(e.target.value)}
-              placeholder="Contoh: Sakit demam, lomba antar sekolah, dll"
-              className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-sm bg-gray-50"
-            />
-          </div>
-
-          {manualKelas && (
-            <div className="border-t border-gray-100 pt-6">
-              <div className="flex justify-between items-center mb-4">
-                <label className="block text-sm font-bold text-primary">Daftar Siswa Kelas {manualKelas} (Centang yang Izin)</label>
-                <button
-                  onClick={handleSelectAll}
-                  className="text-xs bg-gray-200 hover:bg-gray-300 px-3 py-1.5 rounded-lg font-bold text-gray-700 transition"
-                >
-                  {selectedSiswaIds.length === filteredSiswa.length && filteredSiswa.length > 0 ? 'Batal Pilih Semua' : 'Pilih Semua'}
-                </button>
-              </div>
-
-              <div className="bg-gray-50 border border-gray-200 rounded-2xl p-4 max-h-72 overflow-y-auto">
-                {isManualLoading ? (
-                  <p className="text-center text-gray-400 py-4">Memuat data siswa...</p>
-                ) : filteredSiswa.length === 0 ? (
-                  <p className="text-center text-gray-400 py-4">Tidak ada siswa di kelas ini.</p>
+              <div className="p-[16px] sm:p-[26px]">
+                {!isPengaturanHariLoaded ? (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="mx-auto max-w-lg rounded-[16px] border border-gray-200 bg-gray-50 p-[26px] space-y-[16px] animate-pulse"
+                  >
+                    <span className="sr-only">Memeriksa pengaturan hari berangkat dan hari libur...</span>
+                    <div className="h-[260px] rounded-[12px] bg-gray-200" />
+                    <div className="h-[18px] w-48 mx-auto rounded-lg bg-gray-200" />
+                  </div>
+                ) : holidayInfo.isLibur ? (
+                  <div
+                    role="alert"
+                    className="rounded-[16px] border border-red-200 bg-red-50 p-[26px] text-center space-y-[12px]"
+                  >
+                    <div className="w-[52px] h-[52px] mx-auto rounded-2xl bg-red-100 text-red-700 flex items-center justify-center">
+                      <CalendarOff size={26} aria-hidden="true" />
+                    </div>
+                    <div>
+                      <h4 className="text-[16px] font-bold text-red-800">
+                        Presensi Ditutup — Hari Libur
+                      </h4>
+                      <p className="text-[13px] text-red-700 mt-1">
+                        Tanggal <strong>{tanggal}</strong> tercatat sebagai{' '}
+                        <strong>{holidayInfo.alasan}</strong>. Pemindaian QR dinonaktifkan agar
+                        tidak ada data presensi tercatat pada hari libur.
+                      </p>
+                    </div>
+                    <div className="pt-1">
+                      <Link
+                        to="/master-jam-presensi"
+                        className="inline-flex items-center gap-[8px] px-[16px] py-[10px] rounded-[10px] bg-white border border-red-200 text-red-800 hover:bg-red-100 text-[13px] font-bold transition"
+                      >
+                        <Settings size={15} aria-hidden="true" />
+                        <span>Kelola Pengaturan Hari &amp; Libur</span>
+                      </Link>
+                    </div>
+                  </div>
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {filteredSiswa.map(siswa => (
-                      <label
-                        key={siswa.id}
-                        className={`flex items-center gap-3 p-3 border rounded-xl cursor-pointer transition ${selectedSiswaIds.includes(siswa.nipd) ? 'bg-orange-50 border-orange-200' : 'bg-white border-gray-100 hover:border-orange-100'}`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selectedSiswaIds.includes(siswa.nipd)}
-                          onChange={() => toggleSiswaSelection(siswa.nipd)}
-                          className="w-4 h-4 text-orange-500 rounded focus:ring-orange-500 cursor-pointer"
-                        />
-                        <div className="flex flex-col">
-                          <span className="text-sm font-bold text-gray-800">{siswa.nama}</span>
-                          <span className="text-xs text-gray-500 font-mono">{siswa.nipd}</span>
+                  <>
+                    <div className="mx-auto max-w-lg relative rounded-[16px] overflow-hidden border border-gray-200 bg-black">
+                      <QrScanner onScan={processScanResult} isProcessing={isProcessing} />
+                      {isProcessing && (
+                        <div
+                          role="status"
+                          aria-live="polite"
+                          className="absolute inset-0 bg-white/85 backdrop-blur-xs flex items-center justify-center z-20"
+                        >
+                          <div className="flex flex-col items-center gap-[10px] px-[26px] py-[16px] rounded-[16px] bg-white border border-gray-200 shadow-lg">
+                            <Loader2 size={28} className="text-primary animate-spin" aria-hidden="true" />
+                            <p className="text-[13px] font-semibold text-primary">
+                              Memproses presensi siswa...
+                            </p>
+                          </div>
                         </div>
-                      </label>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-6">
-                <button
-                  onClick={submitBulkManual}
-                  disabled={selectedSiswaIds.length === 0 || isProcessing}
-                  className={`w-full py-3.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-colors ${selectedSiswaIds.length === 0 ? 'bg-gray-200 text-gray-400 cursor-not-allowed' : 'bg-orange-500 hover:bg-orange-600 text-white shadow-md shadow-orange-500/20'}`}
-                >
-                  {isProcessing ? (
-                    <><i className="fas fa-spinner fa-spin"></i> Menyimpan...</>
-                  ) : (
-                    <><Edit3 size={18} /> Simpan Presensi {manualStatus} untuk {selectedSiswaIds.length} Siswa</>
-                  )}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB REKAP DATA */}
-      {currentTab === 'rekap' && (
-        <div className="flex flex-col gap-6">
-          {/* Filter Bar Utama */}
-          <div className="bg-white p-5 md:p-6 rounded-3xl shadow-sm border border-gray-100 flex flex-col gap-5">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-              <div>
-                <h3 className="text-xl font-bold text-gray-800 flex items-center gap-2">
-                  <PieChart className="text-primary" size={22} /> Rekap & Analisis Kehadiran Siswa
-                </h3>
-                <p className="text-xs text-gray-500 mt-1">Pilih rentang waktu untuk melihat analitik kehadiran siswa.</p>
-              </div>
-
-              {/* Mode Filter Toggle: Harian | Mingguan | Bulanan | Semester */}
-              <div className="flex bg-gray-100 p-1.5 rounded-2xl w-full md:w-auto overflow-x-auto">
-                <button
-                  onClick={() => setRekapFilterMode('harian')}
-                  className={`flex-1 md:flex-initial px-4 py-2 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 whitespace-nowrap ${rekapFilterMode === 'harian' ? 'bg-white text-primary shadow-sm font-black' : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                >
-                  <Calendar size={14} /> Harian
-                </button>
-                <button
-                  onClick={() => setRekapFilterMode('mingguan')}
-                  className={`flex-1 md:flex-initial px-4 py-2 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 whitespace-nowrap ${rekapFilterMode === 'mingguan' ? 'bg-white text-primary shadow-sm font-black' : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                >
-                  <CalendarDays size={14} /> Mingguan
-                </button>
-                <button
-                  onClick={() => setRekapFilterMode('bulanan')}
-                  className={`flex-1 md:flex-initial px-4 py-2 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 whitespace-nowrap ${rekapFilterMode === 'bulanan' ? 'bg-white text-primary shadow-sm font-black' : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                >
-                  <PieChart size={14} /> Bulanan
-                </button>
-                <button
-                  onClick={() => setRekapFilterMode('semester')}
-                  className={`flex-1 md:flex-initial px-4 py-2 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 whitespace-nowrap ${rekapFilterMode === 'semester' ? 'bg-white text-primary shadow-sm font-black' : 'text-gray-600 hover:text-gray-900'
-                    }`}
-                >
-                  <FileText size={14} /> Semester
-                </button>
-              </div>
-            </div>
-
-            {/* Sub-bar: Pengaturan Tanggal Sesuai Mode */}
-            <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-gray-100">
-              <div className="flex flex-wrap items-center gap-3">
-                {rekapFilterMode === 'harian' && (
-                  <div className="flex items-center gap-2">
-                    <label className="text-xs font-bold text-gray-500">Pilih Tanggal:</label>
-                    <div className="relative">
-                      <Calendar className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={15} />
-                      <input
-                        type="date"
-                        value={rekapTanggal}
-                        onChange={e => setRekapTanggal(e.target.value)}
-                        className="pl-9 pr-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-xs bg-gray-50 font-bold text-gray-700"
-                      />
+                      )}
                     </div>
-                    <button
-                      onClick={() => setRekapTanggal(getLocalDate())}
-                      className="px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs transition"
-                    >
-                      Hari Ini
-                    </button>
-                  </div>
-                )}
 
-                {rekapFilterMode === 'mingguan' && (
-                  <div className="flex items-center gap-2 bg-gray-50 px-3 py-2 rounded-xl border border-gray-200">
-                    <button
-                      onClick={() => setRekapWeekOffset(prev => prev - 1)}
-                      className="p-1 hover:bg-gray-200 rounded-lg text-gray-600 transition"
-                      title="Pekan Sebelumnya"
-                    >
-                      <ChevronLeft size={16} />
-                    </button>
-                    <div className="flex items-center gap-1.5 px-2 text-xs font-bold text-primary">
-                      <CalendarDays size={15} className="text-primary" />
-                      <span>{formatWeekRangeLabel(rekapWeekOffset)}</span>
+                    <div className="mt-[16px] flex flex-wrap justify-center gap-[10px]">
+                      <div className="inline-flex items-center gap-[6px] px-[16px] py-[10px] rounded-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 text-[13px] font-semibold">
+                        <CheckCircle size={15} aria-hidden="true" />
+                        <span>Tap Masuk Otomatis</span>
+                      </div>
+                      <div className="inline-flex items-center gap-[6px] px-[16px] py-[10px] rounded-[10px] bg-primaryContainer text-primary border border-primary/20 text-[13px] font-semibold">
+                        <CheckCircle size={15} aria-hidden="true" />
+                        <span>Tap Pulang Otomatis (≥ 10:00)</span>
+                      </div>
                     </div>
-                    <button
-                      onClick={() => setRekapWeekOffset(prev => prev + 1)}
-                      className="p-1 hover:bg-gray-200 rounded-lg text-gray-600 transition"
-                      title="Pekan Berikutnya"
-                    >
-                      <ChevronRight size={16} />
-                    </button>
-                    {rekapWeekOffset !== 0 && (
-                      <button
-                        onClick={() => setRekapWeekOffset(0)}
-                        className="ml-2 px-2.5 py-1 bg-primary/10 hover:bg-primary/20 text-primary font-bold rounded-lg text-[11px] transition"
-                      >
-                        Pekan Ini
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {rekapFilterMode === 'bulanan' && (
-                  <div className="flex items-center gap-2">
-                    <label className="text-xs font-bold text-gray-500">Bulan & Tahun:</label>
-                    <select
-                      value={rekapBulan}
-                      onChange={e => setRekapBulan(parseInt(e.target.value))}
-                      className="px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-xs bg-gray-50 font-bold text-gray-700"
-                    >
-                      {bulanNamaList.map((bln, idx) => (
-                        <option key={idx + 1} value={idx + 1}>{bln}</option>
-                      ))}
-                    </select>
-                    <select
-                      value={rekapTahun}
-                      onChange={e => setRekapTahun(parseInt(e.target.value))}
-                      className="px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-xs bg-gray-50 font-bold text-gray-700"
-                    >
-                      {[2024, 2025, 2026, 2027].map(yr => (
-                        <option key={yr} value={yr}>{yr}</option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                {rekapFilterMode === 'semester' && (
-                  <div className="flex items-center gap-2 px-3 py-2 bg-indigo-50 border border-indigo-200 rounded-xl text-indigo-700 text-xs font-bold">
-                    <FileText size={15} />
-                    <span>{getTahunAjaranSemester().semester} T.A. {getTahunAjaranSemester().tahun_ajaran}</span>
-                  </div>
+                  </>
                 )}
               </div>
+            </section>
 
-              {/* Tombol Refresh Rekap */}
-              <button
-                onClick={fetchRekapData}
-                disabled={isRekapLoading}
-                className="px-3.5 py-2 bg-primary/10 hover:bg-primary/20 text-primary font-bold rounded-xl text-xs flex items-center gap-1.5 transition ml-auto"
-              >
-                <RefreshCw size={14} className={isRekapLoading ? 'animate-spin' : ''} />
-                <span>{isRekapLoading ? 'Memuat...' : 'Segarkan Data'}</span>
-              </button>
-            </div>
-
-            {/* Filter Tambahan: Kelas, Status & Pencarian */}
-            <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-gray-100">
-              <select
-                value={rekapFilterKelas}
-                onChange={e => setRekapFilterKelas(e.target.value)}
-                className="px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-xs bg-gray-50 font-semibold text-gray-700"
-              >
-                <option value="">Semua Kelas</option>
-                {availableKelas.map(k => <option key={k} value={k}>Kelas {k}</option>)}
-              </select>
-
-              <select
-                value={rekapFilterStatus}
-                onChange={e => setRekapFilterStatus(e.target.value)}
-                className="px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-xs bg-gray-50 font-semibold text-gray-700"
-              >
-                <option value="">Semua Status</option>
-                <option value="Hadir">Hadir</option>
-                <option value="Dispensasi">Dispensasi</option>
-                <option value="Terlambat">Terlambat</option>
-                <option value="Bolos">Bolos / Alfa</option>
-                <option value="Izin">Izin / Sakit</option>
-              </select>
-
-              <div className="relative flex-1 min-w-[200px]">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={15} />
-                <input
-                  type="text"
-                  placeholder="Cari siswa atau NIPD..."
-                  value={rekapSearch}
-                  onChange={e => setRekapSearch(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-xs bg-gray-50"
-                />
-                {rekapSearch && (
-                  <button
-                    onClick={() => setRekapSearch('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                  >
-                    <X size={14} />
-                  </button>
-                )}
-              </div>
-
-              <span className="text-xs text-gray-500 font-semibold ml-auto">
-                Menampilkan <strong>{displayRekapData.length}</strong> data presensi
-              </span>
-            </div>
-          </div>
-
-          {/* 5 Kartu KPI Kehadiran (Termasuk Dispensasi) */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
-            <div className="bg-green-50 rounded-2xl p-5 border border-green-100 flex items-center justify-between">
-              <div>
-                <p className="text-xs font-bold text-green-600 uppercase mb-1">Hadir</p>
-                <h4 className="text-3xl font-black text-gray-800">{rekapStats.hadir}</h4>
-              </div>
-              <CheckCircle size={36} className="text-green-200" />
-            </div>
-            <div className="bg-cyan-50 rounded-2xl p-5 border border-cyan-100 flex items-center justify-between">
-              <div>
-                <p className="text-xs font-bold text-cyan-600 uppercase mb-1">Dispensasi</p>
-                <h4 className="text-3xl font-black text-cyan-800">{rekapStats.dispensasi}</h4>
-              </div>
-              <Sparkles size={36} className="text-cyan-200" />
-            </div>
-            <div className="bg-orange-50 rounded-2xl p-5 border border-orange-100 flex items-center justify-between">
-              <div>
-                <p className="text-xs font-bold text-orange-600 uppercase mb-1">Izin / Sakit</p>
-                <h4 className="text-3xl font-black text-gray-800">{rekapStats.izin}</h4>
-              </div>
-              <AlertCircle size={36} className="text-orange-200" />
-            </div>
-            <div className="bg-yellow-50 rounded-2xl p-5 border border-yellow-100 flex items-center justify-between">
-              <div>
-                <p className="text-xs font-bold text-yellow-600 uppercase mb-1">Terlambat</p>
-                <h4 className="text-3xl font-black text-gray-800">{rekapStats.terlambat}</h4>
-              </div>
-              <Clock size={36} className="text-yellow-200" />
-            </div>
-            <div className="bg-red-50 rounded-2xl p-5 border border-red-100 flex items-center justify-between col-span-2 sm:col-span-1">
-              <div>
-                <p className="text-xs font-bold text-red-600 uppercase mb-1">Bolos / Alfa</p>
-                <h4 className="text-3xl font-black text-gray-800">{rekapStats.bolos}</h4>
-              </div>
-              <XCircle size={36} className="text-red-200" />
-            </div>
-          </div>
-
-          {/* Tabel Rekap Data Presensi */}
-          <div className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse whitespace-nowrap">
-                <thead className="bg-gray-50 text-gray-600 uppercase text-[11px] font-bold border-b border-gray-100">
-                  <tr>
-                    <th className="px-6 py-4">No</th>
-                    <th className="px-6 py-4">Tanggal</th>
-                    <th className="px-6 py-4">Siswa</th>
-                    <th className="px-6 py-4">Masuk</th>
-                    <th className="px-6 py-4">Pulang</th>
-                    <th className="px-6 py-4">Status</th>
-                    <th className="px-6 py-4">Keterangan</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 text-sm">
-                  {isRekapLoading ? (
-                    <tr>
-                      <td colSpan="7" className="px-6 py-12 text-center text-gray-400">
-                        <div className="flex flex-col items-center justify-center gap-2">
-                          <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
-                          <p className="font-bold text-gray-500">Memuat data rekap...</p>
-                        </div>
-                      </td>
-                    </tr>
-                  ) : displayRekapData.length === 0 ? (
-                    <tr>
-                      <td colSpan="7" className="px-6 py-12 text-center text-gray-400">
-                        <p className="font-bold text-gray-600">Belum ada data presensi pada periode dan filter ini.</p>
-                      </td>
-                    </tr>
-                  ) : (
-                    displayRekapData.map((log, idx) => (
-                      <tr key={log.id || idx} className="hover:bg-gray-50 transition">
-                        <td className="px-6 py-4 text-xs font-bold text-gray-400">{idx + 1}</td>
-                        <td className="px-6 py-4 text-gray-700 font-bold text-xs">{log.tanggal}</td>
-                        <td className="px-6 py-4">
-                          <p className="font-bold text-gray-900">{log.nama}</p>
-                          <p className="text-[11px] text-gray-500 font-mono">{log.nipd} • Kls {log.kelas}</p>
-                        </td>
-                        <td className="px-6 py-4 font-mono text-primary font-bold">{log.waktu_masuk || '-'}</td>
-                        <td className="px-6 py-4 font-mono text-red-500 font-bold">{log.waktu_pulang || '-'}</td>
-                        <td className="px-6 py-4">
-                          <span className={`px-3 py-1 rounded-full text-[11px] font-bold uppercase ${log.status.includes('Terlambat') ? 'bg-yellow-100 text-yellow-700' :
-                              (log.status.includes('Bolos') || log.status === 'Alfa') ? 'bg-red-100 text-red-700' :
-                                (log.status.includes('Izin') || log.status.includes('Sakit') || log.status.includes('Dispensasi')) ? 'bg-orange-100 text-orange-700' :
-                                  'bg-green-100 text-green-700'
-                            }`}>
-                            {log.status}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4 text-xs text-gray-500 italic">{log.alasan || '-'}</td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB PERINGATAN DISIPLIN SISWA */}
-      {currentTab === 'peringatan' && (
-        <div className="flex flex-col gap-6">
-          {/* Header Card & Rule Banner */}
-          <div className="bg-gradient-to-r from-red-600 via-rose-600 to-pink-700 rounded-3xl p-6 md:p-8 text-white shadow-lg relative overflow-hidden">
-            <div className="absolute -right-6 -bottom-6 w-48 h-48 bg-white/10 rounded-full blur-2xl pointer-events-none"></div>
-            <div className="relative z-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-              <div>
-                <div className="inline-flex items-center gap-2 px-3 py-1 bg-white/20 rounded-full text-xs font-bold uppercase tracking-wider backdrop-blur-sm mb-2">
-                  <ShieldAlert size={14} /> Sistem Monitoring Kedisiplinan Siswa
+            {/* Panel Pendamping 38.2% */}
+            <aside className="bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-hidden">
+              <div className="px-[26px] py-[16px] bg-surface border-b border-gray-200 flex items-center gap-[12px]">
+                <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                  <Info size={20} aria-hidden="true" />
                 </div>
-                <h3 className="text-2xl md:text-3xl font-black">Peringatan Disiplin & Ketidakhadiran</h3>
-                <p className="text-white/80 text-sm mt-1 max-w-2xl">
-                  Siswa yang terakumulasi melanggar <strong>≥ 3 kali dalam seminggu</strong> atau <strong>≥ 6 kali dalam sebulan</strong> (Alfa, Bolos, Terlambat) secara otomatis terjaring untuk penerbitan surat peringatan dan panggilan wali murid.
-                </p>
+                <div>
+                  <h3 className="text-[16px] leading-[26px] font-semibold text-[#1A1818]">
+                    Ketentuan Presensi Aktif
+                  </h3>
+                  <p className="text-[13px] leading-[21px] text-gray-600">
+                    Berlaku untuk pemindaian QR hari ini
+                  </p>
+                </div>
               </div>
-              <button
-                onClick={fetchPeringatanData}
-                disabled={isPeringatanLoading}
-                className="px-4 py-2.5 bg-white text-red-700 hover:bg-gray-100 font-bold rounded-xl text-xs flex items-center gap-2 transition shadow-md whitespace-nowrap self-start md:self-auto"
-              >
-                <RefreshCw size={14} className={isPeringatanLoading ? 'animate-spin' : ''} />
-                <span>{isPeringatanLoading ? 'Memuat...' : 'Segarkan Data'}</span>
-              </button>
-            </div>
+
+              <dl className="divide-y divide-gray-100 text-[13px] leading-[21px]">
+                <div className="px-[26px] py-[12px] flex items-center justify-between gap-[10px]">
+                  <dt className="text-gray-600 font-medium">Tanggal Aktif</dt>
+                  <dd className="font-semibold text-[#1A1818] tabular-nums">{tanggal}</dd>
+                </div>
+                <div className="px-[26px] py-[12px] flex items-center justify-between gap-[10px]">
+                  <dt className="text-gray-600 font-medium">Tipe Hari</dt>
+                  <dd className="font-semibold text-primary">{activeOpsiLabel}</dd>
+                </div>
+                <div className="px-[26px] py-[12px] flex items-center justify-between gap-[10px]">
+                  <dt className="text-gray-600 font-medium">Batas Tepat Waktu</dt>
+                  <dd className="font-semibold text-emerald-700 tabular-nums">≤ {jamMasuk} WIB</dd>
+                </div>
+                <div className="px-[26px] py-[12px] flex items-center justify-between gap-[10px]">
+                  <dt className="text-gray-600 font-medium">Jam Pulang Resmi</dt>
+                  <dd className="font-semibold text-[#1A1818] tabular-nums">≥ {jamPulang} WIB</dd>
+                </div>
+                <div className="px-[26px] py-[16px] space-y-[10px] text-[13px] leading-[21px] text-gray-600">
+                  <p>
+                    <strong className="text-[#1A1818]">Tap Masuk:</strong> Lewat dari {jamMasuk} WIB
+                    otomatis tercatat sebagai <strong>Terlambat</strong>.
+                  </p>
+                  <p>
+                    <strong className="text-[#1A1818]">Tap Pulang:</strong> Dapat dipindai mulai
+                    pukul 10:00 WIB (jeda minimal 5 menit). Tap pulang sebelum {jamPulang} WIB
+                    dicatat sebagai <strong>Bolos</strong>.
+                  </p>
+                </div>
+              </dl>
+            </aside>
           </div>
+        )}
 
-          {/* 4 Summary Stat Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="bg-white rounded-2xl p-5 border border-gray-100 shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-xs font-bold text-gray-500 uppercase mb-1">Total Siswa Terjaring</p>
-                <h4 className="text-3xl font-black text-red-600">{warningSummary.totalSiswa}</h4>
-                <p className="text-[11px] text-gray-400 mt-1">Siswa aktif</p>
-              </div>
-              <div className="w-12 h-12 bg-red-50 rounded-2xl flex items-center justify-center text-red-600">
-                <ShieldAlert size={26} />
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl p-5 border border-gray-100 shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-xs font-bold text-yellow-600 uppercase mb-1">Peringatan Mingguan</p>
-                <h4 className="text-3xl font-black text-yellow-600">{warningSummary.mingguanCount}</h4>
-                <p className="text-[11px] text-gray-400 mt-1">≥ 3x dlm 1 pekan</p>
-              </div>
-              <div className="w-12 h-12 bg-yellow-50 rounded-2xl flex items-center justify-center text-yellow-600">
-                <AlertTriangle size={26} />
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl p-5 border border-gray-100 shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-xs font-bold text-rose-600 uppercase mb-1">Peringatan Bulanan</p>
-                <h4 className="text-3xl font-black text-rose-600">{warningSummary.bulananCount}</h4>
-                <p className="text-[11px] text-gray-400 mt-1">≥ 6x dlm 1 bulan</p>
-              </div>
-              <div className="w-12 h-12 bg-rose-50 rounded-2xl flex items-center justify-center text-rose-600">
-                <AlertCircle size={26} />
-              </div>
-            </div>
-
-            <div className="bg-white rounded-2xl p-5 border border-gray-100 shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-xs font-bold text-primary uppercase mb-1">Total Kasus Pelanggaran</p>
-                <h4 className="text-3xl font-black text-primary">{warningSummary.totalKasus}</h4>
-                <p className="text-[11px] text-gray-400 mt-1">Insiden tercatat</p>
-              </div>
-              <div className="w-12 h-12 bg-indigo-50 rounded-2xl flex items-center justify-center text-primary">
-                <PieChart size={26} />
-              </div>
-            </div>
-          </div>
-
-          {/* Filter Toolbar Peringatan */}
-          <div className="bg-white p-5 rounded-3xl shadow-sm border border-gray-100 flex flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              {/* Type toggle: Semua | 7 Hari Terakhir | Mingguan | 30 Hari Terakhir | Bulanan */}
-              <div className="flex flex-wrap bg-gray-100 p-1 rounded-xl gap-1">
-                <button
-                  onClick={() => setPeringatanFilterMode('semua')}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-bold transition ${peringatanFilterMode === 'semua' ? 'bg-white text-red-600 shadow-sm font-black' : 'text-gray-600 hover:text-gray-900'}`}
-                >
-                  Semua Peringatan
-                </button>
-                <button
-                  onClick={() => setPeringatanFilterMode('7_hari')}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-bold transition ${peringatanFilterMode === '7_hari' ? 'bg-white text-amber-600 shadow-sm font-black' : 'text-gray-600 hover:text-gray-900'}`}
-                >
-                  7 Hari Terakhir (≥ 3x)
-                </button>
-                <button
-                  onClick={() => setPeringatanFilterMode('mingguan')}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-bold transition ${peringatanFilterMode === 'mingguan' ? 'bg-white text-yellow-600 shadow-sm font-black' : 'text-gray-600 hover:text-gray-900'}`}
-                >
-                  Mingguan (≥ 3x)
-                </button>
-                <button
-                  onClick={() => setPeringatanFilterMode('30_hari')}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-bold transition ${peringatanFilterMode === '30_hari' ? 'bg-white text-rose-600 shadow-sm font-black' : 'text-gray-600 hover:text-gray-900'}`}
-                >
-                  30 Hari Terakhir (≥ 6x)
-                </button>
-                <button
-                  onClick={() => setPeringatanFilterMode('bulanan')}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-bold transition ${peringatanFilterMode === 'bulanan' ? 'bg-white text-purple-600 shadow-sm font-black' : 'text-gray-600 hover:text-gray-900'}`}
-                >
-                  Bulanan (≥ 6x)
-                </button>
-              </div>
-
-              {/* Dynamic Period Selector */}
-              <div className="flex items-center gap-2">
-                {peringatanFilterMode === '7_hari' && (
-                  <div className="flex items-center gap-1.5 bg-amber-50 text-amber-800 border border-amber-200 px-3 py-1.5 rounded-xl text-xs font-bold">
-                    <Calendar size={14} className="text-amber-600" />
-                    <span>Rolling 7 Hari Terakhir s.d. Hari Ini</span>
+        {/* PANEL 2: INPUT MANUAL MASSAL */}
+        {currentTab === 'manual' && (
+          <div role="tabpanel" aria-labelledby="tab-presensi-guru-manual">
+            <form
+              onSubmit={submitBulkManual}
+              className="bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-hidden max-w-5xl"
+            >
+              <div className="px-[16px] sm:px-[26px] py-[16px] bg-surface border-b border-gray-200 flex items-center justify-between gap-[16px]">
+                <div className="flex items-center gap-[12px]">
+                  <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                    <Edit3 size={20} aria-hidden="true" />
                   </div>
-                )}
-
-                {peringatanFilterMode === '30_hari' && (
-                  <div className="flex items-center gap-1.5 bg-rose-50 text-rose-800 border border-rose-200 px-3 py-1.5 rounded-xl text-xs font-bold">
-                    <Calendar size={14} className="text-rose-600" />
-                    <span>Rolling 30 Hari Terakhir s.d. Hari Ini</span>
+                  <div>
+                    <h3 className="text-[16px] leading-[26px] font-semibold text-[#1A1818]">
+                      Input Presensi Manual Massal
+                    </h3>
+                    <p className="text-[13px] leading-[21px] text-gray-600">
+                      Menampilkan siswa aktif yang belum tercatat presensinya pada {tanggal}.
+                    </p>
                   </div>
-                )}
-
-                {peringatanFilterMode === 'mingguan' && (
-                  <div className="flex items-center gap-2 bg-gray-50 px-3 py-1.5 rounded-xl border border-gray-200">
-                    <button
-                      onClick={() => setPeringatanWeekOffset(prev => prev - 1)}
-                      className="p-1 hover:bg-gray-200 rounded-md text-gray-600 transition"
-                      title="Pekan Sebelumnya"
-                    >
-                      <ChevronLeft size={16} />
-                    </button>
-                    <span className="text-xs font-bold text-gray-800">
-                      {formatWeekRangeLabel(peringatanWeekOffset)}
-                    </span>
-                    <button
-                      onClick={() => setPeringatanWeekOffset(prev => prev + 1)}
-                      className="p-1 hover:bg-gray-200 rounded-md text-gray-600 transition"
-                      title="Pekan Berikutnya"
-                    >
-                      <ChevronRight size={16} />
-                    </button>
-                    {peringatanWeekOffset !== 0 && (
-                      <button
-                        onClick={() => setPeringatanWeekOffset(0)}
-                        className="ml-1 px-2 py-0.5 bg-primary/10 text-primary font-bold rounded text-[11px]"
-                      >
-                        Pekan Ini
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {(peringatanFilterMode === 'bulanan' || peringatanFilterMode === 'semua') && (
-                  <div className="flex items-center gap-2">
-                    <select
-                      value={peringatanBulan}
-                      onChange={e => setPeringatanBulan(parseInt(e.target.value))}
-                      className="px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-xs bg-gray-50 font-bold text-gray-700"
-                    >
-                      {bulanNamaList.map((bln, idx) => (
-                        <option key={idx + 1} value={idx + 1}>{bln}</option>
-                      ))}
-                    </select>
-                    <select
-                      value={peringatanTahun}
-                      onChange={e => setPeringatanTahun(parseInt(e.target.value))}
-                      className="px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-xs bg-gray-50 font-bold text-gray-700"
-                    >
-                      {[2024, 2025, 2026, 2027].map(yr => (
-                        <option key={yr} value={yr}>{yr}</option>
-                      ))}
-                    </select>
-                  </div>
+                </div>
+                {selectedSiswaIds.length > 0 && (
+                  <span className="px-[10px] py-[6px] rounded-full bg-secondary text-primary text-[13px] font-bold tabular-nums shrink-0">
+                    {selectedSiswaIds.length} dipilih
+                  </span>
                 )}
               </div>
-            </div>
 
-            {/* Sub Filters Row: Kelas, Kategori, Search */}
-            <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-gray-100">
-              <select
-                value={peringatanFilterKelas}
-                onChange={e => setPeringatanFilterKelas(e.target.value)}
-                className="px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-xs bg-gray-50 font-semibold text-gray-700"
-              >
-                <option value="">Semua Kelas</option>
-                {availableKelas.map(k => <option key={k} value={k}>Kelas {k}</option>)}
-              </select>
-
-              <select
-                value={peringatanFilterKategori}
-                onChange={e => setPeringatanFilterKategori(e.target.value)}
-                className="px-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-xs bg-gray-50 font-semibold text-gray-700"
-              >
-                <option value="semua">Semua Kategori Pelanggaran</option>
-                <option value="bolos_alfa">Hanya Bolos & Alfa</option>
-                <option value="terlambat">Hanya Terlambat</option>
-              </select>
-
-              <div className="relative flex-1 min-w-[200px]">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={15} />
-                <input
-                  type="text"
-                  placeholder="Cari siswa atau NIPD..."
-                  value={peringatanSearch}
-                  onChange={e => setPeringatanSearch(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary outline-none text-xs bg-gray-50"
-                />
-                {peringatanSearch && (
-                  <button
-                    onClick={() => setPeringatanSearch('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              <div className="p-[16px] sm:p-[26px] space-y-[26px]">
+                {holidayInfo.isLibur && (
+                  <div
+                    role="alert"
+                    className="rounded-[14px] border border-red-200 bg-red-50 p-[16px] flex flex-col sm:flex-row sm:items-center justify-between gap-[12px]"
                   >
-                    <X size={14} />
-                  </button>
+                    <div className="flex items-start gap-[12px]">
+                      <CalendarOff size={20} className="text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+                      <div className="text-[13px] text-red-800">
+                        <p className="font-bold">Presensi Manual Ditutup — Hari Libur</p>
+                        <p className="mt-0.5 text-red-700">
+                          Tanggal <strong>{tanggal}</strong> tercatat sebagai{' '}
+                          <strong>{holidayInfo.alasan}</strong>. Pilih tanggal aktif lain atau ubah
+                          pengaturan hari libur.
+                        </p>
+                      </div>
+                    </div>
+                    <Link
+                      to="/master-jam-presensi"
+                      className="inline-flex items-center gap-[6px] px-[12px] py-[8px] rounded-[10px] bg-white border border-red-200 text-red-800 hover:bg-red-100 text-xs font-bold shrink-0 self-start sm:self-center transition"
+                    >
+                      <Settings size={14} aria-hidden="true" />
+                      <span>Atur Hari Libur</span>
+                    </Link>
+                  </div>
                 )}
-              </div>
 
-              <span className="text-xs text-gray-500 font-semibold ml-auto">
-                Menampilkan <strong>{displayPeringatanList.length}</strong> siswa
-              </span>
-            </div>
-          </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-[16px]">
+                  <div className="flex flex-col gap-[6px]">
+                    <label
+                      htmlFor="manual-pilih-kelas"
+                      className="text-[10px] leading-[16px] tracking-[0.04em] uppercase font-semibold text-gray-600"
+                    >
+                      Pilih Kelas
+                    </label>
+                    <select
+                      id="manual-pilih-kelas"
+                      value={manualKelas}
+                      onChange={(e) => {
+                        setManualKelas(e.target.value);
+                        setSelectedSiswaIds([]);
+                        setManualSearch('');
+                      }}
+                      className="w-full min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:border-primary font-semibold text-[13px] text-[#1A1818] outline-none bg-gray-50 focus:bg-white transition"
+                    >
+                      <option value="">-- Pilih Kelas --</option>
+                      {availableKelas.map((k) => (
+                        <option key={k} value={k}>
+                          Kelas {k}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-          {/* Table of Violators */}
-          <div className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse whitespace-nowrap">
-                <thead className="bg-gray-50 text-gray-600 uppercase text-[11px] font-bold border-b border-gray-100">
-                  <tr>
-                    <th className="px-6 py-4">No</th>
-                    <th className="px-6 py-4">Siswa</th>
-                    <th className="px-6 py-4">Kategori Peringatan</th>
-                    <th className="px-6 py-4">Rincian Pelanggaran</th>
-                    <th className="px-6 py-4">Status Tindakan</th>
-                    <th className="px-6 py-4 text-center">Aksi Tindakan</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 text-sm">
-                  {isPeringatanLoading ? (
-                    <tr>
-                      <td colSpan="6" className="px-6 py-12 text-center text-gray-400">
-                        <div className="flex flex-col items-center justify-center gap-2">
-                          <div className="w-8 h-8 border-4 border-red-500 border-t-transparent rounded-full animate-spin"></div>
-                          <p className="font-bold text-gray-500">Mengevaluasi pelanggaran kehadiran...</p>
+                  <div className="flex flex-col gap-[6px]">
+                    <label
+                      htmlFor="manual-status-ket"
+                      className="text-[10px] leading-[16px] tracking-[0.04em] uppercase font-semibold text-gray-600"
+                    >
+                      Status Keterangan
+                    </label>
+                    <select
+                      id="manual-status-ket"
+                      value={manualStatus}
+                      onChange={(e) => setManualStatus(e.target.value)}
+                      className="w-full min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:border-primary font-semibold text-[13px] text-[#1A1818] outline-none bg-gray-50 focus:bg-white transition"
+                    >
+                      <option value="Sakit">Sakit</option>
+                      <option value="Izin">Izin / Acara Keluarga</option>
+                      <option value="Dispensasi">Dispensasi Sekolah</option>
+                      <option value="Alfa">Alfa (Tanpa Keterangan)</option>
+                      <option value="Bolos">Bolos</option>
+                    </select>
+                  </div>
+
+                  <div className="flex flex-col gap-[6px]">
+                    <label
+                      htmlFor="manual-alasan-input"
+                      className="text-[10px] leading-[16px] tracking-[0.04em] uppercase font-semibold text-gray-600"
+                    >
+                      Keterangan Tambahan (Opsional)
+                    </label>
+                    <input
+                      id="manual-alasan-input"
+                      type="text"
+                      value={manualAlasan}
+                      onChange={(e) => setManualAlasan(e.target.value)}
+                      placeholder="Contoh: Sakit demam, lomba antar sekolah"
+                      className="w-full min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:border-primary outline-none text-[13px] bg-gray-50 focus:bg-white transition"
+                    />
+                  </div>
+                </div>
+
+                {!manualKelas ? (
+                  <div className="rounded-[16px] border border-dashed border-gray-300 bg-surface/60 py-[42px] px-[26px] text-center">
+                    <Users size={30} className="mx-auto text-gray-400 mb-[10px]" aria-hidden="true" />
+                    <p className="text-[16px] leading-[26px] font-semibold text-[#1A1818]">
+                      Pilih Kelas Terlebih Dahulu
+                    </p>
+                    <p className="text-[13px] leading-[21px] text-gray-600 mt-[4px]">
+                      Daftar siswa yang belum melakukan presensi akan muncul setelah kelas dipilih.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="border-t border-gray-100 pt-[26px] space-y-[16px]">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-[16px]">
+                      <div className="flex items-center gap-[10px]">
+                        <h4 className="text-[16px] leading-[26px] font-semibold text-primary">
+                          Siswa Belum Absen — Kelas {manualKelas}
+                        </h4>
+                        <span className="px-[10px] py-[4px] rounded-full bg-primaryContainer text-primary text-[13px] font-semibold tabular-nums">
+                          {filteredSiswa.length} siswa
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-[10px]">
+                        <div className="relative">
+                          <Search
+                            size={15}
+                            aria-hidden="true"
+                            className="absolute left-[12px] top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+                          />
+                          <input
+                            type="search"
+                            value={manualSearch}
+                            onChange={(e) => setManualSearch(e.target.value)}
+                            placeholder="Cari nama/NIPD..."
+                            aria-label="Cari siswa di kelas ini"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            className="min-h-[42px] pl-[36px] pr-[16px] py-[10px] border border-gray-200 rounded-[10px] text-[13px] bg-gray-50 focus:bg-white focus:ring-2 focus:ring-primary outline-none w-52"
+                          />
                         </div>
-                      </td>
-                    </tr>
-                  ) : displayPeringatanList.length === 0 ? (
-                    <tr>
-                      <td colSpan="6" className="px-6 py-12 text-center">
-                        <div className="flex flex-col items-center justify-center gap-2">
-                          <CheckCircle size={40} className="text-green-500" />
-                          <h4 className="font-bold text-gray-700 text-base">Tidak Ada Pelanggaran Disiplin</h4>
-                          <p className="text-xs text-gray-400 max-w-md">
-                            Tidak ditemukan siswa yang melampaui batas ambang pelanggaran (&ge;3x mingguan atau &ge;6x bulanan) pada filter saat ini.
+
+                        <button
+                          type="button"
+                          onClick={handleSelectAll}
+                          disabled={filteredSiswa.length === 0}
+                          className="min-h-[42px] px-[16px] py-[10px] rounded-[10px] border border-gray-200 bg-white hover:bg-gray-50 text-[13px] font-semibold text-gray-700 transition disabled:opacity-50"
+                        >
+                          {allVisibleManualSelected ? 'Batal Pilih Semua' : 'Pilih Semua'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="border border-gray-200 rounded-[16px] overflow-hidden bg-white">
+                      {isManualLoading && !hasLoadedManual ? (
+                        <div
+                          role="status"
+                          aria-live="polite"
+                          className="p-[16px] grid grid-cols-1 md:grid-cols-2 gap-[16px] animate-pulse"
+                        >
+                          <span className="sr-only">Memuat daftar siswa...</span>
+                          {Array.from({ length: 6 }).map((_, i) => (
+                            <div key={i} className="h-[54px] rounded-[10px] bg-gray-100" />
+                          ))}
+                        </div>
+                      ) : filteredSiswa.length === 0 ? (
+                        <div className="py-[42px] px-[26px] text-center">
+                          <CheckCircle
+                            size={32}
+                            className="mx-auto text-emerald-600 mb-[10px]"
+                            aria-hidden="true"
+                          />
+                          <p className="text-[16px] leading-[26px] font-semibold text-[#1A1818]">
+                            {manualSearch
+                              ? 'Siswa tidak ditemukan'
+                              : `Semua siswa kelas ${manualKelas} sudah tercatat`}
+                          </p>
+                          <p className="text-[13px] leading-[21px] text-gray-600 mt-[4px]">
+                            {manualSearch
+                              ? 'Coba ubah kata kunci pencarian.'
+                              : `Tidak ada siswa tersisa yang belum presensi pada ${tanggal}.`}
                           </p>
                         </div>
-                      </td>
-                    </tr>
-                  ) : (
-                    displayPeringatanList.map((item, index) => (
-                      <tr key={item.nipd} className="hover:bg-red-50/40 transition">
-                        <td className="px-6 py-4 text-gray-500 font-bold text-xs">{index + 1}</td>
-                        <td className="px-6 py-4">
-                          <div className="flex flex-col">
-                            <span className="font-bold text-gray-900">{item.nama}</span>
-                            <span className="text-[11px] text-gray-500 font-mono">
-                              NIPD: {item.nipd} • Kelas {item.kelas}
+                      ) : (
+                        <div
+                          aria-busy={isManualLoading}
+                          className={`max-h-80 overflow-y-auto scrollbar-custom divide-y divide-gray-100 transition-opacity ${
+                            isManualLoading ? 'opacity-60 pointer-events-none' : ''
+                          }`}
+                        >
+                          {filteredSiswa.map((siswa) => {
+                            const checked = selectedSiswaIds.includes(siswa.nipd);
+                            const inputId = `manual-siswa-${siswa.nipd}`;
+                            return (
+                              <label
+                                key={siswa.id || siswa.nipd}
+                                htmlFor={inputId}
+                                className={`flex items-center justify-between gap-[16px] px-[16px] py-[12px] cursor-pointer transition ${
+                                  checked ? 'bg-primaryContainer/50' : 'hover:bg-surface'
+                                }`}
+                              >
+                                <div className="flex items-center gap-[12px] min-w-0">
+                                  <input
+                                    id={inputId}
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleSiswaSelection(siswa.nipd)}
+                                    className="w-[18px] h-[18px] accent-primary rounded cursor-pointer shrink-0"
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="text-[16px] leading-[24px] font-semibold text-[#1A1818] truncate">
+                                      {siswa.nama}
+                                    </p>
+                                    <p className="text-[13px] leading-[21px] text-gray-500 font-mono">
+                                      {siswa.nipd}
+                                    </p>
+                                  </div>
+                                </div>
+                                {checked && (
+                                  <span className="px-[10px] py-[4px] rounded-full bg-primary text-white text-[10px] leading-[16px] font-bold shrink-0">
+                                    {manualStatus}
+                                  </span>
+                                )}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-[16px] pt-[6px]">
+                      <p className="text-[13px] leading-[21px] text-gray-600">
+                        Notifikasi WhatsApp dan aplikasi akan dikirim otomatis ke wali murid terpilih.
+                      </p>
+                      <button
+                        type="submit"
+                        disabled={holidayInfo.isLibur || selectedSiswaIds.length === 0 || isProcessing}
+                        aria-busy={isProcessing}
+                        className="inline-flex items-center justify-center gap-[8px] min-h-[42px] px-[26px] py-[10px] rounded-[10px] text-[13px] font-semibold transition shadow-sm bg-primary hover:bg-primary/90 text-white disabled:bg-gray-200 disabled:text-gray-500 disabled:shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                      >
+                        {isProcessing ? (
+                          <>
+                            <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+                            <span>Menyimpan presensi...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Edit3 size={16} aria-hidden="true" />
+                            <span>
+                              Simpan Presensi {manualStatus} ({selectedSiswaIds.length} Siswa)
                             </span>
-                            <span className="text-[10px] mt-0.5">
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* PANEL 3: REKAP DATA */}
+        {currentTab === 'rekap' && (
+          <div role="tabpanel" aria-labelledby="tab-presensi-guru-rekap" className="space-y-[26px]">
+            {isRekapLoading && !hasLoadedRekap ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-[10px] sm:gap-[16px] animate-pulse"
+              >
+                <span className="sr-only">Memuat ringkasan rekap presensi...</span>
+                {Array.from({ length: 7 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="bg-white rounded-[16px] border border-gray-200 p-[16px] shadow-sm space-y-[10px]"
+                  >
+                    <div className="h-[10px] w-16 bg-gray-200 rounded-[6px]" />
+                    <div className="h-[26px] w-10 bg-gray-200 rounded-[10px]" />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <section
+                aria-label="Ringkasan rekap kehadiran"
+                className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-[10px] sm:gap-[16px]"
+              >
+                {rekapKpiCards.map((card, idx) => {
+                  const isActive = rekapFilterStatus === card.key;
+                  return (
+                    <button
+                      key={card.key}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() =>
+                        setRekapFilterStatus((prev) => (prev === card.key ? '' : card.key))
+                      }
+                      className={`text-left bg-white rounded-[16px] border p-[16px] shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                        idx === rekapKpiCards.length - 1 ? 'col-span-2 sm:col-span-1' : ''
+                      } ${
+                        isActive
+                          ? 'border-primary ring-2 ring-primary/15 bg-primaryContainer/20'
+                          : 'border-gray-200 hover:border-primary/40'
+                      }`}
+                    >
+                      <p className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600 truncate">
+                        {card.label}
+                      </p>
+                      <p
+                        className={`text-[26px] leading-[34px] tracking-[-0.015em] font-bold tabular-nums mt-[6px] ${card.valueClass}`}
+                      >
+                        {card.value}
+                      </p>
+                      <p className="text-[10px] leading-[16px] text-gray-500 mt-[4px]">
+                        {isActive ? 'Filter aktif' : 'Klik untuk filter'}
+                      </p>
+                    </button>
+                  );
+                })}
+              </section>
+            )}
+
+            <search className="block bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-hidden">
+              <div className="p-[16px] sm:px-[26px] border-b border-gray-100 flex flex-wrap items-center justify-between gap-[16px]">
+                <div className="inline-flex flex-wrap items-center gap-[6px] bg-surface p-[4px] rounded-[10px] border border-gray-200">
+                  {REKAP_MODES.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      aria-pressed={rekapFilterMode === m.id}
+                      onClick={() => setRekapFilterMode(m.id)}
+                      className={`min-h-[34px] px-[16px] py-[6px] rounded-[6px] text-[13px] font-semibold transition ${
+                        rekapFilterMode === m.id
+                          ? 'bg-primary text-white shadow-xs'
+                          : 'text-gray-600 hover:text-primary'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-[10px]">
+                  {rekapFilterMode === 'harian' && (
+                    <>
+                      <label htmlFor="rekap-tanggal" className="sr-only">
+                        Tanggal Rekap
+                      </label>
+                      <input
+                        id="rekap-tanggal"
+                        type="date"
+                        value={rekapTanggal}
+                        onChange={(e) => setRekapTanggal(e.target.value)}
+                        className="min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] text-[13px] font-semibold bg-gray-50 focus:bg-white focus:ring-2 focus:ring-primary outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setRekapTanggal(getLocalDate())}
+                        className="min-h-[42px] px-[16px] py-[10px] rounded-[10px] border border-gray-200 bg-white hover:bg-gray-50 text-[13px] font-semibold text-gray-700 transition"
+                      >
+                        Hari Ini
+                      </button>
+                    </>
+                  )}
+
+                  {rekapFilterMode === 'mingguan' && (
+                    <div className="inline-flex items-center gap-[4px] bg-gray-50 p-[4px] rounded-[10px] border border-gray-200">
+                      <button
+                        type="button"
+                        onClick={() => setRekapWeekOffset((prev) => prev - 1)}
+                        aria-label="Pekan sebelumnya"
+                        className="min-w-[34px] min-h-[34px] inline-flex items-center justify-center hover:bg-gray-200 rounded-[6px] text-gray-700 transition"
+                      >
+                        <ChevronLeft size={16} aria-hidden="true" />
+                      </button>
+                      <span className="inline-flex items-center gap-[6px] px-[10px] text-[13px] font-semibold text-primary">
+                        <CalendarDays size={15} aria-hidden="true" />
+                        <span>{formatWeekRangeLabel(rekapWeekOffset)}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setRekapWeekOffset((prev) => prev + 1)}
+                        aria-label="Pekan berikutnya"
+                        className="min-w-[34px] min-h-[34px] inline-flex items-center justify-center hover:bg-gray-200 rounded-[6px] text-gray-700 transition"
+                      >
+                        <ChevronRight size={16} aria-hidden="true" />
+                      </button>
+                      {rekapWeekOffset !== 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setRekapWeekOffset(0)}
+                          className="ml-[4px] px-[10px] py-[6px] bg-primaryContainer text-primary font-semibold rounded-[6px] text-[10px] transition"
+                        >
+                          Pekan Ini
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {rekapFilterMode === 'bulanan' && (
+                    <>
+                      <label htmlFor="rekap-bulan" className="sr-only">
+                        Bulan Rekap
+                      </label>
+                      <select
+                        id="rekap-bulan"
+                        value={rekapBulan}
+                        onChange={(e) => setRekapBulan(parseInt(e.target.value, 10))}
+                        className="min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] text-[13px] font-semibold bg-gray-50 focus:bg-white focus:ring-2 focus:ring-primary outline-none"
+                      >
+                        {BULAN_NAMA_LIST.map((bln, idx) => (
+                          <option key={idx + 1} value={idx + 1}>
+                            {bln}
+                          </option>
+                        ))}
+                      </select>
+                      <label htmlFor="rekap-tahun" className="sr-only">
+                        Tahun Rekap
+                      </label>
+                      <select
+                        id="rekap-tahun"
+                        value={rekapTahun}
+                        onChange={(e) => setRekapTahun(parseInt(e.target.value, 10))}
+                        className="min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] text-[13px] font-semibold bg-gray-50 focus:bg-white focus:ring-2 focus:ring-primary outline-none"
+                      >
+                        {yearOptions.map((yr) => (
+                          <option key={yr} value={yr}>
+                            {yr}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
+
+                  {rekapFilterMode === 'semester' && (
+                    <>
+                      <label htmlFor="rekap-semester" className="sr-only">
+                        Pilih Semester
+                      </label>
+                      <select
+                        id="rekap-semester"
+                        value={rekapSemester}
+                        onChange={(e) => setRekapSemester(e.target.value)}
+                        className="min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] text-[13px] font-semibold bg-gray-50 focus:bg-white focus:ring-2 focus:ring-primary outline-none"
+                      >
+                        <option value="ganjil">Semester Ganjil (Jul - Des)</option>
+                        <option value="genap">Semester Genap (Jan - Jun)</option>
+                      </select>
+                      <label htmlFor="rekap-tahun-semester" className="sr-only">
+                        Tahun Semester
+                      </label>
+                      <select
+                        id="rekap-tahun-semester"
+                        value={rekapTahunSemester}
+                        onChange={(e) => setRekapTahunSemester(parseInt(e.target.value, 10))}
+                        className="min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] text-[13px] font-semibold bg-gray-50 focus:bg-white focus:ring-2 focus:ring-primary outline-none"
+                      >
+                        {yearOptions.map((yr) => (
+                          <option key={yr} value={yr}>
+                            {rekapSemester === 'ganjil'
+                              ? `T.A. ${yr}/${yr + 1}`
+                              : `T.A. ${yr - 1}/${yr}`}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-[16px] sm:px-[26px] bg-surface/60 flex flex-wrap items-end gap-[16px]">
+                <div className="flex flex-col gap-[6px]">
+                  <label
+                    htmlFor="rekap-filter-kelas"
+                    className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600"
+                  >
+                    Kelas
+                  </label>
+                  <select
+                    id="rekap-filter-kelas"
+                    value={rekapFilterKelas}
+                    onChange={(e) => setRekapFilterKelas(e.target.value)}
+                    className="min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary outline-none text-[13px] bg-white font-semibold text-[#1A1818]"
+                  >
+                    <option value="">Semua Kelas</option>
+                    {availableKelas.map((k) => (
+                      <option key={k} value={k}>
+                        Kelas {k}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-[6px]">
+                  <label
+                    htmlFor="rekap-filter-status"
+                    className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600"
+                  >
+                    Status
+                  </label>
+                  <select
+                    id="rekap-filter-status"
+                    value={rekapFilterStatus}
+                    onChange={(e) => setRekapFilterStatus(e.target.value)}
+                    className="min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary outline-none text-[13px] bg-white font-semibold text-[#1A1818]"
+                  >
+                    <option value="">Semua Status</option>
+                    {STATUS_OPTIONS.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-[6px] flex-1 min-w-[200px]">
+                  <label
+                    htmlFor="rekap-search-input"
+                    className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600"
+                  >
+                    Cari Siswa
+                  </label>
+                  <div className="relative">
+                    <Search
+                      size={15}
+                      aria-hidden="true"
+                      className="absolute left-[12px] top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+                    />
+                    <input
+                      id="rekap-search-input"
+                      type="search"
+                      placeholder="Nama siswa atau NIPD..."
+                      value={rekapSearch}
+                      onChange={(e) => setRekapSearch(e.target.value)}
+                      autoCorrect="off"
+                      spellCheck={false}
+                      className="w-full min-h-[42px] pl-[36px] pr-[36px] py-[10px] border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary outline-none text-[13px] bg-white"
+                    />
+                    {rekapSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setRekapSearch('')}
+                        aria-label="Hapus pencarian"
+                        className="absolute right-[10px] top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700"
+                      >
+                        <X size={15} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-[10px] ml-auto">
+                  {hasRekapFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRekapFilterKelas('');
+                        setRekapFilterStatus('');
+                        setRekapSearch('');
+                      }}
+                      className="inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] rounded-[10px] border border-gray-200 bg-white hover:bg-gray-50 text-[13px] font-semibold text-gray-700 transition"
+                    >
+                      <RotateCcw size={14} aria-hidden="true" />
+                      <span>Reset</span>
+                    </button>
+                  )}
+                  <span className="px-[10px] py-[6px] rounded-full bg-primaryContainer text-primary text-[13px] font-semibold tabular-nums">
+                    {displayRekapData.length} data
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleExportRekapExcel}
+                    disabled={isExportingExcel}
+                    aria-busy={isExportingExcel}
+                    className="inline-flex items-center gap-[8px] min-h-[42px] px-[16px] py-[10px] rounded-[10px] bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-semibold transition shadow-xs disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/40"
+                  >
+                    {isExportingExcel ? (
+                      <>
+                        <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+                        <span>Menyiapkan Excel...</span>
+                      </>
+                    ) : (
+                      <>
+                        <FileSpreadsheet size={15} aria-hidden="true" />
+                        <span>Ekspor Excel</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </search>
+
+            {isRekapLoading && !hasLoadedRekap ? (
+              <section
+                role="status"
+                aria-live="polite"
+                className="bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-hidden"
+              >
+                <span className="sr-only">Memuat tabel rekap presensi...</span>
+                <div className="h-[46px] bg-primary/90" />
+                <div className="divide-y divide-gray-100 p-[16px] space-y-[16px] animate-pulse">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div key={idx} className="grid grid-cols-6 gap-[16px] pt-[12px] first:pt-0">
+                      <div className="h-[16px] bg-gray-200 rounded-[6px]" />
+                      <div className="h-[16px] bg-gray-200 rounded-[6px] col-span-2" />
+                      <div className="h-[16px] bg-gray-200 rounded-[6px]" />
+                      <div className="h-[22px] bg-gray-200 rounded-full" />
+                      <div className="h-[16px] bg-gray-200 rounded-[6px]" />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : displayRekapData.length === 0 ? (
+              <section className="bg-white rounded-[16px] border border-gray-200 shadow-sm px-[26px] py-[42px] text-center">
+                <div className="w-[54px] h-[54px] rounded-[16px] bg-surface border border-gray-200 text-gray-400 flex items-center justify-center mx-auto mb-[16px]">
+                  <FileText size={26} aria-hidden="true" />
+                </div>
+                <h3 className="text-[16px] leading-[26px] font-semibold text-[#1A1818]">
+                  Belum Ada Data Presensi
+                </h3>
+                <p className="text-[13px] leading-[21px] text-gray-600 mt-[6px] max-w-sm mx-auto">
+                  Tidak ditemukan catatan presensi untuk periode dan filter yang sedang dipilih.
+                </p>
+                {hasRekapFilters && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRekapFilterKelas('');
+                      setRekapFilterStatus('');
+                      setRekapSearch('');
+                    }}
+                    className="mt-[16px] inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] rounded-[10px] bg-primary text-white text-[13px] font-semibold hover:bg-primary/90 transition"
+                  >
+                    <RotateCcw size={14} aria-hidden="true" />
+                    <span>Reset Filter</span>
+                  </button>
+                )}
+              </section>
+            ) : (
+              <section
+                aria-busy={isRekapLoading}
+                className={`bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-clip transition-opacity duration-200 ${
+                  isRekapLoading ? 'opacity-60 pointer-events-none' : ''
+                }`}
+              >
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-labelledby="rekap-presensi-table-caption"
+                  className="overflow-x-auto lg:overflow-visible scrollbar-custom focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                >
+                  <table className="w-full text-left border-separate border-spacing-0 whitespace-nowrap">
+                    <caption id="rekap-presensi-table-caption" className="sr-only">
+                      Tabel rekap data kehadiran siswa
+                    </caption>
+                    <thead className="sticky-page-thead bg-primary text-white">
+                      <tr>
+                        <th
+                          scope="col"
+                          className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-center border-b border-indigo-900/40 w-12"
+                        >
+                          No
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-left border-b border-indigo-900/40"
+                        >
+                          Tanggal
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-left border-b border-indigo-900/40"
+                        >
+                          Siswa
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-center border-b border-indigo-900/40"
+                        >
+                          Masuk
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-center border-b border-indigo-900/40"
+                        >
+                          Pulang
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-center border-b border-indigo-900/40"
+                        >
+                          Status
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-left border-b border-indigo-900/40"
+                        >
+                          Keterangan
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="text-[13px] leading-[21px]">
+                      {visibleRekapData.map((log, idx) => {
+                        const badge = getRekapBadgeMeta(log.status);
+                        const StatusIcon = badge.Icon;
+                        return (
+                          <tr
+                            key={log.id || idx}
+                            className={`transition ${
+                              idx % 2 === 1
+                                ? 'bg-slate-50/60 hover:bg-primaryContainer/25'
+                                : 'bg-white hover:bg-primaryContainer/25'
+                            }`}
+                          >
+                            <td className="px-[16px] py-[12px] text-center font-semibold text-gray-500 border-b border-gray-100 tabular-nums">
+                              {idx + 1}
+                            </td>
+                            <td className="px-[16px] py-[12px] font-semibold text-gray-700 border-b border-gray-100 tabular-nums">
+                              {log.tanggal}
+                            </td>
+                            <th
+                              scope="row"
+                              className="px-[16px] py-[12px] border-b border-gray-100 font-normal"
+                            >
+                              <p className="font-semibold text-[#1A1818]">{log.nama}</p>
+                              <p className="text-[10px] leading-[16px] text-gray-500 font-mono">
+                                {log.nipd} • Kelas {log.kelas}
+                              </p>
+                            </th>
+                            <td className="px-[16px] py-[12px] text-center font-mono font-semibold text-primary border-b border-gray-100 tabular-nums">
+                              {log.waktu_masuk ? log.waktu_masuk.substring(0, 5) : '-'}
+                            </td>
+                            <td className="px-[16px] py-[12px] text-center font-mono font-semibold text-gray-700 border-b border-gray-100 tabular-nums">
+                              {log.waktu_pulang ? log.waktu_pulang.substring(0, 5) : '-'}
+                            </td>
+                            <td className="px-[16px] py-[12px] text-center border-b border-gray-100">
+                              <span
+                                className={`inline-flex items-center gap-[6px] px-[10px] py-[4px] rounded-full text-[13px] font-semibold border ${badge.className}`}
+                              >
+                                <StatusIcon size={13} aria-hidden="true" />
+                                <span>{log.status}</span>
+                              </span>
+                            </td>
+                            <td className="px-[16px] py-[12px] text-gray-600 border-b border-gray-100 whitespace-normal max-w-xs">
+                              {log.alasan && log.alasan !== '-' ? log.alasan : '-'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {displayRekapData.length > visibleRekapLimit && (
+                  <div className="px-[26px] py-[16px] bg-surface border-t border-gray-200 flex flex-wrap items-center justify-between gap-[10px]">
+                    <p className="text-[13px] text-gray-600 tabular-nums">
+                      Menampilkan <strong>{visibleRekapData.length}</strong> dari{' '}
+                      <strong>{displayRekapData.length}</strong> catatan presensi
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setVisibleRekapLimit((prev) => prev + 100)}
+                      className="min-h-[42px] px-[16px] py-[10px] rounded-[10px] border border-gray-200 bg-white hover:bg-gray-50 text-primary text-[13px] font-semibold transition"
+                    >
+                      Tampilkan 100 Data Berikutnya ({displayRekapData.length - visibleRekapLimit} tersisa)
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+        )}
+
+        {/* PANEL 4: PERINGATAN DISIPLIN */}
+        {currentTab === 'peringatan' && (
+          <div
+            role="tabpanel"
+            aria-labelledby="tab-presensi-guru-peringatan"
+            className="space-y-[26px]"
+          >
+            <div className="bg-red-50/70 border border-red-200 rounded-[16px] p-[16px] sm:px-[26px] flex items-start gap-[16px]">
+              <div className="w-[42px] h-[42px] rounded-[10px] bg-red-100 text-red-700 flex items-center justify-center shrink-0">
+                <ShieldAlert size={20} aria-hidden="true" />
+              </div>
+              <div>
+                <h3 className="text-[16px] leading-[26px] font-semibold text-red-900">
+                  Monitoring Ambang Pelanggaran Kedisiplinan
+                </h3>
+                <p className="text-[13px] leading-[21px] text-red-800/90 mt-[4px] max-w-3xl">
+                  Siswa yang tercatat melanggar (Alfa, Bolos, atau Terlambat) sebanyak{' '}
+                  <strong>≥ 3 kali dalam 7 hari / sepekan</strong> atau{' '}
+                  <strong>≥ 6 kali dalam 30 hari / sebulan</strong> otomatis masuk daftar pembinaan
+                  dan penerbitan surat panggilan wali murid.
+                </p>
+              </div>
+            </div>
+
+            <section
+              aria-label="Ringkasan peringatan disiplin"
+              className="grid grid-cols-2 lg:grid-cols-4 gap-[16px]"
+            >
+              {[
+                { label: 'Total Siswa Terjaring', value: warningSummary.totalSiswa, sub: 'Siswa aktif', cls: 'text-red-700' },
+                { label: 'Peringatan Mingguan', value: warningSummary.mingguanCount, sub: '≥ 3x dalam 1 pekan', cls: 'text-amber-800' },
+                { label: 'Peringatan Bulanan', value: warningSummary.bulananCount, sub: '≥ 6x dalam 1 bulan', cls: 'text-red-700' },
+                { label: 'Total Kasus Pelanggaran', value: warningSummary.totalKasus, sub: 'Insiden tercatat', cls: 'text-primary' },
+              ].map((card) => (
+                <div
+                  key={card.label}
+                  className="bg-white rounded-[16px] border border-gray-200 p-[16px] sm:px-[26px] shadow-sm"
+                >
+                  <p className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600">
+                    {card.label}
+                  </p>
+                  <p
+                    className={`text-[26px] leading-[34px] tracking-[-0.015em] font-bold tabular-nums mt-[6px] ${card.cls}`}
+                  >
+                    {card.value}
+                  </p>
+                  <p className="text-[13px] leading-[21px] text-gray-600 mt-[4px]">{card.sub}</p>
+                </div>
+              ))}
+            </section>
+
+            <search className="block bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-hidden">
+              <div className="p-[16px] sm:px-[26px] border-b border-gray-100 flex flex-wrap items-center justify-between gap-[16px]">
+                <div className="flex flex-wrap items-center gap-[6px]">
+                  {PERINGATAN_MODES.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      aria-pressed={peringatanFilterMode === m.id}
+                      onClick={() => setPeringatanFilterMode(m.id)}
+                      className={`min-h-[42px] px-[16px] py-[10px] rounded-[10px] text-[13px] font-semibold transition ${
+                        peringatanFilterMode === m.id
+                          ? 'bg-primary text-white shadow-xs'
+                          : 'bg-gray-50 text-gray-700 border border-gray-200 hover:border-primary/40'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-[10px]">
+                  {peringatanFilterMode === '7_hari' && (
+                    <span className="inline-flex items-center gap-[6px] bg-amber-50 text-amber-800 border border-amber-200 px-[16px] py-[10px] rounded-[10px] text-[13px] font-semibold">
+                      <Calendar size={15} aria-hidden="true" />
+                      <span>Rolling 7 Hari Terakhir</span>
+                    </span>
+                  )}
+
+                  {peringatanFilterMode === '30_hari' && (
+                    <span className="inline-flex items-center gap-[6px] bg-red-50 text-red-700 border border-red-200 px-[16px] py-[10px] rounded-[10px] text-[13px] font-semibold">
+                      <Calendar size={15} aria-hidden="true" />
+                      <span>Rolling 30 Hari Terakhir</span>
+                    </span>
+                  )}
+
+                  {peringatanFilterMode === 'mingguan' && (
+                    <div className="inline-flex items-center gap-[4px] bg-gray-50 p-[4px] rounded-[10px] border border-gray-200">
+                      <button
+                        type="button"
+                        onClick={() => setPeringatanWeekOffset((prev) => prev - 1)}
+                        aria-label="Pekan sebelumnya"
+                        className="min-w-[34px] min-h-[34px] inline-flex items-center justify-center hover:bg-gray-200 rounded-[6px] text-gray-700 transition"
+                      >
+                        <ChevronLeft size={16} aria-hidden="true" />
+                      </button>
+                      <span className="text-[13px] font-semibold text-primary px-[10px]">
+                        {formatWeekRangeLabel(peringatanWeekOffset)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPeringatanWeekOffset((prev) => prev + 1)}
+                        aria-label="Pekan berikutnya"
+                        className="min-w-[34px] min-h-[34px] inline-flex items-center justify-center hover:bg-gray-200 rounded-[6px] text-gray-700 transition"
+                      >
+                        <ChevronRight size={16} aria-hidden="true" />
+                      </button>
+                      {peringatanWeekOffset !== 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setPeringatanWeekOffset(0)}
+                          className="ml-[4px] px-[10px] py-[6px] bg-primaryContainer text-primary font-semibold rounded-[6px] text-[10px]"
+                        >
+                          Pekan Ini
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {(peringatanFilterMode === 'bulanan' || peringatanFilterMode === 'semua') && (
+                    <>
+                      <label htmlFor="peringatan-bulan" className="sr-only">
+                        Bulan Peringatan
+                      </label>
+                      <select
+                        id="peringatan-bulan"
+                        value={peringatanBulan}
+                        onChange={(e) => setPeringatanBulan(parseInt(e.target.value, 10))}
+                        className="min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] text-[13px] font-semibold bg-gray-50 focus:bg-white focus:ring-2 focus:ring-primary outline-none"
+                      >
+                        {BULAN_NAMA_LIST.map((bln, idx) => (
+                          <option key={idx + 1} value={idx + 1}>
+                            {bln}
+                          </option>
+                        ))}
+                      </select>
+                      <label htmlFor="peringatan-tahun" className="sr-only">
+                        Tahun Peringatan
+                      </label>
+                      <select
+                        id="peringatan-tahun"
+                        value={peringatanTahun}
+                        onChange={(e) => setPeringatanTahun(parseInt(e.target.value, 10))}
+                        className="min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] text-[13px] font-semibold bg-gray-50 focus:bg-white focus:ring-2 focus:ring-primary outline-none"
+                      >
+                        {yearOptions.map((yr) => (
+                          <option key={yr} value={yr}>
+                            {yr}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-[16px] sm:px-[26px] bg-surface/60 flex flex-wrap items-end gap-[16px]">
+                <div className="flex flex-col gap-[6px]">
+                  <label
+                    htmlFor="peringatan-filter-kelas"
+                    className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600"
+                  >
+                    Kelas
+                  </label>
+                  <select
+                    id="peringatan-filter-kelas"
+                    value={peringatanFilterKelas}
+                    onChange={(e) => setPeringatanFilterKelas(e.target.value)}
+                    className="min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary outline-none text-[13px] bg-white font-semibold text-[#1A1818]"
+                  >
+                    <option value="">Semua Kelas</option>
+                    {availableKelas.map((k) => (
+                      <option key={k} value={k}>
+                        Kelas {k}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-[6px]">
+                  <label
+                    htmlFor="peringatan-filter-kategori"
+                    className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600"
+                  >
+                    Kategori
+                  </label>
+                  <select
+                    id="peringatan-filter-kategori"
+                    value={peringatanFilterKategori}
+                    onChange={(e) => setPeringatanFilterKategori(e.target.value)}
+                    className="min-h-[42px] px-[16px] py-[10px] border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary outline-none text-[13px] bg-white font-semibold text-[#1A1818]"
+                  >
+                    <option value="semua">Semua Kategori</option>
+                    <option value="bolos_alfa">Hanya Bolos &amp; Alfa</option>
+                    <option value="terlambat">Hanya Terlambat</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-[6px] flex-1 min-w-[200px]">
+                  <label
+                    htmlFor="peringatan-search-input"
+                    className="text-[10px] leading-[16px] tracking-[0.04em] font-semibold uppercase text-gray-600"
+                  >
+                    Cari Siswa
+                  </label>
+                  <div className="relative">
+                    <Search
+                      size={15}
+                      aria-hidden="true"
+                      className="absolute left-[12px] top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+                    />
+                    <input
+                      id="peringatan-search-input"
+                      type="search"
+                      placeholder="Nama siswa atau NIPD..."
+                      value={peringatanSearch}
+                      onChange={(e) => setPeringatanSearch(e.target.value)}
+                      autoCorrect="off"
+                      spellCheck={false}
+                      className="w-full min-h-[42px] pl-[36px] pr-[36px] py-[10px] border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary outline-none text-[13px] bg-white"
+                    />
+                    {peringatanSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setPeringatanSearch('')}
+                        aria-label="Hapus pencarian"
+                        className="absolute right-[10px] top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700"
+                      >
+                        <X size={15} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-[10px] ml-auto">
+                  {hasPeringatanFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPeringatanFilterMode('semua');
+                        setPeringatanFilterKelas('');
+                        setPeringatanFilterKategori('semua');
+                        setPeringatanSearch('');
+                      }}
+                      className="inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] rounded-[10px] border border-gray-200 bg-white hover:bg-gray-50 text-[13px] font-semibold text-gray-700 transition"
+                    >
+                      <RotateCcw size={14} aria-hidden="true" />
+                      <span>Reset</span>
+                    </button>
+                  )}
+                  <span className="px-[10px] py-[6px] rounded-full bg-primaryContainer text-primary text-[13px] font-semibold tabular-nums">
+                    {displayPeringatanList.length} siswa
+                  </span>
+                </div>
+              </div>
+            </search>
+
+            {isPeringatanLoading && !hasLoadedPeringatan ? (
+              <section
+                role="status"
+                aria-live="polite"
+                className="bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-hidden"
+              >
+                <span className="sr-only">Mengevaluasi data pelanggaran kedisiplinan...</span>
+                <div className="h-[46px] bg-primary/90" />
+                <div className="divide-y divide-gray-100 p-[16px] space-y-[16px] animate-pulse">
+                  {Array.from({ length: 5 }).map((_, idx) => (
+                    <div key={idx} className="grid grid-cols-6 gap-[16px] pt-[12px] first:pt-0">
+                      <div className="h-[16px] bg-gray-200 rounded-[6px]" />
+                      <div className="h-[16px] bg-gray-200 rounded-[6px] col-span-2" />
+                      <div className="h-[22px] bg-gray-200 rounded-full" />
+                      <div className="h-[22px] bg-gray-200 rounded-full" />
+                      <div className="h-[26px] bg-gray-200 rounded-[10px]" />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : displayPeringatanList.length === 0 ? (
+              <section className="bg-white rounded-[16px] border border-gray-200 shadow-sm px-[26px] py-[42px] text-center">
+                <div className="w-[54px] h-[54px] rounded-[16px] bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center mx-auto mb-[16px]">
+                  <CheckCircle size={26} aria-hidden="true" />
+                </div>
+                <h3 className="text-[16px] leading-[26px] font-semibold text-[#1A1818]">
+                  Tidak Ada Pelanggaran Disiplin
+                </h3>
+                <p className="text-[13px] leading-[21px] text-gray-600 mt-[6px] max-w-md mx-auto">
+                  Tidak ditemukan siswa yang melampaui ambang batas pelanggaran (≥ 3x mingguan atau
+                  ≥ 6x bulanan) pada filter saat ini.
+                </p>
+              </section>
+            ) : (
+              <section
+                aria-busy={isPeringatanLoading}
+                className={`bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-clip transition-opacity duration-200 ${
+                  isPeringatanLoading ? 'opacity-60 pointer-events-none' : ''
+                }`}
+              >
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-labelledby="peringatan-disiplin-table-caption"
+                  className="overflow-x-auto lg:overflow-visible scrollbar-custom focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                >
+                  <table className="w-full text-left border-separate border-spacing-0 whitespace-nowrap">
+                    <caption id="peringatan-disiplin-table-caption" className="sr-only">
+                      Tabel siswa terjaring peringatan kedisiplinan presensi
+                    </caption>
+                    <thead className="sticky-page-thead bg-primary text-white">
+                      <tr>
+                        <th
+                          scope="col"
+                          className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-center border-b border-indigo-900/40 w-12"
+                        >
+                          No
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-left border-b border-indigo-900/40"
+                        >
+                          Siswa
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-left border-b border-indigo-900/40"
+                        >
+                          Kategori Peringatan
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-center border-b border-indigo-900/40"
+                        >
+                          Rincian
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-center border-b border-indigo-900/40"
+                        >
+                          Status Tindakan
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-[16px] py-[12px] text-[10px] sm:text-[13px] font-bold uppercase tracking-[0.04em] text-center border-b border-indigo-900/40"
+                        >
+                          Aksi
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="text-[13px] leading-[21px]">
+                      {displayPeringatanList.map((item, index) => (
+                        <tr
+                          key={item.nipd}
+                          className={`transition ${
+                            index % 2 === 1
+                              ? 'bg-slate-50/60 hover:bg-red-50/40'
+                              : 'bg-white hover:bg-red-50/40'
+                          }`}
+                        >
+                          <td className="px-[16px] py-[12px] text-center font-semibold text-gray-500 border-b border-gray-100 tabular-nums">
+                            {index + 1}
+                          </td>
+                          <th
+                            scope="row"
+                            className="px-[16px] py-[12px] border-b border-gray-100 font-normal"
+                          >
+                            <p className="font-semibold text-[#1A1818]">{item.nama}</p>
+                            <p className="text-[10px] leading-[16px] text-gray-500 font-mono">
+                              NIPD: {item.nipd} • Kelas {item.kelas}
+                            </p>
+                            <p className="text-[10px] leading-[16px] mt-[2px]">
                               {item.wa_ortu ? (
-                                <span className="text-emerald-600 font-semibold">WA Ortu: {item.wa_ortu}</span>
+                                <span className="text-emerald-700 font-semibold">
+                                  WA Ortu: {item.wa_ortu}
+                                </span>
                               ) : (
                                 <span className="text-gray-400 italic">Tanpa kontak WA</span>
                               )}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-6 py-4">
-                          <div className="flex flex-col gap-1">
-                            {item.is7Days && (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-black bg-amber-100 text-amber-800 border border-amber-200">
-                                <AlertTriangle size={12} /> 7 Hari: {item.count7Days}x
-                              </span>
-                            )}
-                            {item.isMingguan && (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-black bg-yellow-100 text-yellow-800 border border-yellow-200">
-                                <AlertTriangle size={12} /> Mingguan: {item.countMinggu}x
-                              </span>
-                            )}
-                            {item.is30Days && (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-black bg-rose-100 text-rose-800 border border-rose-200">
-                                <AlertCircle size={12} /> 30 Hari: {item.count30Days}x
-                              </span>
-                            )}
-                            {item.isBulanan && (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-black bg-purple-100 text-purple-800 border border-purple-200">
-                                <AlertCircle size={12} /> Bulanan: {item.countBulan}x
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-6 py-4">
-                          <div className="flex items-center gap-1.5">
-                            <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-yellow-50 text-yellow-700 border border-yellow-200" title="Terlambat">
-                              T: {item.jmlTerlambat}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-red-50 text-red-700 border border-red-200" title="Bolos">
-                              B: {item.jmlBolos}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200" title="Alfa">
-                              A: {item.jmlAlfa}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-6 py-4">
-                          {item.isBulanan || (item.isMingguan && item.isBulanan) ? (
-                            <span className="px-3 py-1 rounded-full text-[11px] font-extrabold bg-red-600 text-white shadow-sm shadow-red-600/20">
-                              Surat Panggilan (SP 2)
-                            </span>
-                          ) : (
-                            <span className="px-3 py-1 rounded-full text-[11px] font-extrabold bg-amber-500 text-white shadow-sm shadow-amber-500/20">
-                              Peringatan Lisan / SP 1
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-6 py-4 text-center">
-                          <div className="flex items-center justify-center gap-2">
-                            <button
-                              onClick={() => setSelectedViolator(item)}
-                              className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs flex items-center gap-1 transition"
-                              title="Lihat Detail Riwayat Pelanggaran"
-                            >
-                              <Eye size={13} /> Log
-                            </button>
-
-                            <button
-                              onClick={() => setSuratPeringatanModal(item)}
-                              className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold rounded-xl text-xs flex items-center gap-1 transition"
-                              title="Cetak Surat Peringatan & Panggilan"
-                            >
-                              <Printer size={13} /> Surat
-                            </button>
-
-                            {item.wa_ortu && (
-                              <button
-                                onClick={() => handleSendWaPeringatan(item)}
-                                disabled={isSendingWa}
-                                className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-xl text-xs flex items-center gap-1 transition"
-                                title="Kirim Notifikasi WA ke Orang Tua"
+                            </p>
+                          </th>
+                          <td className="px-[16px] py-[12px] border-b border-gray-100">
+                            <div className="flex flex-wrap gap-[6px] max-w-[240px]">
+                              {item.is7Days && (
+                                <span className="inline-flex items-center gap-[4px] px-[10px] py-[2px] rounded-full text-[10px] leading-[16px] font-bold bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
+                                  <AlertTriangle size={11} aria-hidden="true" /> 7 Hari:{' '}
+                                  {item.count7Days}x
+                                </span>
+                              )}
+                              {item.isMingguan && (
+                                <span className="inline-flex items-center gap-[4px] px-[10px] py-[2px] rounded-full text-[10px] leading-[16px] font-bold bg-amber-50 text-amber-800 border border-amber-200 tabular-nums">
+                                  <AlertTriangle size={11} aria-hidden="true" /> Mingguan:{' '}
+                                  {item.countMinggu}x
+                                </span>
+                              )}
+                              {item.is30Days && (
+                                <span className="inline-flex items-center gap-[4px] px-[10px] py-[2px] rounded-full text-[10px] leading-[16px] font-bold bg-red-50 text-red-700 border border-red-200 tabular-nums">
+                                  <AlertCircle size={11} aria-hidden="true" /> 30 Hari:{' '}
+                                  {item.count30Days}x
+                                </span>
+                              )}
+                              {item.isBulanan && (
+                                <span className="inline-flex items-center gap-[4px] px-[10px] py-[2px] rounded-full text-[10px] leading-[16px] font-bold bg-red-50 text-red-700 border border-red-200 tabular-nums">
+                                  <AlertCircle size={11} aria-hidden="true" /> Bulanan:{' '}
+                                  {item.countBulan}x
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-[16px] py-[12px] text-center border-b border-gray-100">
+                            <div className="inline-flex items-center gap-[6px] tabular-nums">
+                              <span
+                                className="px-[8px] py-[2px] rounded-[6px] text-[10px] leading-[16px] font-bold bg-amber-50 text-amber-800 border border-amber-200"
+                                title="Terlambat"
                               >
-                                <Send size={13} /> WA
-                              </button>
+                                T: {item.jmlTerlambat}
+                              </span>
+                              <span
+                                className="px-[8px] py-[2px] rounded-[6px] text-[10px] leading-[16px] font-bold bg-red-50 text-red-700 border border-red-200"
+                                title="Bolos"
+                              >
+                                B: {item.jmlBolos}
+                              </span>
+                              <span
+                                className="px-[8px] py-[2px] rounded-[6px] text-[10px] leading-[16px] font-bold bg-red-50 text-red-700 border border-red-200"
+                                title="Alfa"
+                              >
+                                A: {item.jmlAlfa}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-[16px] py-[12px] text-center border-b border-gray-100">
+                            {item.isBulanan || item.is30Days ? (
+                              <span className="inline-flex px-[10px] py-[4px] rounded-full text-[10px] leading-[16px] font-bold bg-red-600 text-white">
+                                Surat Panggilan (SP 2)
+                              </span>
+                            ) : (
+                              <span className="inline-flex px-[10px] py-[4px] rounded-full text-[10px] leading-[16px] font-bold bg-amber-50 text-amber-800 border border-amber-300">
+                                Peringatan Lisan / SP 1
+                              </span>
                             )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+                          </td>
+                          <td className="px-[16px] py-[12px] text-center border-b border-gray-100">
+                            <div className="inline-flex items-center justify-center gap-[6px]">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedViolator(item)}
+                                aria-label={`Lihat log pelanggaran ${item.nama}`}
+                                className="inline-flex items-center gap-[4px] min-h-[38px] px-[10px] py-[6px] rounded-[10px] border border-gray-200 bg-white hover:bg-gray-50 text-gray-800 font-semibold text-[13px] transition"
+                              >
+                                <Eye size={14} aria-hidden="true" />
+                                <span>Log</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setSuratPeringatanModal(item)}
+                                aria-label={`Cetak surat peringatan ${item.nama}`}
+                                className="inline-flex items-center gap-[4px] min-h-[38px] px-[10px] py-[6px] rounded-[10px] bg-primaryContainer hover:bg-primary/15 text-primary font-semibold text-[13px] transition"
+                              >
+                                <Printer size={14} aria-hidden="true" />
+                                <span>Surat</span>
+                              </button>
+
+                              {item.wa_ortu && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSendWaPeringatan(item)}
+                                  disabled={isSendingWa}
+                                  aria-label={`Kirim peringatan WhatsApp ke orang tua ${item.nama}`}
+                                  className="inline-flex items-center gap-[4px] min-h-[38px] px-[10px] py-[6px] rounded-[10px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[13px] transition disabled:opacity-60"
+                                >
+                                  {isSendingWa ? (
+                                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Send size={14} aria-hidden="true" />
+                                  )}
+                                  <span>WA</span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* MODAL 1: DETAIL LOG PELANGGARAN SISWA */}
       {selectedViolator && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            {/* Modal Header */}
-            <div className="p-6 bg-gradient-to-r from-red-600 to-rose-700 text-white flex justify-between items-start">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-log-pelanggaran-title"
+          className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-[16px] backdrop-blur-sm print:hidden"
+          onClick={() => setSelectedViolator(null)}
+        >
+          <div
+            className="bg-white rounded-[16px] max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-gray-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-[26px] py-[16px] bg-primary text-white flex justify-between items-start gap-[16px]">
               <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="px-2.5 py-0.5 rounded-full bg-white/20 text-xs font-bold uppercase tracking-wider">
+                <div className="flex flex-wrap items-center gap-[8px] mb-[4px]">
+                  <span className="px-[10px] py-[2px] rounded-full bg-white/15 text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em]">
                     Detail Log Pelanggaran
                   </span>
-                  <span className="px-2.5 py-0.5 rounded-full bg-red-800 text-xs font-bold">
+                  <span className="px-[10px] py-[2px] rounded-full bg-secondary text-primary text-[10px] leading-[16px] font-bold">
                     Kelas {selectedViolator.kelas}
                   </span>
                 </div>
-                <h3 className="text-2xl font-black">{selectedViolator.nama}</h3>
-                <p className="text-white/80 text-xs font-mono mt-0.5">
-                  NIPD: {selectedViolator.nipd} {selectedViolator.wa_ortu && `• WA: ${selectedViolator.wa_ortu}`}
+                <h3 id="modal-log-pelanggaran-title" className="text-[20px] leading-[26px] font-semibold">
+                  {selectedViolator.nama}
+                </h3>
+                <p className="text-indigo-200 text-[13px] leading-[21px] font-mono mt-[2px]">
+                  NIPD: {selectedViolator.nipd}
+                  {selectedViolator.wa_ortu ? ` • WA: ${selectedViolator.wa_ortu}` : ''}
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setSelectedViolator(null)}
-                className="p-2 text-white/80 hover:text-white hover:bg-white/10 rounded-full transition"
+                aria-label="Tutup dialog"
+                className="min-w-[42px] min-h-[42px] inline-flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 rounded-[10px] transition"
               >
-                <X size={20} />
+                <X size={20} aria-hidden="true" />
               </button>
             </div>
 
-            {/* Breakdown Pelanggaran */}
-            <div className="grid grid-cols-3 gap-3 p-4 bg-gray-50 border-b border-gray-100 text-center">
-              <div className="bg-yellow-50 p-2.5 rounded-xl border border-yellow-100">
-                <span className="text-[11px] font-bold text-yellow-700 uppercase block">Terlambat</span>
-                <span className="text-xl font-black text-yellow-800">{selectedViolator.jmlTerlambat}</span>
-              </div>
-              <div className="bg-red-50 p-2.5 rounded-xl border border-red-100">
-                <span className="text-[11px] font-bold text-red-700 uppercase block">Bolos</span>
-                <span className="text-xl font-black text-red-800">{selectedViolator.jmlBolos}</span>
-              </div>
-              <div className="bg-rose-50 p-2.5 rounded-xl border border-rose-100">
-                <span className="text-[11px] font-bold text-rose-700 uppercase block">Alfa</span>
-                <span className="text-xl font-black text-rose-800">{selectedViolator.jmlAlfa}</span>
-              </div>
+            <div className="grid grid-cols-3 gap-[10px] p-[16px] bg-surface border-b border-gray-200 text-center">
+              {[
+                { label: 'Terlambat', value: selectedViolator.jmlTerlambat, cls: 'text-amber-800' },
+                { label: 'Bolos', value: selectedViolator.jmlBolos, cls: 'text-red-700' },
+                { label: 'Alfa', value: selectedViolator.jmlAlfa, cls: 'text-red-700' },
+              ].map((stat) => (
+                <div key={stat.label} className="bg-white p-[12px] rounded-[10px] border border-gray-200">
+                  <span className="text-[10px] leading-[16px] font-semibold text-gray-600 uppercase tracking-[0.04em] block">
+                    {stat.label}
+                  </span>
+                  <span className={`text-[20px] leading-[26px] font-bold tabular-nums ${stat.cls}`}>
+                    {stat.value}
+                  </span>
+                </div>
+              ))}
             </div>
 
-            {/* Tabel Log Riwayat Pelanggaran */}
-            <div className="p-6 overflow-y-auto flex-1">
-              <h4 className="font-bold text-gray-800 mb-3 text-sm flex items-center gap-2">
-                <Clock size={16} className="text-primary" /> Riwayat Pelanggaran Terdata
+            <div className="p-[26px] overflow-y-auto flex-1 scrollbar-custom">
+              <h4 className="font-semibold text-[#1A1818] mb-[12px] text-[16px] leading-[26px] flex items-center gap-[8px]">
+                <Clock size={16} className="text-primary" aria-hidden="true" />
+                <span>Riwayat Pelanggaran Terdata</span>
               </h4>
-              <div className="border border-gray-100 rounded-2xl overflow-hidden">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead className="bg-gray-50 text-gray-600 uppercase font-bold border-b border-gray-100">
+              <div className="border border-gray-200 rounded-[10px] overflow-x-auto">
+                <table className="w-full text-left border-separate border-spacing-0 text-[13px]">
+                  <thead className="bg-primary text-white uppercase text-[10px] tracking-[0.04em] font-bold">
                     <tr>
-                      <th className="px-4 py-3">Tanggal</th>
-                      <th className="px-4 py-3">Masuk</th>
-                      <th className="px-4 py-3">Pulang</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Keterangan</th>
+                      <th scope="col" className="px-[16px] py-[10px]">
+                        Tanggal
+                      </th>
+                      <th scope="col" className="px-[16px] py-[10px] text-center">
+                        Masuk
+                      </th>
+                      <th scope="col" className="px-[16px] py-[10px] text-center">
+                        Pulang
+                      </th>
+                      <th scope="col" className="px-[16px] py-[10px] text-center">
+                        Status
+                      </th>
+                      <th scope="col" className="px-[16px] py-[10px]">
+                        Keterangan
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {selectedViolator.violationsList && selectedViolator.violationsList.length > 0 ? (
+                    {selectedViolator.violationsList?.length > 0 ? (
                       selectedViolator.violationsList.map((v, idx) => (
-                        <tr key={idx} className="hover:bg-gray-50 transition">
-                          <td className="px-4 py-3 font-bold text-gray-700">{v.tanggal}</td>
-                          <td className="px-4 py-3 font-mono text-primary font-bold">{v.waktu_masuk || '-'}</td>
-                          <td className="px-4 py-3 font-mono text-red-500 font-bold">{v.waktu_pulang || '-'}</td>
-                          <td className="px-4 py-3">
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${v.status === 'Terlambat' ? 'bg-yellow-100 text-yellow-800' :
-                                v.status === 'Bolos' ? 'bg-red-100 text-red-800' :
-                                  'bg-rose-100 text-rose-800'
-                              }`}>
+                        <tr key={idx} className="hover:bg-surface transition">
+                          <td className="px-[16px] py-[10px] font-semibold text-[#1A1818] tabular-nums">
+                            {v.tanggal}
+                          </td>
+                          <td className="px-[16px] py-[10px] text-center font-mono text-primary font-semibold">
+                            {v.waktu_masuk ? v.waktu_masuk.substring(0, 5) : '-'}
+                          </td>
+                          <td className="px-[16px] py-[10px] text-center font-mono text-gray-700 font-semibold">
+                            {v.waktu_pulang ? v.waktu_pulang.substring(0, 5) : '-'}
+                          </td>
+                          <td className="px-[16px] py-[10px] text-center">
+                            <span
+                              className={`inline-flex px-[8px] py-[2px] rounded-full text-[10px] leading-[16px] font-bold uppercase border ${
+                                v.status === 'Terlambat'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-red-50 text-red-700 border-red-200'
+                              }`}
+                            >
                               {v.status}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-gray-500 italic">{v.alasan || '-'}</td>
+                          <td className="px-[16px] py-[10px] text-gray-600">{v.alasan || '-'}</td>
                         </tr>
                       ))
                     ) : (
                       <tr>
-                        <td colSpan="5" className="px-4 py-6 text-center text-gray-400">Tidak ada rincian log pelanggaran.</td>
+                        <td colSpan="5" className="px-[16px] py-[26px] text-center text-gray-400">
+                          Tidak ada rincian log pelanggaran.
+                        </td>
                       </tr>
                     )}
                   </tbody>
@@ -2181,35 +3174,41 @@ export default function PresensiSiswa() {
               </div>
             </div>
 
-            {/* Modal Footer Actions */}
-            <div className="p-4 bg-gray-50 border-t border-gray-100 flex flex-wrap justify-between items-center gap-3">
-              <div className="flex gap-2">
-                <button
-                  onClick={() => {
-                    const violator = selectedViolator;
-                    setSelectedViolator(null);
-                    setSuratPeringatanModal(violator);
-                  }}
-                  className="px-4 py-2 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold rounded-xl text-xs flex items-center gap-1.5 transition"
-                >
-                  <Printer size={14} /> Cetak Surat Peringatan
-                </button>
-                {selectedViolator.wa_ortu && (
-                  <button
-                    onClick={() => handleSendWaPeringatan(selectedViolator)}
-                    disabled={isSendingWa}
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 transition shadow-sm shadow-emerald-600/20"
-                  >
-                    <Send size={14} /> Kirim Peringatan WA
-                  </button>
-                )}
-              </div>
+            <div className="px-[26px] py-[16px] bg-surface border-t border-gray-200 flex flex-wrap justify-end items-center gap-[10px]">
               <button
+                type="button"
                 onClick={() => setSelectedViolator(null)}
-                className="px-5 py-2 bg-gray-200 hover:bg-gray-300 font-bold text-gray-700 rounded-xl text-xs transition"
+                className="min-h-[42px] px-[16px] py-[10px] text-gray-700 hover:bg-gray-200/70 font-semibold rounded-[10px] text-[13px] transition mr-auto"
               >
                 Tutup
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const violator = selectedViolator;
+                  setSelectedViolator(null);
+                  setSuratPeringatanModal(violator);
+                }}
+                className="inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] bg-primaryContainer text-primary hover:bg-primary/15 font-semibold rounded-[10px] text-[13px] transition"
+              >
+                <Printer size={15} aria-hidden="true" />
+                <span>Cetak Surat Peringatan</span>
+              </button>
+              {selectedViolator.wa_ortu && (
+                <button
+                  type="button"
+                  onClick={() => handleSendWaPeringatan(selectedViolator)}
+                  disabled={isSendingWa}
+                  className="inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-[10px] text-[13px] transition shadow-xs disabled:opacity-60"
+                >
+                  {isSendingWa ? (
+                    <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Send size={15} aria-hidden="true" />
+                  )}
+                  <span>Kirim Peringatan WA</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -2217,51 +3216,82 @@ export default function PresensiSiswa() {
 
       {/* MODAL 2: CETAK SURAT PERINGATAN & PANGGILAN RESMI SEKOLAH */}
       {suratPeringatanModal && (
-        <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4 backdrop-blur-sm overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-3xl w-full my-8 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-            {/* Top Toolbar (Non-printable) */}
-            <div className="p-4 bg-gray-900 text-white flex justify-between items-center print:hidden">
-              <div className="flex items-center gap-2">
-                <ShieldAlert className="text-yellow-400" size={20} />
-                <h4 className="font-bold text-sm">Dokumen Surat Panggilan Orang Tua / Peringatan Kedisiplinan</h4>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-surat-peringatan-title"
+          className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-[16px] backdrop-blur-sm overflow-y-auto print:static print:inset-auto print:bg-white print:p-0 print:block"
+          onClick={() => setSuratPeringatanModal(null)}
+        >
+          <div
+            className="bg-white rounded-[16px] max-w-3xl w-full my-8 shadow-2xl overflow-hidden flex flex-col max-h-[92vh] print:max-h-none print:shadow-none print:rounded-none print:my-0 print:max-w-none"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-[26px] py-[16px] bg-primary text-white flex justify-between items-center gap-[16px] print:hidden">
+              <div className="flex items-center gap-[10px] min-w-0">
+                <ShieldAlert className="text-secondary shrink-0" size={18} aria-hidden="true" />
+                <h4 id="modal-surat-peringatan-title" className="font-semibold text-[16px] truncate">
+                  Surat Panggilan Orang Tua / Peringatan Kedisiplinan
+                </h4>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-[10px] shrink-0">
                 <button
+                  type="button"
                   onClick={() => window.print()}
-                  className="px-4 py-2 bg-primary hover:bg-primary/80 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 transition shadow"
+                  className="inline-flex items-center gap-[6px] min-h-[42px] px-[16px] py-[10px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-[10px] text-[13px] transition shadow-xs"
                 >
-                  <Printer size={15} /> Cetak / Print Dokumen
+                  <Printer size={15} aria-hidden="true" />
+                  <span>Cetak Dokumen</span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => setSuratPeringatanModal(null)}
-                  className="p-2 text-gray-400 hover:text-white rounded-lg transition"
+                  aria-label="Tutup pratinjau surat"
+                  className="min-w-[42px] min-h-[42px] inline-flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 rounded-[10px] transition"
                 >
-                  <X size={18} />
+                  <X size={18} aria-hidden="true" />
                 </button>
               </div>
             </div>
 
-            {/* Printable Paper Canvas */}
-            <div className="p-8 md:p-12 overflow-y-auto bg-white text-gray-900 print:p-0 print:m-0" id="surat-resmi-cetak">
-              {/* Kop Surat Resmi dari Database data_lembaga */}
+            <div
+              className="p-8 md:p-12 overflow-y-auto bg-white text-gray-900 print:p-0 print:m-0 print:overflow-visible"
+              id="surat-resmi-cetak"
+            >
               <KopSurat dataLembaga={dataLembaga} />
 
-              {/* Nomor & Perihal */}
               <div className="flex justify-between items-start text-xs mb-6">
                 <div>
-                  <p><strong>Nomor</strong> : {`042/SMPIT-HM/BK-DISP/${new Date().getFullYear()}`}</p>
-                  <p><strong>Lampiran</strong> : 1 (Satu) Lembar Rekap Kehadiran</p>
-                  <p><strong>Perihal</strong> : <span className="font-bold underline">Surat Panggilan Orang Tua / Wali Murid</span></p>
+                  <p>
+                    <strong>Nomor</strong> : {`042/SMPIT-HM/BK-DISP/${new Date().getFullYear()}`}
+                  </p>
+                  <p>
+                    <strong>Lampiran</strong> : 1 (Satu) Lembar Rekap Kehadiran
+                  </p>
+                  <p>
+                    <strong>Perihal</strong> :{' '}
+                    <span className="font-bold underline">
+                      Surat Panggilan Orang Tua / Wali Murid
+                    </span>
+                  </p>
                 </div>
                 <div className="text-right">
-                  <p>Subang, {new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date())}</p>
+                  <p>
+                    Subang,{' '}
+                    {new Intl.DateTimeFormat('id-ID', {
+                      day: 'numeric',
+                      month: 'long',
+                      year: 'numeric',
+                    }).format(new Date())}
+                  </p>
                 </div>
               </div>
 
-              {/* Kepada Yth */}
               <div className="text-xs mb-6">
                 <p>Kepada Yth.</p>
-                <p><strong>Bapak/Ibu Orang Tua / Wali Murid dari:</strong></p>
+                <p>
+                  <strong>Bapak/Ibu Orang Tua / Wali Murid dari:</strong>
+                </p>
                 <table className="mt-2 ml-4 text-xs">
                   <tbody>
                     <tr>
@@ -2284,56 +3314,82 @@ export default function PresensiSiswa() {
                 <p className="mt-2">di Tempat</p>
               </div>
 
-              {/* Isi Surat */}
               <div className="text-xs leading-relaxed text-justify space-y-3 mb-8">
                 <p>
                   <em>Assalamu'alaikum Warahmatullahi Wabarakatuh,</em>
                 </p>
                 <p>
-                  Dengan hormat, sehubungan dengan evaluasi ketertiban dan kedisiplinan belajar di {dataLembaga.nama_lembaga || 'SMP IT Hidayatul Mubtadi-ien'}, bersama surat ini kami menginformasikan bahwa ananda yang bersangkutan telah tercatat melakukan pelanggaran disiplin kehadiran dengan rincian akumulasi:
+                  Dengan hormat, sehubungan dengan evaluasi ketertiban dan kedisiplinan belajar di{' '}
+                  {dataLembaga.nama_lembaga || 'SMP IT Hidayatul Mubtadi-ien'}, bersama surat ini
+                  kami menginformasikan bahwa ananda yang bersangkutan telah tercatat melakukan
+                  pelanggaran disiplin kehadiran dengan rincian akumulasi:
                 </p>
-                <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 my-2">
+                <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 my-2 print:break-inside-avoid">
                   <ul className="list-disc list-inside space-y-1 font-semibold text-gray-800">
                     {suratPeringatanModal.jmlTerlambat > 0 && (
-                      <li>Terlambat Masuk Sekolah: <strong>{suratPeringatanModal.jmlTerlambat} kali</strong></li>
+                      <li>
+                        Terlambat Masuk Sekolah:{' '}
+                        <strong>{suratPeringatanModal.jmlTerlambat} kali</strong>
+                      </li>
                     )}
                     {suratPeringatanModal.jmlBolos > 0 && (
-                      <li>Bolos / Meninggalkan Sekolah Tanpa Izin: <strong>{suratPeringatanModal.jmlBolos} kali</strong></li>
+                      <li>
+                        Bolos / Meninggalkan Sekolah Tanpa Izin:{' '}
+                        <strong>{suratPeringatanModal.jmlBolos} kali</strong>
+                      </li>
                     )}
                     {suratPeringatanModal.jmlAlfa > 0 && (
-                      <li>Alfa / Tanpa Keterangan: <strong>{suratPeringatanModal.jmlAlfa} kali</strong></li>
+                      <li>
+                        Alfa / Tanpa Keterangan:{' '}
+                        <strong>{suratPeringatanModal.jmlAlfa} kali</strong>
+                      </li>
                     )}
                   </ul>
-                  <p className="text-[11px] text-red-600 font-bold mt-2">
+                  <p className="text-[11px] text-red-700 font-bold mt-2">
                     Status: {suratPeringatanModal.levelPeringatan || 'Peringatan Disiplin Siswa'}
                   </p>
                 </div>
                 <p>
-                  Mengingat pentingnya proses pembinaan karakter dan kelancaran proses pembelajaran ananda di sekolah, maka kami mengharapkan kehadiran Bapak/Ibu Orang Tua / Wali ke sekolah untuk memenuhi panggilan ini:
+                  Mengingat pentingnya proses pembinaan karakter dan kelancaran proses pembelajaran
+                  ananda di sekolah, maka kami mengharapkan kehadiran Bapak/Ibu Orang Tua / Wali ke
+                  sekolah untuk memenuhi panggilan ini:
                 </p>
                 <div className="ml-4 space-y-1">
-                  <p><strong>Hari / Tanggal</strong> : Senin s.d. Kamis (Jam Kerja Sekolah)</p>
-                  <p><strong>Waktu</strong> : Pukul 08.00 - 11.00 WIB</p>
-                  <p><strong>Tempat</strong> : Ruang Bimbingan Konseling (BK) {dataLembaga.nama_lembaga || 'SMP IT Hidayatul Mubtadi-ien'}</p>
-                  <p><strong>Menemui</strong> : Guru BK & Wali Kelas</p>
+                  <p>
+                    <strong>Hari / Tanggal</strong> : Senin s.d. Kamis (Jam Kerja Sekolah)
+                  </p>
+                  <p>
+                    <strong>Waktu</strong> : Pukul 08.00 - 11.00 WIB
+                  </p>
+                  <p>
+                    <strong>Tempat</strong> : Ruang Bimbingan Konseling (BK){' '}
+                    {dataLembaga.nama_lembaga || 'SMP IT Hidayatul Mubtadi-ien'}
+                  </p>
+                  <p>
+                    <strong>Menemui</strong> : Guru BK &amp; Wali Kelas
+                  </p>
                 </div>
                 <p>
-                  Demikian surat pemberitahuan dan panggilan ini kami sampaikan. Atas perhatian, pengertian, dan kerja sama yang baik dari Bapak/Ibu, kami ucapkan terima kasih.
+                  Demikian surat pemberitahuan dan panggilan ini kami sampaikan. Atas perhatian,
+                  pengertian, dan kerja sama yang baik dari Bapak/Ibu, kami ucapkan terima kasih.
                 </p>
                 <p>
                   <em>Wassalamu'alaikum Warahmatullahi Wabarakatuh.</em>
                 </p>
               </div>
 
-              {/* Tanda Tangan */}
-              <div className="grid grid-cols-3 text-center text-xs gap-4 mt-8 pt-4">
+              <div className="grid grid-cols-3 text-center text-xs gap-4 mt-8 pt-4 print:break-inside-avoid">
                 <div>
                   <p className="text-gray-500 mb-16">Wali Kelas {suratPeringatanModal.kelas},</p>
-                  <p className="font-bold border-t border-gray-300 pt-1 inline-block min-w-[120px]">( ................................ )</p>
+                  <p className="font-bold border-t border-gray-300 pt-1 inline-block min-w-[120px]">
+                    ( ................................ )
+                  </p>
                 </div>
                 <div>
                   <p className="text-gray-500 mb-16">Guru BK,</p>
-                  <p className="font-bold border-t border-gray-300 pt-1 inline-block min-w-[120px]">( ................................ )</p>
+                  <p className="font-bold border-t border-gray-300 pt-1 inline-block min-w-[120px]">
+                    ( ................................ )
+                  </p>
                 </div>
                 <div>
                   <p className="text-gray-500 mb-16">Kepala Sekolah,</p>
@@ -2359,107 +3415,146 @@ function QrScanner({ onScan, isProcessing }) {
   const onScanRef = useRef(onScan);
   const isProcessingRef = useRef(isProcessing);
 
-  const [cameraFacing, setCameraFacing] = useState('environment'); // 'environment' (belakang) | 'user' (depan)
+  const [cameraFacing, setCameraFacing] = useState('environment');
   const [cameraList, setCameraList] = useState([]);
   const [selectedCameraId, setSelectedCameraId] = useState('');
   const [isSwitching, setIsSwitching] = useState(false);
   const [scannerError, setScannerError] = useState('');
 
-  // Selalu update referensi agar tidak terjadi "stale closure"
   useEffect(() => {
     onScanRef.current = onScan;
     isProcessingRef.current = isProcessing;
   }, [onScan, isProcessing]);
 
-  // Ambil daftar kamera yang tersedia di perangkat
   useEffect(() => {
     let isMounted = true;
-    Html5Qrcode.getCameras().then(devices => {
-      if (isMounted && devices && devices.length > 0) {
-        setCameraList(devices);
-      }
-    }).catch(err => {
-      console.warn("Could not list cameras:", err);
-    });
-    return () => { isMounted = false; };
+    Html5Qrcode.getCameras()
+      .then((devices) => {
+        if (isMounted && devices?.length > 0) setCameraList(devices);
+      })
+      .catch((err) => console.warn('Could not list cameras:', err));
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   useEffect(() => {
     let isMounted = true;
     let scannerInstance = null;
+    let containerEl = null;
     setIsSwitching(true);
     setScannerError('');
 
+    const releaseMediaTracks = (el) => {
+      if (!el) return;
+      el.querySelectorAll('video').forEach((video) => {
+        const stream = video.srcObject;
+        if (stream && typeof stream.getTracks === 'function') {
+          stream.getTracks().forEach((track) => track.stop());
+        }
+        video.srcObject = null;
+      });
+    };
+
+    const stopScannerSafely = async (instance, el) => {
+      try {
+        if (instance) {
+          const state = typeof instance.getState === 'function' ? instance.getState() : 0;
+          if (instance.isScanning || state === 2 || state === 3) {
+            await instance.stop();
+          }
+          try {
+            await instance.clear();
+          } catch {
+            // Abaikan jika elemen DOM sudah di-unmount
+          }
+        }
+      } catch (e) {
+        console.warn('Cleanup scanner error:', e);
+      } finally {
+        releaseMediaTracks(el);
+      }
+    };
+
     const startScanner = async () => {
+      if (!isMounted) return;
       try {
         const el = document.getElementById(qrCodeId.current);
-        if (!el) return;
+        if (!el || !isMounted) return;
+        containerEl = el;
         el.innerHTML = '';
 
-        scannerInstance = new Html5Qrcode(qrCodeId.current);
+        const instance = new Html5Qrcode(qrCodeId.current);
+        scannerInstance = instance;
 
         const config = {
           fps: 10,
           qrbox: (viewfinderWidth, viewfinderHeight) => {
-            const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
-            const edgeSize = Math.floor(minEdge * 0.72);
+            const edgeSize = Math.floor(Math.min(viewfinderWidth, viewfinderHeight) * 0.72);
             return { width: Math.max(edgeSize, 220), height: Math.max(edgeSize, 220) };
           },
-          formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE]
+          formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
         };
 
-        let cameraTarget;
-        if (selectedCameraId) {
-          cameraTarget = { deviceId: { exact: selectedCameraId } };
-        } else {
-          cameraTarget = { facingMode: cameraFacing };
-        }
+        const cameraTarget = selectedCameraId
+          ? { deviceId: { exact: selectedCameraId } }
+          : { facingMode: cameraFacing };
 
         const handleSuccess = (decodedText) => {
-          if (!isProcessingRef.current && onScanRef.current) {
+          if (isMounted && !isProcessingRef.current && onScanRef.current) {
             onScanRef.current(decodedText);
           }
         };
 
+        let started = false;
         try {
-          await scannerInstance.start(cameraTarget, config, handleSuccess, () => {});
+          await instance.start(cameraTarget, config, handleSuccess, () => {});
+          started = true;
         } catch (firstErr) {
-          console.warn("Camera start with target failed, trying fallback:", firstErr);
-          // Fallback jika facingMode spesifik ditolak (misal desktop webcam)
+          if (!isMounted) {
+            await stopScannerSafely(instance, el);
+            return;
+          }
+          console.warn('Camera start with target failed, trying fallback:', firstErr);
           try {
-            await scannerInstance.start({ facingMode: "user" }, config, handleSuccess, () => {});
+            await instance.start({ facingMode: 'user' }, config, handleSuccess, () => {});
+            started = true;
           } catch (secondErr) {
-            console.error("All camera starts failed:", secondErr);
+            console.error('All camera starts failed:', secondErr);
             if (isMounted) {
-              setScannerError('Gagal mengakses kamera. Pastikan izin kamera telah diberikan di browser.');
+              setScannerError(
+                'Gagal mengakses kamera. Pastikan izin kamera telah diberikan di browser.'
+              );
             }
           }
         }
+
+        // Jika komponen ter-unmount saat start() masih in-flight (mis. pindah tab atau hari libur terdeteksi),
+        // langsung matikan kamera dan hentikan seluruh MediaStream track.
+        if (!isMounted && started) {
+          await stopScannerSafely(instance, el);
+        }
       } catch (err) {
-        console.error("Error init scanner:", err);
+        console.error('Error init scanner:', err);
         if (isMounted) setScannerError('Terjadi kendala saat membuka kamera.');
       } finally {
         if (isMounted) setIsSwitching(false);
       }
     };
 
-    const timer = setTimeout(startScanner, 120);
+    let startPromise = null;
+    const timer = setTimeout(() => {
+      startPromise = startScanner();
+    }, 120);
 
     return () => {
       isMounted = false;
       clearTimeout(timer);
-      if (scannerInstance) {
-        try {
-          if (scannerInstance.isScanning || scannerInstance.getState() === 2) {
-            scannerInstance.stop().then(() => {
-              scannerInstance.clear();
-            }).catch(() => {});
-          } else {
-            scannerInstance.clear();
-          }
-        } catch (e) {
-          console.warn("Cleanup scanner error:", e);
-        }
+      const cleanup = () => stopScannerSafely(scannerInstance, containerEl);
+      if (startPromise) {
+        startPromise.finally(cleanup);
+      } else {
+        cleanup();
       }
     };
   }, [cameraFacing, selectedCameraId]);
@@ -2467,61 +3562,63 @@ function QrScanner({ onScan, isProcessing }) {
   const handleSwitchCamera = () => {
     if (isSwitching) return;
     if (cameraList.length > 1) {
-      const currentIndex = cameraList.findIndex(c => c.id === selectedCameraId);
-      const nextIndex = (currentIndex + 1) % cameraList.length;
+      const nextIndex = (cameraList.findIndex((c) => c.id === selectedCameraId) + 1) % cameraList.length;
       setSelectedCameraId(cameraList[nextIndex].id);
     } else {
       setSelectedCameraId('');
-      setCameraFacing(prev => prev === 'environment' ? 'user' : 'environment');
+      setCameraFacing((prev) => (prev === 'environment' ? 'user' : 'environment'));
     }
   };
 
-  const getCameraLabel = () => {
-    if (selectedCameraId) {
-      const found = cameraList.find(c => c.id === selectedCameraId);
-      if (found) return found.label || `Kamera ${cameraList.indexOf(found) + 1}`;
-    }
-    return cameraFacing === 'environment' ? 'Kamera Belakang' : 'Kamera Depan';
-  };
+  const cameraLabel = selectedCameraId
+    ? cameraList.find((c) => c.id === selectedCameraId)?.label || 'Kamera Aktif'
+    : cameraFacing === 'environment'
+      ? 'Kamera Belakang'
+      : 'Kamera Depan';
 
   return (
-    <div className="relative w-full rounded-2xl overflow-hidden bg-black shadow-inner">
-      {/* Viewport Box */}
-      <div 
-        id={qrCodeId.current} 
+    <div className="relative w-full rounded-[16px] overflow-hidden bg-black">
+      <div
+        id={qrCodeId.current}
         className="w-full min-h-[320px] aspect-[4/3] bg-black flex items-center justify-center [&_video]:w-full [&_video]:h-full [&_video]:object-cover"
       />
 
-      {/* Floating Header Controls */}
-      <div className="absolute top-3 left-3 right-3 flex items-center justify-between z-10 pointer-events-none">
-        {/* Active Camera Badge */}
-        <div className="pointer-events-auto bg-black/60 backdrop-blur-md text-white text-[11px] font-bold px-3 py-1.5 rounded-full flex items-center gap-1.5 shadow-md border border-white/10">
-          <Camera size={13} className="text-amber-400" />
-          <span className="truncate max-w-[140px] sm:max-w-[180px]">{getCameraLabel()}</span>
+      <div className="absolute top-[12px] left-[12px] right-[12px] flex items-center justify-between z-10 pointer-events-none">
+        <div className="pointer-events-auto bg-black/65 backdrop-blur-md text-white text-[10px] leading-[16px] font-bold px-[10px] py-[6px] rounded-full flex items-center gap-[6px] shadow-md border border-white/10">
+          <Camera size={13} className="text-secondary" aria-hidden="true" />
+          <span className="truncate max-w-[140px] sm:max-w-[180px]">{cameraLabel}</span>
         </div>
 
-        {/* Switch Camera Button */}
         <button
           type="button"
           onClick={handleSwitchCamera}
           disabled={isSwitching || isProcessing}
-          className="pointer-events-auto bg-white/95 hover:bg-white text-gray-800 active:scale-95 transition-all text-xs font-bold px-3 py-1.5 rounded-full shadow-lg flex items-center gap-1.5 border border-gray-200 cursor-pointer disabled:opacity-50"
+          className="pointer-events-auto bg-white/95 hover:bg-white text-gray-800 active:scale-95 transition-all text-[13px] font-semibold px-[12px] py-[6px] rounded-full shadow-lg flex items-center gap-[6px] border border-gray-200 disabled:opacity-50"
           title="Beralih ke kamera lain"
         >
-          <SwitchCamera size={15} className={`text-primary ${isSwitching ? 'animate-spin' : ''}`} />
+          <SwitchCamera
+            size={15}
+            className={`text-primary ${isSwitching ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
           <span>Beralih Kamera</span>
         </button>
       </div>
 
-      {/* Camera Dropdown if > 1 cameras available */}
       {cameraList.length > 1 && (
-        <div className="absolute bottom-3 left-3 right-3 z-10">
+        <div className="absolute bottom-[12px] left-[12px] right-[12px] z-10">
+          <label htmlFor={`${qrCodeId.current}-select`} className="sr-only">
+            Pilih perangkat kamera
+          </label>
           <select
+            id={`${qrCodeId.current}-select`}
             value={selectedCameraId}
             onChange={(e) => setSelectedCameraId(e.target.value)}
-            className="w-full bg-black/75 backdrop-blur-md text-white text-xs font-semibold px-3 py-1.5 rounded-xl border border-white/20 outline-none cursor-pointer"
+            className="w-full bg-black/75 backdrop-blur-md text-white text-[13px] font-semibold px-[12px] py-[8px] rounded-[10px] border border-white/20 outline-none cursor-pointer"
           >
-            <option value="">Otomatis ({cameraFacing === 'environment' ? 'Kamera Belakang' : 'Kamera Depan'})</option>
+            <option value="">
+              Otomatis ({cameraFacing === 'environment' ? 'Kamera Belakang' : 'Kamera Depan'})
+            </option>
             {cameraList.map((cam, idx) => (
               <option key={cam.id || idx} value={cam.id} className="bg-gray-900 text-white">
                 {cam.label || `Kamera ${idx + 1}`}
@@ -2531,19 +3628,22 @@ function QrScanner({ onScan, isProcessing }) {
         </div>
       )}
 
-      {/* Error state */}
       {scannerError && (
-        <div className="absolute inset-0 bg-black/85 flex flex-col items-center justify-center p-6 text-center z-20">
-          <AlertCircle size={36} className="text-rose-500 mb-2" />
-          <p className="text-sm font-bold text-white mb-1">Akses Kamera Terkendala</p>
-          <p className="text-xs text-gray-400 mb-4 max-w-xs">{scannerError}</p>
+        <div className="absolute inset-0 bg-black/85 flex flex-col items-center justify-center p-[26px] text-center z-20">
+          <AlertCircle size={36} className="text-red-400 mb-[10px]" aria-hidden="true" />
+          <p className="text-[16px] leading-[26px] font-semibold text-white mb-[4px]">
+            Akses Kamera Terkendala
+          </p>
+          <p className="text-[13px] leading-[21px] text-gray-300 mb-[16px] max-w-xs">
+            {scannerError}
+          </p>
           <button
             type="button"
             onClick={handleSwitchCamera}
-            className="px-4 py-2 bg-primary hover:bg-blue-800 text-white text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-2"
+            className="min-h-[42px] px-[16px] py-[10px] bg-primary hover:bg-primary/90 text-white text-[13px] font-semibold rounded-[10px] transition flex items-center gap-[8px]"
           >
-            <SwitchCamera size={14} />
-            Coba Beralih Kamera
+            <SwitchCamera size={15} aria-hidden="true" />
+            <span>Coba Beralih Kamera</span>
           </button>
         </div>
       )}
