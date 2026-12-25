@@ -407,7 +407,7 @@ const styles = StyleSheet.create({
   emptyContainer: { padding: 40, alignItems: 'center' },
   emptyText: { color: '#ADB5BD', textAlign: 'center' },
   fab: {
-    position: 'absolute', bottom: 64, right: 24, backgroundColor: '#2a2c87',
+    position: 'absolute', bottom: 64, right: 24, backgroundColor: '#1E257F',
     width: 60, height: 60, borderRadius: 30, justifyContent: 'center', alignItems: 'center',
     shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3, shadowRadius: 4, elevation: 6

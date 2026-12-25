@@ -216,15 +216,10 @@ export default function ProfilSiswa() {
 
     setIsSaving(true);
     try {
-      const cleanNik = String(formData.nik || '').replace(/[^0-9]/g, '');
       const normalizedJk = normalizeJenisKelamin(formData.jenis_kelamin);
-      // Kolom akademik & tagihan (kelas, nipd, nisn, status_siswa, status_keaktifan, tahun_ajaran, tanggal_masuk, angkatan, kelas_mengaji) dikunci read-only
+      // 8 field identitas resmi (nama, nik, nisn, nipd, tempat_lahir, tanggal_lahir, nama_ayah, nama_ibu) + kolom akademik dikunci read-only (Data Resmi Sekolah/Dapodik)
       const payload = {
-        nama: String(formData.nama || '').trim(),
-        nik: cleanNik || null,
         jenis_kelamin: normalizedJk || null,
-        tempat_lahir: formData.tempat_lahir || null,
-        tanggal_lahir: formData.tanggal_lahir || null,
         alamat_detail: formData.alamat_detail || null,
         rt: formData.rt || null,
         rw: formData.rw || null,
@@ -233,8 +228,6 @@ export default function ProfilSiswa() {
         kabupaten: formData.kabupaten || null,
         provinsi: formData.provinsi || null,
         sekolah_asal: formData.sekolah_asal || null,
-        nama_ayah: formData.nama_ayah || null,
-        nama_ibu: formData.nama_ibu || null,
         nama_wali: formData.nama_wali || null,
         wa_ortu: formData.wa_ortu || null,
         wa_siswa: formData.wa_siswa || null,
@@ -515,13 +508,15 @@ export default function ProfilSiswa() {
                           autoComplete="name"
                           required
                           value={formData.nama || ''}
+                          readOnly
+                          disabled
+                          title="Data Resmi Dapodik — tidak dapat diubah oleh siswa"
                           onChange={handleInputChange}
                           onBlur={() => {
                             if (!isEditing) return;
                             setTouched((prev) => ({ ...prev, nama: true }));
                             setFieldErrors((prev) => ({ ...prev, nama: validateNama(formData.nama) }));
                           }}
-                          disabled={!isEditing || isSaving}
                           aria-invalid={touched.nama && Boolean(fieldErrors.nama) ? 'true' : 'false'}
                           aria-describedby={touched.nama && fieldErrors.nama ? 'siswa-nama-error' : undefined}
                           className={`${inputClass(isEditing && !isSaving)} ${
@@ -579,6 +574,9 @@ export default function ProfilSiswa() {
                           inputMode="numeric"
                           autoCorrect="off"
                           autoCapitalize="none"
+                          readOnly
+                          disabled
+                          title="Data Resmi Dapodik — tidak dapat diubah oleh siswa"
                           spellCheck={false}
                           maxLength={16}
                           value={formData.nik || ''}
@@ -588,7 +586,6 @@ export default function ProfilSiswa() {
                             setTouched((prev) => ({ ...prev, nik: true }));
                             setFieldErrors((prev) => ({ ...prev, nik: validateNik(formData.nik) }));
                           }}
-                          disabled={!isEditing || isSaving}
                           placeholder="16 digit NIK"
                           aria-invalid={touched.nik && Boolean(fieldErrors.nik) ? 'true' : 'false'}
                           aria-describedby={touched.nik && fieldErrors.nik ? 'siswa-nik-hint siswa-nik-error' : 'siswa-nik-hint'}
@@ -632,7 +629,9 @@ export default function ProfilSiswa() {
                           name="tempat_lahir"
                           value={formData.tempat_lahir || ''}
                           onChange={handleInputChange}
-                          disabled={!isEditing || isSaving}
+                          readOnly
+                          disabled
+                          title="Data Resmi Dapodik — tidak dapat diubah oleh siswa"
                           className={inputClass(isEditing && !isSaving)}
                         />
                       </div>
@@ -648,8 +647,10 @@ export default function ProfilSiswa() {
                           autoComplete="bday"
                           value={formData.tanggal_lahir || ''}
                           onChange={handleInputChange}
-                          disabled={!isEditing || isSaving}
-                          className={inputClass(isEditing && !isSaving)}
+                          readOnly
+                          disabled
+                          title="Data Resmi Dapodik — tidak dapat diubah oleh siswa"
+                          className={inputClass(false)}
                         />
                       </div>
                     </div>
@@ -867,7 +868,9 @@ export default function ProfilSiswa() {
                           name="nama_ayah"
                           value={formData.nama_ayah || ''}
                           onChange={handleInputChange}
-                          disabled={!isEditing || isSaving}
+                          readOnly
+                          disabled
+                          title="Data Resmi Dapodik — tidak dapat diubah oleh siswa"
                           className={inputClass(isEditing && !isSaving)}
                         />
                       </div>
@@ -882,7 +885,9 @@ export default function ProfilSiswa() {
                           name="nama_ibu"
                           value={formData.nama_ibu || ''}
                           onChange={handleInputChange}
-                          disabled={!isEditing || isSaving}
+                          readOnly
+                          disabled
+                          title="Data Resmi Dapodik — tidak dapat diubah oleh siswa"
                           className={inputClass(isEditing && !isSaving)}
                         />
                       </div>

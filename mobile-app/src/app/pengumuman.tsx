@@ -339,7 +339,7 @@ export default function Pengumuman() {
 
       <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content} contentContainerStyle={{ paddingBottom: 40 }}>
         {isLoading ? (
-          <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
+          <ActivityIndicator size="large" color="#1E257F" style={{ marginTop: 40 }} />
         ) : dataPengumuman.length === 0 ? (
           <View style={styles.emptyState}>
              <Megaphone size={48} color="#d1d5db" />
@@ -608,7 +608,7 @@ export default function Pengumuman() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f3f4f6' },
-  header: { backgroundColor: '#2a2c87', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
+  header: { backgroundColor: '#1E257F', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
   headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
   backBtn: { marginRight: 16 },
   headerTitle: { fontSize: 22, fontWeight: 'bold', color: '#fff' },
@@ -662,7 +662,7 @@ const styles = StyleSheet.create({
   pickerWrapper: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 10, overflow: 'hidden' },
   
   modalFooter: { paddingHorizontal: 20, paddingTop: 16, borderTopWidth: 1, borderTopColor: '#f3f4f6', backgroundColor: '#fff' },
-  btnSaveModal: { backgroundColor: '#2a2c87', paddingVertical: 14, borderRadius: 12, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
+  btnSaveModal: { backgroundColor: '#1E257F', paddingVertical: 14, borderRadius: 12, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
   btnSaveModalText: { color: '#fff', fontSize: 16, fontWeight: 'bold' },
 
   subSelectorBox: { backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', borderRadius: 12, padding: 12, marginBottom: 16 },

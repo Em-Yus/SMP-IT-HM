@@ -23,6 +23,7 @@ import {
   FlipHorizontal,
 } from 'lucide-react';
 import { supabase } from '../services/supabaseClient';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 import ModalDialog from '../components/ModalDialog';
 import {
   DEFAULT_PRIMARY_COLOR,
@@ -74,6 +75,7 @@ const DESIGN_TABS = [
 ];
 
 export default function KartuSiswa() {
+  const stickyHeaderRef = useStickyPageHeader();
   const location = useLocation();
   const preselectId = location.state?.preselectId;
   const SECRET_KEY = import.meta.env.VITE_KARTU_SISWA_SECRET || 'KARTU_SISWA_SECRET';
@@ -1490,29 +1492,38 @@ export default function KartuSiswa() {
   };
 
   return (
-    <div className="flex flex-col space-y-4 font-sans">
-      {/* Header Halaman */}
-      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center print:hidden">
-        <div>
-          <h2 className="flex items-center gap-2 text-2xl font-bold text-primary">
-            <Users className="text-primary" size={24} /> Cetak Kartu Siswa
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Ukuran PVC 56mm &times; 87.6mm &bull; 5 siswa bolak-balik per lembar A4 &bull; QR Code
-            Presensi, Login &amp; CBT
-          </p>
-        </div>
+    <div className="min-h-screen pb-16 space-y-[26px] font-sans">
+      {/* Sticky Page Header (Standar SMP IT HM 4B + Golden Ratio) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Users size={20} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] font-bold text-primary tracking-[-0.015em] truncate">
+                Cetak Kartu Siswa
+              </h1>
+              <p className="mt-0.5 text-[13px] leading-[21px] text-gray-600 truncate">
+                Ukuran PVC 56mm &times; 87.6mm &bull; 5 siswa bolak-balik per lembar A4 &bull; QR Code Presensi, Login &amp; CBT
+              </p>
+            </div>
+          </div>
 
-        <button
-          type="button"
-          onClick={() => window.print()}
-          disabled={cards.length === 0}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-blue-900 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
-        >
-          <Printer className="h-4 w-4" />
-          <span>Cetak / Simpan PDF ({cards.length} Siswa)</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            disabled={cards.length === 0}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-[10px] bg-primary px-4 py-2.5 text-[13px] leading-none font-bold text-white shadow-xs transition hover:bg-indigo-900 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto cursor-pointer shrink-0"
+          >
+            <Printer className="h-4 w-4" />
+            <span>Cetak / Simpan PDF ({cards.length} Siswa)</span>
+          </button>
+        </div>
+      </header>
 
       {/* Bar Kontrol Atas Ringkas (Pola SDN Sukaseneng) */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm print:hidden">

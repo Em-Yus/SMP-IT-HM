@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { 
-  X, CheckCircle2, XCircle, Copy, ArrowRight, Save, 
+  X, CheckCircle2, XCircle, ArrowLeft, ArrowRight, Save, 
   Sparkles, AlertTriangle, ShieldCheck, ChevronLeft, 
   ChevronRight, RefreshCw, UserPlus, Database, FileSpreadsheet 
 } from 'lucide-react';
@@ -14,6 +14,7 @@ export default function VervalSideBySideModal({
   siswaValidationData,
   columnMapping = {},
   onSaveSuccess,
+  onUpdateDapodikField,
   onNavigatePrev,
   onNavigateNext,
   hasPrev = false,
@@ -28,6 +29,7 @@ export default function VervalSideBySideModal({
 
   // Local state form data SIAKAD yang dapat diedit langsung
   const [formData, setFormData] = useState({});
+  const [siakadMatchedKeys, setSiakadMatchedKeys] = useState({});
   const [isSaving, setIsSaving] = useState(false);
 
   // Inisialisasi nilai Dapodik sesuai mapping untuk setiap field
@@ -77,6 +79,7 @@ export default function VervalSideBySideModal({
     }
 
     setFormData(initial);
+    setSiakadMatchedKeys({});
   }, [siswa, dapodikRow, sourceType, isOpen, dapodikValues]);
 
   // Evaluasi komparasi secara real-time setiap kali input berubah
@@ -87,13 +90,13 @@ export default function VervalSideBySideModal({
       const dVal = dapodikValues[def.key] || '';
       const comp = compareFieldValues(def.key, sVal, dVal, def.type);
       results[def.key] = {
-        isMatch: comp.isMatch,
+        isMatch: comp.isMatch || Boolean(siakadMatchedKeys[def.key]),
         cleanSiakad: comp.cleanSiakad,
         cleanDapodik: comp.cleanDapodik
       };
     });
     return results;
-  }, [formData, dapodikValues]);
+  }, [formData, dapodikValues, siakadMatchedKeys]);
 
   // Hitung jumlah field yang cocok / belum cocok
   const stats = useMemo(() => {
@@ -153,10 +156,33 @@ export default function VervalSideBySideModal({
     }));
   };
 
-  // Salin SEMUA nilai dari Dapodik sekaligus ke SIAKAD
+  // Cocokkan 1 field pemenang SIAKAD (NIPD) ke arah Dapodik + perbarui baris Dapodik di sesi + salin ke clipboard
+  const handleMatchFromSiakadToDapodik = async (fieldKey, label) => {
+    const val = String(formData[fieldKey] ?? '').trim();
+    setSiakadMatchedKeys((prev) => ({ ...prev, [fieldKey]: true }));
+    if (dapodikRow && columnMapping?.[fieldKey]) {
+      onUpdateDapodikField?.(dapodikRow, columnMapping[fieldKey], val);
+    }
+    if (val && navigator?.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(val);
+      } catch (_e) {}
+    }
+    Swal.fire({
+      toast: true,
+      position: 'top-end',
+      icon: 'success',
+      title: `${label} dicocokkan ke SIAKAD (${val || '-'}) & disalin ke clipboard untuk Dapodik`,
+      showConfirmButton: false,
+      timer: 2500,
+    });
+  };
+
+  // Cocokkan SEMUA field pemenang Dapodik ke SIAKAD (NIPD tetap mengikuti SIAKAD)
   const handleCopyAllFromDapodik = () => {
     const updated = { ...formData };
     FIELD_DEFINITIONS.forEach(def => {
+      if (def.winner === 'siakad') return;
       const rawDapodikVal = dapodikValues[def.key];
       if (rawDapodikVal !== undefined && rawDapodikVal !== null && rawDapodikVal.trim() !== '') {
         let targetVal = rawDapodikVal.trim();
@@ -360,15 +386,15 @@ export default function VervalSideBySideModal({
             )}
           </div>
 
-          {sourceType === 'both' && (
+          {(sourceType === 'both' || sourceType === 'inactive_siakad') && (
             <button
               type="button"
               onClick={handleCopyAllFromDapodik}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 text-[#2a2c87] hover:bg-indigo-100 font-semibold transition border border-indigo-200 shadow-xs"
-              title="Salin seluruh field acuan Dapodik ke input SIAKAD"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primaryContainer text-primary hover:bg-indigo-100 font-semibold transition border border-indigo-200 shadow-xs cursor-pointer"
+              title="Cocokkan 7 field pemenang Dapodik ke formulir SIAKAD (NIPD tetap mengikuti SIAKAD)"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              Salin Semua Nilai Dapodik ke SIAKAD
+              <span>Cocokkan Semua Data Dapodik</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
@@ -437,16 +463,27 @@ export default function VervalSideBySideModal({
                       )}
                     </div>
 
-                    {/* Tombol Salin ke SIAKAD */}
-                    {dapodikVal && !isMatch && sourceType === 'both' && (
+                    {/* Tombol Cocokkan Data dengan ikon panah sesuai pemenang (Dapodik -> kanan, NIPD/SIAKAD -> kiri) */}
+                    {!isMatch && (sourceType === 'both' || sourceType === 'inactive_siakad') && field.winner !== 'siakad' && dapodikVal && (
                       <button
                         type="button"
                         onClick={() => handleCopyFieldFromDapodik(field.key, field.type)}
-                        className="ml-2 p-2 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-[#2a2c87] hover:border-[#2a2c87] transition shadow-2xs shrink-0 flex items-center gap-1 text-[11px]"
-                        title="Salin nilai ini ke formulir SIAKAD"
+                        className="ml-2 px-2.5 py-2 rounded-lg bg-primaryContainer border border-indigo-200 text-primary hover:bg-indigo-100 font-semibold transition shadow-2xs shrink-0 flex items-center gap-1 text-[11px] cursor-pointer whitespace-nowrap"
+                        title="Cocokkan data dari Dapodik ke SIAKAD"
                       >
-                        <Copy className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Salin</span>
+                        <span>Cocokkan Data</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {!isMatch && (sourceType === 'both' || sourceType === 'inactive_siakad') && field.winner === 'siakad' && siakadVal && (
+                      <button
+                        type="button"
+                        onClick={() => handleMatchFromSiakadToDapodik(field.key, field.label)}
+                        className="ml-2 px-2.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 font-semibold transition shadow-2xs shrink-0 flex items-center gap-1 text-[11px] cursor-pointer whitespace-nowrap"
+                        title="NIPD dimenangkan SIAKAD — cocokkan & salin NIPD SIAKAD ke clipboard untuk Dapodik"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        <span>Cocokkan Data</span>
                       </button>
                     )}
                   </div>

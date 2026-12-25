@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabaseClient';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   QrCode,
@@ -12,12 +13,14 @@ import {
   CheckSquare,
   Square,
   Building,
+  X,
   BookOpen,
   RotateCcw,
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 
 export default function CetakQrPresensiGuru() {
+  const stickyHeaderRef = useStickyPageHeader();
   const navigate = useNavigate();
   const [kelasList, setKelasList] = useState([]);
   const [ruangList, setRuangList] = useState([]);
@@ -29,6 +32,7 @@ export default function CetakQrPresensiGuru() {
   // State Filter Ceklis Beberapa Ruangan & Kelas
   const [selectedRuangIds, setSelectedRuangIds] = useState([]);
   const [selectedKelasIds, setSelectedKelasIds] = useState([]);
+  const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
 
   useEffect(() => {
     checkRoleAndFetch();
@@ -359,237 +363,288 @@ export default function CetakQrPresensiGuru() {
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header (Hidden on Print) */}
-      <div className="print:hidden flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
-            <QrCode className="text-primary" /> Generator & Cetak QR Code Absensi Guru
-          </h2>
-          <p className="text-gray-500 text-sm mt-1">
-            Cetak stiker QR Code resmi untuk ditempel di pintu gerbang/kantor (Kehadiran) dan di setiap pintu kelas (KBM Mengajar).
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleResetAllFilters}
-            className="flex items-center gap-1.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-xs transition"
-            title="Reset Semua Filter"
-          >
-            <RotateCcw size={15} /> Reset Filter
-          </button>
-          <button
-            onClick={handlePrint}
-            disabled={displayedQrs.length === 0}
-            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl font-bold shadow-lg shadow-emerald-600/20 transition"
-          >
-            <Printer size={18} /> Cetak QR Terpilih ({displayedQrs.length})
-          </button>
-        </div>
-      </div>
-
-      {/* Panel Filter Ceklis Beberapa Ruangan & Kelas (Hidden on Print) */}
-      <div className="print:hidden bg-white border border-gray-200 rounded-2xl p-4 shadow-xs space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
-          <div className="flex items-center gap-2">
-            <Filter size={16} className="text-primary" />
-            <h3 className="text-sm font-bold text-gray-800">
-              Filter Ceklis Ruangan & Kelas yang Akan Dicetak
-            </h3>
+    <div className="min-h-screen pb-16 space-y-[26px]">
+      {/* Sticky Page Header (Hidden on Print — Standar SMP IT HM 4B + Golden Ratio) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <QrCode size={20} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] font-bold text-primary tracking-[-0.015em] truncate">
+                Generator &amp; Cetak QR Presensi Guru
+              </h1>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-0.5 truncate">
+                Cetak stiker QR Code resmi untuk pintu gerbang/kantor (Kehadiran) dan pintu kelas (KBM Mengajar).
+              </p>
+            </div>
           </div>
-          <span className="text-xs font-bold text-primary bg-blue-50 border border-blue-200 px-3 py-1 rounded-full">
-            Menampilkan {displayedQrs.length} Stiker QR Code
-          </span>
-        </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {/* 1. Filter Ceklis Ruangan */}
-          <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <Building size={15} className="text-indigo-600" />
-                <span className="text-xs font-extrabold text-gray-800 uppercase tracking-wide">
-                  Ceklis Ruangan ({selectedRuangIds.length}/{ruangList.length})
-                </span>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsFilterModalOpen(true)}
+              className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-50 text-primary border border-indigo-200 px-4 py-2.5 rounded-[10px] text-[13px] leading-none font-semibold transition cursor-pointer"
+              title="Pilih Ruangan & Kelas yang akan dicetak"
+            >
+              <Filter size={15} />
+              <span>Pilih Ruangan &amp; Kelas ({selectedRuangIds.length + selectedKelasIds.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleResetAllFilters}
+              className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 px-4 py-2.5 rounded-[10px] text-[13px] leading-none font-semibold transition cursor-pointer"
+              title="Reset Semua Filter"
+            >
+              <RotateCcw size={15} />
+              <span>Reset</span>
+            </button>
+            <button
+              type="button"
+              onClick={handlePrint}
+              disabled={displayedQrs.length === 0}
+              className="inline-flex items-center gap-1.5 bg-primary hover:bg-indigo-900 disabled:opacity-50 text-white px-4 py-2.5 rounded-[10px] text-[13px] leading-none font-bold shadow-xs transition cursor-pointer"
+            >
+              <Printer size={15} />
+              <span>Cetak QR Terpilih ({displayedQrs.length})</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Popup Modal Ceklis Ruangan & Kelas (Hidden on Print) */}
+      {isFilterModalOpen && (
+        <div
+          className="print:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setIsFilterModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-[16px] border border-gray-200 shadow-2xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 bg-primary text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Filter size={18} />
+                <div className="min-w-0">
+                  <h3 className="text-[16px] font-bold leading-tight truncate">
+                    Pilih Ruangan &amp; Kelas
+                  </h3>
+                  <p className="text-[12px] text-white/80">
+                    Menampilkan {displayedQrs.length} stiker QR Code terpilih
+                  </p>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleSelectAllRuang}
-                  className="px-2.5 py-1 text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg border border-indigo-200 transition"
-                >
-                  Pilih Semua
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClearAllRuang}
-                  className="px-2.5 py-1 text-[11px] font-bold bg-white hover:bg-gray-100 text-gray-600 rounded-lg border border-gray-200 transition"
-                >
-                  Kosongkan
-                </button>
+              <button
+                type="button"
+                onClick={() => setIsFilterModalOpen(false)}
+                className="p-1.5 rounded-[10px] hover:bg-white/15 text-white transition cursor-pointer"
+                aria-label="Tutup popup filter"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* 1. Filter Ceklis Ruangan */}
+              <div className="bg-slate-50/80 border border-slate-200 rounded-[12px] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Building size={15} className="text-primary" />
+                    <span className="text-[11px] font-bold text-gray-800 uppercase tracking-wider">
+                      Ruangan ({selectedRuangIds.length}/{ruangList.length})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleSelectAllRuang}
+                      className="px-2.5 py-1 text-[11px] font-bold bg-primaryContainer hover:bg-indigo-100 text-primary rounded-lg border border-indigo-200 transition cursor-pointer"
+                    >
+                      Semua
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearAllRuang}
+                      className="px-2.5 py-1 text-[11px] font-bold bg-white hover:bg-gray-100 text-gray-600 rounded-lg border border-gray-200 transition cursor-pointer"
+                    >
+                      Kosongkan
+                    </button>
+                  </div>
+                </div>
+
+                {ruangList.length === 0 ? (
+                  <p className="text-xs text-gray-400 italic py-2">Belum ada data ruangan.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-2 max-h-60 overflow-y-auto pr-1">
+                    {ruangList.map((r) => {
+                      const isChecked = selectedRuangIds.includes(r.id);
+                      const linkedKelasNames = kelasList
+                        .filter((k) => k.ruang_id === r.id)
+                        .map((k) => k.nama_kelas)
+                        .join(', ');
+                      const isOffice = officeRuangIds.includes(r.id);
+
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => handleToggleRuang(r.id)}
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border text-xs transition cursor-pointer ${
+                            isChecked
+                              ? 'bg-primary border-primary text-white font-bold shadow-xs'
+                              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50 font-medium'
+                          }`}
+                        >
+                          {isChecked ? (
+                            <CheckSquare size={14} className="text-white shrink-0" />
+                          ) : (
+                            <Square size={14} className="text-gray-400 shrink-0" />
+                          )}
+                          <span>{r.nama_ruang}</span>
+                          {linkedKelasNames ? (
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                                isChecked ? 'bg-white/20 text-white' : 'bg-primaryContainer text-primary'
+                              }`}
+                            >
+                              {linkedKelasNames}
+                            </span>
+                          ) : isOffice ? (
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                                isChecked ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-700'
+                              }`}
+                            >
+                              Kehadiran
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Filter Ceklis Kelas */}
+              <div className="bg-slate-50/80 border border-slate-200 rounded-[12px] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <BookOpen size={15} className="text-primary" />
+                    <span className="text-[11px] font-bold text-gray-800 uppercase tracking-wider">
+                      Kelas ({selectedKelasIds.length}/{kelasList.length})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleSelectAllKelas}
+                      className="px-2.5 py-1 text-[11px] font-bold bg-primaryContainer hover:bg-indigo-100 text-primary rounded-lg border border-indigo-200 transition cursor-pointer"
+                    >
+                      Semua
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearAllKelas}
+                      className="px-2.5 py-1 text-[11px] font-bold bg-white hover:bg-gray-100 text-gray-600 rounded-lg border border-gray-200 transition cursor-pointer"
+                    >
+                      Kosongkan
+                    </button>
+                  </div>
+                </div>
+
+                {kelasList.length === 0 ? (
+                  <p className="text-xs text-gray-400 italic py-2">Belum ada data kelas.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-2 max-h-60 overflow-y-auto pr-1">
+                    {kelasList.map((k) => {
+                      const isChecked = selectedKelasIds.includes(k.id);
+                      const namaRuang =
+                        k.data_ruang?.nama_ruang ||
+                        ruangList.find((r) => r.id === k.ruang_id)?.nama_ruang ||
+                        '';
+
+                      return (
+                        <button
+                          key={k.id}
+                          type="button"
+                          onClick={() => handleToggleKelas(k)}
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] border text-xs transition cursor-pointer ${
+                            isChecked
+                              ? 'bg-primary border-primary text-white font-bold shadow-xs'
+                              : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50 font-medium'
+                          }`}
+                        >
+                          {isChecked ? (
+                            <CheckSquare size={14} className="text-white shrink-0" />
+                          ) : (
+                            <Square size={14} className="text-gray-400 shrink-0" />
+                          )}
+                          <span>Kelas {k.nama_kelas}</span>
+                          {namaRuang && (
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                                isChecked ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600'
+                              }`}
+                            >
+                              {namaRuang}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
-            {ruangList.length === 0 ? (
-              <p className="text-xs text-gray-400 italic py-2">Belum ada data ruangan.</p>
-            ) : (
-              <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto pr-1">
-                {ruangList.map((r) => {
-                  const isChecked = selectedRuangIds.includes(r.id);
-                  const linkedKelasNames = kelasList
-                    .filter((k) => k.ruang_id === r.id)
-                    .map((k) => k.nama_kelas)
-                    .join(', ');
-                  const isOffice = officeRuangIds.includes(r.id);
-
-                  return (
-                    <button
-                      key={r.id}
-                      type="button"
-                      onClick={() => handleToggleRuang(r.id)}
-                      className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs transition cursor-pointer ${
-                        isChecked
-                          ? 'bg-indigo-600 border-indigo-600 text-white font-bold shadow-xs'
-                          : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50 font-medium'
-                      }`}
-                    >
-                      {isChecked ? (
-                        <CheckSquare size={14} className="text-white shrink-0" />
-                      ) : (
-                        <Square size={14} className="text-gray-400 shrink-0" />
-                      )}
-                      <span>{r.nama_ruang}</span>
-                      {linkedKelasNames ? (
-                        <span
-                          className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
-                            isChecked ? 'bg-white/20 text-white' : 'bg-indigo-50 text-indigo-700'
-                          }`}
-                        >
-                          {linkedKelasNames}
-                        </span>
-                      ) : isOffice ? (
-                        <span
-                          className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
-                            isChecked ? 'bg-amber-300/25 text-amber-100' : 'bg-emerald-50 text-emerald-700'
-                          }`}
-                        >
-                          Kehadiran
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* 2. Filter Ceklis Kelas */}
-          <div className="bg-amber-50/40 border border-amber-200/80 rounded-xl p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <BookOpen size={15} className="text-amber-600" />
-                <span className="text-xs font-extrabold text-gray-800 uppercase tracking-wide">
-                  Ceklis Kelas ({selectedKelasIds.length}/{kelasList.length})
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleSelectAllKelas}
-                  className="px-2.5 py-1 text-[11px] font-bold bg-amber-100/80 hover:bg-amber-200/70 text-amber-900 rounded-lg border border-amber-300 transition"
-                >
-                  Pilih Semua
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClearAllKelas}
-                  className="px-2.5 py-1 text-[11px] font-bold bg-white hover:bg-gray-100 text-gray-600 rounded-lg border border-gray-200 transition"
-                >
-                  Kosongkan
-                </button>
-              </div>
+            <div className="px-6 py-3.5 border-t border-gray-100 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={handleResetAllFilters}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-semibold text-gray-600 hover:bg-gray-100 rounded-[10px] transition cursor-pointer"
+              >
+                <RotateCcw size={14} />
+                <span>Reset Pilihan</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsFilterModalOpen(false)}
+                className="px-5 py-2.5 text-[13px] font-bold bg-primary hover:bg-indigo-900 text-white rounded-[10px] transition cursor-pointer"
+              >
+                Selesai ({displayedQrs.length} QR)
+              </button>
             </div>
-
-            {kelasList.length === 0 ? (
-              <p className="text-xs text-gray-400 italic py-2">Belum ada data kelas.</p>
-            ) : (
-              <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto pr-1">
-                {kelasList.map((k) => {
-                  const isChecked = selectedKelasIds.includes(k.id);
-                  const namaRuang =
-                    k.data_ruang?.nama_ruang ||
-                    ruangList.find((r) => r.id === k.ruang_id)?.nama_ruang ||
-                    '';
-
-                  return (
-                    <button
-                      key={k.id}
-                      type="button"
-                      onClick={() => handleToggleKelas(k)}
-                      className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs transition cursor-pointer ${
-                        isChecked
-                          ? 'bg-amber-600 border-amber-600 text-white font-bold shadow-xs'
-                          : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50 font-medium'
-                      }`}
-                    >
-                      {isChecked ? (
-                        <CheckSquare size={14} className="text-white shrink-0" />
-                      ) : (
-                        <Square size={14} className="text-gray-400 shrink-0" />
-                      )}
-                      <span>Kelas {k.nama_kelas}</span>
-                      {namaRuang && (
-                        <span
-                          className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
-                            isChecked ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600'
-                          }`}
-                        >
-                          {namaRuang}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
           </div>
         </div>
-      </div>
+      )}
 
       {/* Tabs Filter Kategori QR (Hidden on Print) */}
-      <div className="print:hidden flex flex-wrap gap-2 border-b border-gray-200 pb-3">
+      <div className="print:hidden flex flex-wrap items-center gap-2 border-b border-gray-200 pb-3">
         <button
+          type="button"
           onClick={() => setActiveTab('semua')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition ${activeTab === 'semua' ? 'bg-primary text-white shadow-md' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+          className={`px-4 py-2.5 rounded-[10px] text-[13px] leading-none font-bold transition cursor-pointer ${activeTab === 'semua' ? 'bg-primary text-white shadow-xs' : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-50'}`}
         >
           Semua QR Terpilih ({filteredKehadiranQrs.length + filteredQrKbmList.length})
         </button>
         <button
+          type="button"
           onClick={() => setActiveTab('kehadiran')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition ${activeTab === 'kehadiran' ? 'bg-primary text-white shadow-md' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+          className={`px-4 py-2.5 rounded-[10px] text-[13px] leading-none font-bold transition cursor-pointer ${activeTab === 'kehadiran' ? 'bg-primary text-white shadow-xs' : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-50'}`}
         >
           QR Kehadiran Sekolah ({filteredKehadiranQrs.length})
         </button>
         <button
+          type="button"
           onClick={() => setActiveTab('kbm')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition ${activeTab === 'kbm' ? 'bg-primary text-white shadow-md' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+          className={`px-4 py-2.5 rounded-[10px] text-[13px] leading-none font-bold transition cursor-pointer ${activeTab === 'kbm' ? 'bg-primary text-white shadow-xs' : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-50'}`}
         >
           QR KBM Kelas ({filteredQrKbmList.length})
         </button>
-      </div>
-
-      {/* Info Petunjuk (Hidden on Print) */}
-      <div className="print:hidden bg-blue-50 border border-blue-200 rounded-2xl p-4 text-xs text-blue-900 flex items-start gap-3">
-        <School size={20} className="text-primary shrink-0 mt-0.5" />
-        <div>
-          <p className="font-bold text-sm mb-1">Panduan Penempatan QR Code:</p>
-          <ul className="list-disc pl-4 space-y-1 text-gray-700">
-            <li><b>Luar Pintu Gerbang / Kantor:</b> Tempel QR <i>Kehadiran Masuk</i> untuk scan kehadiran pagi.</li>
-            <li><b>Dalam Ruang Guru / Kantor:</b> Tempel QR <i>Kehadiran Keluar</i> untuk scan kepulangan siang.</li>
-            <li><b>Luar Pintu Setiap Kelas:</b> Tempel QR <i>KBM Masuk</i> agar guru scan saat masuk mengajar.</li>
-            <li><b>Dalam Dinding Setiap Kelas:</b> Tempel QR <i>KBM Keluar</i> agar guru scan sebelum selesai mengajar.</li>
-          </ul>
-        </div>
       </div>
 
       {/* QR Code Cards Grid (Designed for Screen & Print) */}

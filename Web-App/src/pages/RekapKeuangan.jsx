@@ -17,6 +17,7 @@ import {
   Scale,
   Calendar,
 } from 'lucide-react';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
 const ACADEMIC_MONTHS = [
   { num: 7, label: 'Juli' },
@@ -62,6 +63,7 @@ function formatIdDate(ymd, shortMonth = false) {
 }
 
 export default function RekapKeuangan() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [allPemasukanSiswaYear, setAllPemasukanSiswaYear] = useState([]);
   const [allPemasukanLainYear, setAllPemasukanLainYear] = useState([]);
   const [allPengeluaranYear, setAllPengeluaranYear] = useState([]);
@@ -278,7 +280,13 @@ export default function RekapKeuangan() {
             const roles = [j.jabatan_utama, j.jabatan_lain_1, j.jabatan_lain_2, j.jabatan_lain_3]
               .filter(Boolean)
               .map((r) => String(r).toLowerCase());
-            return roles.some((r) => r.includes('bendahara') && !r.includes('panitia'));
+            return roles.some((r) => r.includes('bendahara sekolah'));
+          }) ||
+          activeJabatan.find((j) => {
+            const roles = [j.jabatan_utama, j.jabatan_lain_1, j.jabatan_lain_2, j.jabatan_lain_3]
+              .filter(Boolean)
+              .map((r) => String(r).toLowerCase());
+            return roles.some((r) => r.includes('bendahara') && !r.includes('bos') && !r.includes('panitia'));
           }) ||
           activeJabatan.find((j) => {
             const allJ = [j.jabatan_utama, j.jabatan_lain_1, j.jabatan_lain_2, j.jabatan_lain_3]
@@ -776,43 +784,53 @@ export default function RekapKeuangan() {
     dataLembaga?.alamat || 'Dusun Sukaseneng RT 025 RW 010 Desa Compreng Kec. Compreng Kab. Subang';
 
   return (
-    <div className="flex flex-col h-full bg-slate-50/60 text-gray-800 font-sans min-h-screen pb-12 print:bg-white print:p-0">
-      {/* HEADER & ACTIONS (Non-Printable) */}
-      <div className="print:hidden mb-6">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
-          <div>
-            <h2 className="text-2xl font-black text-primary flex items-center gap-2.5">
-              <div className="p-2 bg-blue-50 text-primary rounded-xl">
-                <PieChart size={22} />
-              </div>
-              <span>Laporan &amp; Rekap Keuangan</span>
-            </h2>
-            <p className="text-gray-500 text-xs sm:text-sm mt-1">
-              Pusat laporan Buku Kas Umum, setoran siswa, pengeluaran, dan realisasi tagihan untuk Kepala Sekolah &amp; Bendahara.
-            </p>
+    <div className="space-y-[26px] print:bg-white print:p-0">
+      {/* Sticky Page Header */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <PieChart size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight">
+                Laporan &amp; Rekap Keuangan
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+                Pusat laporan Buku Kas Umum, setoran siswa, pengeluaran, dan realisasi tagihan untuk Kepala Sekolah &amp; Bendahara.
+              </p>
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
+              onClick={fetchAllFinanceData}
+              disabled={isLoading}
+              className="bg-white border border-gray-200 text-gray-700 px-3.5 py-2 rounded-xl font-bold shadow-xs hover:bg-gray-50 transition flex items-center gap-1.5 text-xs disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} /> Refresh
+            </button>
+            <button
               onClick={handleExportExcel}
               disabled={isLoading}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl font-bold shadow-xs transition flex items-center gap-2 text-xs cursor-pointer disabled:opacity-50"
+              className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-4 py-2.5 rounded-[10px] font-bold transition flex items-center gap-1.5 text-xs disabled:opacity-50"
             >
-              <Download size={15} /> Ekspor Excel
+              <Download size={14} /> Ekspor Excel
             </button>
             <button
               onClick={handlePrint}
-              className="bg-primary hover:bg-blue-900 text-white px-4 py-2 rounded-xl font-bold shadow-xs transition flex items-center gap-2 text-xs cursor-pointer"
+              className="bg-primary hover:bg-primary/90 text-white px-4 py-2.5 rounded-[10px] font-bold shadow-sm transition flex items-center gap-1.5 text-xs"
             >
-              <Printer size={15} /> Cetak Laporan Resmi
-            </button>
-            <button
-              onClick={fetchAllFinanceData}
-              className="bg-white border border-gray-200 text-gray-700 px-3.5 py-2 rounded-xl font-bold shadow-xs hover:bg-gray-50 transition flex items-center gap-2 text-xs cursor-pointer"
-            >
-              <RefreshCw size={15} className={isLoading ? 'animate-spin' : ''} /> Refresh
+              <Printer size={14} /> Cetak Laporan Resmi
             </button>
           </div>
         </div>
+      </header>
+
+      {/* NON-PRINTABLE CONTENT */}
+      <div className="print:hidden mb-6">
 
         {/* 4 Main KPI Cards (Saldo Awal, Pemasukan, Pengeluaran, Saldo Akhir) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
@@ -1092,26 +1110,30 @@ export default function RekapKeuangan() {
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-gray-50 text-gray-600 font-bold border-b border-gray-200">
+            <div className="overflow-clip">
+              <table className="w-full border-separate border-spacing-0 text-xs">
+                <thead className="sticky-page-thead bg-primary text-white">
                   <tr>
-                    <th className="py-2.5 px-3 w-10 text-center">#</th>
-                    <th className="py-2.5 px-3 w-28">Tanggal</th>
-                    <th className="py-2.5 px-3 w-28 text-center">Arus</th>
-                    <th className="py-2.5 px-3 w-36">Kategori / Pos</th>
-                    <th className="py-2.5 px-3">Pihak / Keterangan</th>
-                    <th className="py-2.5 px-3 text-right w-36">Nominal</th>
+                    <th className="py-3 px-3 w-10 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">#</th>
+                    <th className="py-3 px-3 w-28 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Tanggal</th>
+                    <th className="py-3 px-3 w-28 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">Arus</th>
+                    <th className="py-3 px-3 w-36 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Kategori / Pos</th>
+                    <th className="py-3 px-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Pihak / Keterangan</th>
+                    <th className="py-3 px-3 text-right w-36 font-bold uppercase tracking-wider border-b border-indigo-900/40">Nominal</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {isLoading ? (
-                    <tr>
-                      <td colSpan={6} className="text-center py-12 text-gray-400">
-                        <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-2"></div>
-                        <span>Mengkonsolidasi data keuangan...</span>
-                      </td>
-                    </tr>
+                    Array.from({ length: 6 }).map((_, i) => (
+                      <tr key={i}>
+                        <td className="py-3 px-3 text-center"><div className="h-4 w-5 bg-gray-200 rounded animate-pulse mx-auto" /></td>
+                        <td className="py-3 px-3"><div className="h-4 w-20 bg-gray-200 rounded animate-pulse" /></td>
+                        <td className="py-3 px-3 text-center"><div className="h-5 w-16 bg-gray-200 rounded-full animate-pulse mx-auto" /></td>
+                        <td className="py-3 px-3"><div className="h-4 w-28 bg-gray-200 rounded animate-pulse" /></td>
+                        <td className="py-3 px-3"><div className="h-4 w-44 bg-gray-200 rounded animate-pulse" /></td>
+                        <td className="py-3 px-3"><div className="h-4 w-24 bg-gray-200 rounded animate-pulse ml-auto" /></td>
+                      </tr>
+                    ))
                   ) : unifiedTransactions.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="text-center py-12 text-gray-400">
@@ -1323,20 +1345,20 @@ export default function RekapKeuangan() {
                   * Termasuk saldo sebelumnya &amp; subsidi PIP
                 </span>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs border-collapse">
-                  <thead className="bg-gray-50 text-gray-600 font-bold border-b border-gray-200">
+              <div className="overflow-clip">
+                <table className="w-full border-separate border-spacing-0 text-xs">
+                  <thead className="sticky-page-thead bg-primary text-white">
                     <tr>
-                      <th className="py-2.5 px-3 text-center w-10">No</th>
-                      <th className="py-2.5 px-3 text-left">Kelas</th>
-                      <th className="py-2.5 px-3 text-center">Siswa</th>
-                      <th className="py-2.5 px-3 text-center text-emerald-700">Lunas</th>
-                      <th className="py-2.5 px-3 text-center text-amber-700">Cicil</th>
-                      <th className="py-2.5 px-3 text-center text-rose-700">Belum</th>
-                      <th className="py-2.5 px-3 text-right">Target Tagihan</th>
-                      <th className="py-2.5 px-3 text-right text-emerald-700">Terbayar</th>
-                      <th className="py-2.5 px-3 text-right text-rose-700">Tunggakan</th>
-                      <th className="py-2.5 px-3 text-center">Capaian</th>
+                      <th className="py-3 px-3 text-center w-10 font-bold uppercase tracking-wider border-b border-indigo-900/40">No</th>
+                      <th className="py-3 px-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Kelas</th>
+                      <th className="py-3 px-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">Siswa</th>
+                      <th className="py-3 px-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">Lunas</th>
+                      <th className="py-3 px-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">Cicil</th>
+                      <th className="py-3 px-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">Belum</th>
+                      <th className="py-3 px-3 text-right font-bold uppercase tracking-wider border-b border-indigo-900/40">Target Tagihan</th>
+                      <th className="py-3 px-3 text-right font-bold uppercase tracking-wider border-b border-indigo-900/40">Terbayar</th>
+                      <th className="py-3 px-3 text-right font-bold uppercase tracking-wider border-b border-indigo-900/40">Tunggakan</th>
+                      <th className="py-3 px-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">Capaian</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">

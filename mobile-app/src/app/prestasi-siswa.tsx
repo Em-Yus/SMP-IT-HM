@@ -163,7 +163,7 @@ export default function PrestasiSiswa() {
 
       <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content} keyboardShouldPersistTaps="handled">
         {isLoading ? (
-          <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
+          <ActivityIndicator size="large" color="#1E257F" style={{ marginTop: 40 }} />
         ) : filteredData.length === 0 ? (
           <Text style={styles.emptyText}>Belum ada data prestasi ditemukan.</Text>
         ) : (
@@ -199,7 +199,7 @@ export default function PrestasiSiswa() {
                   <Trash2 size={16} color="#ef4444" />
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.actionBtn, styles.btnEdit]} onPress={() => openEditModal(item)}>
-                  <Edit size={16} color="#2a2c87" />
+                  <Edit size={16} color="#1E257F" />
                   <Text style={styles.btnEditText}>Edit Prestasi</Text>
                 </TouchableOpacity>
               </View>
@@ -329,7 +329,7 @@ export default function PrestasiSiswa() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f3f4f6' },
-  header: { backgroundColor: '#2a2c87', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
+  header: { backgroundColor: '#1E257F', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
   headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
   backBtn: { marginRight: 16 },
   headerTitle: { fontSize: 22, fontWeight: 'bold', color: '#fff' },
@@ -366,7 +366,7 @@ const styles = StyleSheet.create({
   actionBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10, borderRadius: 8, gap: 6 },
   btnTrash: { backgroundColor: '#fef2f2', width: 48 },
   btnEdit: { flex: 1, backgroundColor: '#eef2ff' },
-  btnEditText: { color: '#2a2c87', fontSize: 13, fontWeight: 'bold' },
+  btnEditText: { color: '#1E257F', fontSize: 13, fontWeight: 'bold' },
 
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
   modalContent: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, height: '90%' },
@@ -374,7 +374,7 @@ const styles = StyleSheet.create({
   modalTitle: { fontSize: 18, fontWeight: 'bold', color: '#1f2937' },
   modalBody: { padding: 20 },
   
-  sectionLabel: { fontSize: 13, fontWeight: 'bold', color: '#2a2c87', marginBottom: 16, marginTop: 8, textTransform: 'uppercase' },
+  sectionLabel: { fontSize: 13, fontWeight: 'bold', color: '#1E257F', marginBottom: 16, marginTop: 8, textTransform: 'uppercase' },
   formGroup: { marginBottom: 16 },
   labelModal: { fontSize: 12, fontWeight: 'bold', color: '#6b7280', marginBottom: 8 },
   inputModal: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 14, fontSize: 14 },
@@ -384,6 +384,6 @@ const styles = StyleSheet.create({
   textArea: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 14, fontSize: 14, textAlignVertical: 'top', minHeight: 80 },
 
   modalFooter: { padding: 20, borderTopWidth: 1, borderTopColor: '#f3f4f6' },
-  btnSaveModal: { backgroundColor: '#2a2c87', paddingVertical: 16, borderRadius: 12, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
+  btnSaveModal: { backgroundColor: '#1E257F', paddingVertical: 16, borderRadius: 12, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
   btnSaveModalText: { color: '#fff', fontSize: 16, fontWeight: 'bold' }
 });

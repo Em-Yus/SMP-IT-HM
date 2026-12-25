@@ -40,7 +40,6 @@ import GaleriPage from './pages/GaleriPage';
 import PendaftaranSiswa from './pages/PendaftaranSiswa';
 import PendaftaranGuru from './pages/PendaftaranGuru';
 import DownloadAplikasi from './pages/DownloadAplikasi';
-import AdminPendaftaranSPMB from './pages/AdminPendaftaranSPMB';
 import KartuSiswa from './pages/KartuSiswa';
 import TujuanPembelajaran from './pages/TujuanPembelajaran';
 import KelasMengaji from './pages/KelasMengaji';
@@ -112,7 +111,6 @@ function App() {
           <Route path="/profil-guru" element={<ProfilGuru />} />
           <Route path="/dashboard-guru" element={<DashboardGuru />} />
           <Route path="/verifikasi-ppdb" element={<VerifikasiPPDB />} />
-          <Route path="/admin/pendaftaran-spmb" element={<AdminPendaftaranSPMB />} />
           <Route path="/data-siswa" element={<DataSiswa />} />
           <Route path="/verval-daposis" element={<VerValDapoSis />} />
           <Route path="/verval-dapodik" element={<VerValDapoSis />} />

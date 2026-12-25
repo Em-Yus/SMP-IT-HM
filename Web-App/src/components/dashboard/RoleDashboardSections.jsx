@@ -1387,7 +1387,6 @@ export default function RoleDashboardSections({
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
             shortcuts={[
-              { label: 'Pendaftaran SPMB', to: '/admin/pendaftaran-spmb' },
               { label: 'Verifikasi PPDB', to: '/verifikasi-ppdb' },
             ]}
           >
@@ -1397,8 +1396,8 @@ export default function RoleDashboardSections({
                 value={d.total}
                 subtext={`L: ${d.lakiLaki} • P: ${d.perempuan}`}
                 tone="blue"
-                clickable={can('/admin/pendaftaran-spmb')}
-                onClick={() => onNavigate('/admin/pendaftaran-spmb')}
+                clickable={can('/verifikasi-ppdb')}
+                onClick={() => onNavigate('/verifikasi-ppdb')}
               />
               <MetricCard
                 label="Menunggu Verifikasi"

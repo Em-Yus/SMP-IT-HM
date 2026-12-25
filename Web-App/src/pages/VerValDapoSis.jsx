@@ -9,13 +9,15 @@ import {
   ChevronLeft, ChevronRight, FileUp, Sparkles, Check, Info,
   UserPlus, HelpCircle
 } from 'lucide-react';
-import { FIELD_DEFINITIONS, generateTemplateWorkbook, autoMatchColumns } from '../utils/vervalComparator';
+import { FIELD_DEFINITIONS, downloadTemplateWorkbook, autoMatchColumns } from '../utils/vervalComparator';
 import { useVervalFilterSort } from '../hooks/useVervalFilterSort';
 import VervalMappingModal from '../components/verval/VervalMappingModal';
 import VervalSideBySideModal from '../components/verval/VervalSideBySideModal';
 import { getSapaanPegawai } from '../utils/sapaanHelper';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
 export default function VerValDapoSis() {
+  const stickyHeaderRef = useStickyPageHeader();
   // State Data SIAKAD dari Supabase
   const [dataSiswa, setDataSiswa] = useState([]);
   const [isLoadingSiswa, setIsLoadingSiswa] = useState(true);
@@ -42,7 +44,6 @@ export default function VerValDapoSis() {
       const { data, error } = await supabase
         .from('data_siswa')
         .select('*')
-        .eq('status_keaktifan', 'Aktif')
         .neq('kelas', 'Calon Siswa')
         .order('nama', { ascending: true });
 
@@ -195,8 +196,7 @@ export default function VerValDapoSis() {
 
   const handleDownloadTemplate = () => {
     try {
-      const wb = generateTemplateWorkbook();
-      XLSX.writeFile(wb, 'Format_Template_Dapodik_SIAKAD.xlsx');
+      downloadTemplateWorkbook('Format_Template_VerVal_DapoSis.xlsx');
       Swal.fire({
         icon: 'success',
         title: 'Template Diunduh',
@@ -239,49 +239,51 @@ export default function VerValDapoSis() {
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-      
-      {/* 1. Header Halaman */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="p-2.5 rounded-xl bg-[#2a2c87] text-white shadow-md shadow-indigo-950/20">
-              <ShieldCheck className="w-6 h-6" />
+    <div className="min-h-screen pb-16 space-y-[26px]">
+      {/* 1. Sticky Page Header (Standar SMP IT HM 4B + Golden Ratio) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200"
+      >
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" />
             </div>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-slate-800 tracking-tight">
+            <div className="min-w-0">
+              <h1 className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] font-bold text-primary tracking-[-0.015em] truncate">
                 VerVal DapoSis
               </h1>
-              <p className="text-xs sm:text-sm text-slate-500 font-medium">
-                Verifikasi, Validasi & Sinkronisasi Komparatif Siswa SIAKAD vs Database Dapodik
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-0.5 truncate">
+                Verifikasi, Validasi &amp; Sinkronisasi Komparatif Siswa SIAKAD vs Database Dapodik
               </p>
             </div>
           </div>
-        </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <button
-            type="button"
-            onClick={handleDownloadTemplate}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition text-xs sm:text-sm font-semibold shadow-2xs"
-            title="Unduh contoh template format Excel Dapodik"
-          >
-            <Download className="w-4 h-4 text-[#2a2c87]" />
-            Unduh Contoh Template
-          </button>
+          <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+            <button
+              type="button"
+              onClick={fetchSiswa}
+              disabled={isLoadingSiswa}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-[10px] border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 transition text-[13px] leading-none font-semibold disabled:opacity-50 cursor-pointer"
+              title="Muat ulang data dari Supabase"
+            >
+              <RefreshCw className={`w-4 h-4 text-gray-600 ${isLoadingSiswa ? 'animate-spin' : ''}`} />
+              <span>Muat Ulang</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={fetchSiswa}
-            disabled={isLoadingSiswa}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition text-xs sm:text-sm font-semibold shadow-2xs disabled:opacity-50"
-            title="Muat ulang data dari Supabase"
-          >
-            <RefreshCw className={`w-4 h-4 text-slate-600 ${isLoadingSiswa ? 'animate-spin' : ''}`} />
-            Refresh Data
-          </button>
+            <button
+              type="button"
+              onClick={handleDownloadTemplate}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-[10px] border border-indigo-200 bg-primaryContainer text-primary hover:bg-indigo-100 transition text-[13px] leading-none font-semibold cursor-pointer"
+              title="Unduh contoh template format Excel Dapodik"
+            >
+              <Download className="w-4 h-4" />
+              <span>Unduh Template</span>
+            </button>
+          </div>
         </div>
-      </div>
+      </header>
 
       {/* 2. Upload File Dropzone Section */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -386,8 +388,11 @@ export default function VerValDapoSis() {
         )}
       </div>
 
-      {/* 3. Panel Ringkasan Counter / Metrics (Full Outer Join) */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+      {/* 3, 4, 5: Ringkasan, Filter, & Tabel baru muncul setelah file Excel Dapodik diunggah */}
+      {dapodikFile && (
+        <>
+          {/* 3. Panel Ringkasan Counter / Metrics (Full Outer Join) */}
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
         {/* Total Data Gabungan */}
         <div 
           onClick={() => { setFilterStatus('all'); setFilterSource('all'); }}
@@ -675,8 +680,8 @@ export default function VerValDapoSis() {
 
       </div>
 
-      {/* 5. Tabel Ringkasan Status Siswa (Full Outer Join) */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+      {/* 5. Tabel Ringkasan Status Siswa (Standar Pola 1: overflow-clip langsung + .sticky-page-thead) */}
+      <div className="bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-clip">
         {isLoadingSiswa ? (
           <div className="p-12 text-center text-slate-500">
             <RefreshCw className="w-8 h-8 mx-auto mb-2 text-[#2a2c87] animate-spin" />
@@ -695,20 +700,19 @@ export default function VerValDapoSis() {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="bg-slate-50 text-slate-600 font-bold uppercase text-[11px] tracking-wider border-b border-slate-200">
-                  <th className="py-3.5 px-4 w-12 text-center">No</th>
-                  <th className="py-3.5 px-4">NISN</th>
-                  <th className="py-3.5 px-4">Nama Lengkap</th>
-                  <th className="py-3.5 px-4">Rombel/Kelas</th>
-                  <th className="py-3.5 px-3 text-center w-28">Di Dapodik</th>
-                  <th className="py-3.5 px-3 text-center w-28">Di SIAKAD</th>
-                  <th className="py-3.5 px-4">Status & Sumber Data</th>
-                  <th className="py-3.5 px-4 text-center w-40">Aksi</th>
-                </tr>
-              </thead>
+          <table className="w-full text-left border-separate border-spacing-0 text-xs">
+            <thead className="sticky-page-thead bg-primary text-white font-bold uppercase tracking-wider">
+              <tr>
+                <th className="py-3 px-4 w-12 text-center border-b border-indigo-900/40">No</th>
+                <th className="py-3 px-4 border-b border-indigo-900/40">NISN</th>
+                <th className="py-3 px-4 border-b border-indigo-900/40">Nama Lengkap</th>
+                <th className="py-3 px-4 border-b border-indigo-900/40">Rombel/Kelas</th>
+                <th className="py-3 px-3 text-center w-28 border-b border-indigo-900/40">Di Dapodik</th>
+                <th className="py-3 px-3 text-center w-28 border-b border-indigo-900/40">Di SIAKAD</th>
+                <th className="py-3 px-4 border-b border-indigo-900/40">Status &amp; Sumber Data</th>
+                <th className="py-3 px-4 text-center w-40 border-b border-indigo-900/40">Aksi</th>
+              </tr>
+            </thead>
               <tbody className="divide-y divide-slate-100">
                 {paginatedList.map((item, index) => {
                   const itemNumber = (currentPage - 1) * pageSize + index + 1;
@@ -720,6 +724,8 @@ export default function VerValDapoSis() {
                   let rowStyle = 'bg-rose-50/50 hover:bg-rose-50/80 border-l-4 border-l-rose-500';
                   if (isValid) {
                     rowStyle = 'bg-emerald-50/50 hover:bg-emerald-50/80 border-l-4 border-l-emerald-500';
+                  } else if (sourceType === 'inactive_siakad') {
+                    rowStyle = 'bg-slate-100/80 hover:bg-slate-100 border-l-4 border-l-slate-500';
                   } else if (sourceType === 'only_dapodik') {
                     rowStyle = 'bg-blue-50/50 hover:bg-blue-50/80 border-l-4 border-l-blue-500';
                   } else if (sourceType === 'only_siakad') {
@@ -902,7 +908,6 @@ export default function VerValDapoSis() {
                 })}
               </tbody>
             </table>
-          </div>
         )}
 
         {/* Pagination Footer */}
@@ -956,6 +961,8 @@ export default function VerValDapoSis() {
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* 6. Modal Pemetaan Kolom */}
       <VervalMappingModal
@@ -983,6 +990,12 @@ export default function VerValDapoSis() {
         siswaValidationData={activeValidationItem}
         columnMapping={columnMapping}
         onSaveSuccess={handleSiswaSaved}
+        onUpdateDapodikField={(targetRow, mappedHeader, newVal) => {
+          if (!targetRow || !mappedHeader) return;
+          setDapodikRows((prev) =>
+            prev.map((row) => (row === targetRow ? { ...row, [mappedHeader]: newVal } : row))
+          );
+        }}
         onNavigatePrev={() => handleNavigateModal(-1)}
         onNavigateNext={() => handleNavigateModal(1)}
         hasPrev={activeValidationIndex !== null && activeValidationIndex > 0}

@@ -777,7 +777,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#f9fafb',
   },
   header: {
-    backgroundColor: '#2a2c87',
+    backgroundColor: '#1E257F',
     paddingTop: 60,
     paddingBottom: 20,
     paddingHorizontal: 16,
@@ -934,7 +934,7 @@ const styles = StyleSheet.create({
     color: '#1f2937',
   },
   closeButton: {
-    backgroundColor: '#2a2c87',
+    backgroundColor: '#1E257F',
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
@@ -951,7 +951,7 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: '#2a2c87',
+    backgroundColor: '#1E257F',
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000',
@@ -1043,7 +1043,7 @@ const styles = StyleSheet.create({
   },
   tabContainer: {
     flexDirection: 'row',
-    backgroundColor: '#2a2c87',
+    backgroundColor: '#1E257F',
     paddingHorizontal: 16,
   },
   tabBtn: {

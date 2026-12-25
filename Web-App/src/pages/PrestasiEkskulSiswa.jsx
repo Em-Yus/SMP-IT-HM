@@ -1,9 +1,11 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { Trophy, Medal, Star, Image as ImageIcon, Activity } from 'lucide-react';
+import { Trophy, Medal, Star, Activity, RefreshCw, Filter } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
 export default function PrestasiEkskulSiswa() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [userData, setUserData] = useState(null);
   
   const [prestasiList, setPrestasiList] = useState([]);
@@ -112,31 +114,56 @@ export default function PrestasiEkskulSiswa() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto space-y-8 animate-in fade-in zoom-in duration-300 pb-10">
-      
-      {/* Header & Filter */}
-      <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-32 h-32 bg-yellow-400/10 rounded-bl-full -z-0"></div>
-        <div className="relative z-10">
-          <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
-            <Trophy className="text-yellow-500" /> Prestasi & Kegiatan
-          </h2>
-          <p className="text-gray-500 mt-1">Daftar capaian prestasi dan keaktifan ekstrakurikuler & P5.</p>
-        </div>
+    <div className="space-y-[26px] pb-10">
+      {/* Sticky Page Header */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-[16px]">
+          <div className="flex items-center gap-[10px] min-w-0">
+            <div className="w-10 h-10 rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Trophy size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight">
+                Prestasi &amp; Kegiatan
+              </h2>
+              <p className="text-[13px] text-gray-500 mt-0.5">
+                Daftar capaian prestasi dan keaktifan ekstrakurikuler &amp; Projek P5.
+              </p>
+            </div>
+          </div>
 
-        <div className="grid grid-cols-2 w-full md:flex md:w-auto items-center gap-3 relative z-10 mt-4 md:mt-0">
-          <select 
-            value={filterSemester} 
+          <button
+            type="button"
+            onClick={fetchData}
+            disabled={isLoading}
+            className="bg-white border border-gray-200 text-gray-700 px-[16px] py-[10px] rounded-[10px] font-bold hover:bg-gray-50 transition flex items-center gap-[6px] text-xs disabled:opacity-50"
+          >
+            <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} /> Muat Ulang
+          </button>
+        </div>
+      </header>
+
+      {/* Filter Bar */}
+      <div className="bg-white p-[16px] rounded-[16px] shadow-sm border border-gray-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-[16px]">
+        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-gray-600">
+          <Filter size={14} className="text-primary" /> Filter Periode Kegiatan:
+        </div>
+        <div className="grid grid-cols-2 w-full sm:flex sm:w-auto items-center gap-[10px]">
+          <select
+            value={filterSemester}
             onChange={(e) => setFilterSemester(e.target.value)}
-            className="w-full min-w-0 px-2 sm:px-4 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-yellow-400 outline-none text-sm font-semibold text-gray-700 text-ellipsis overflow-hidden"
+            className="w-full sm:w-auto px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:bg-white outline-none text-xs font-semibold text-gray-700 cursor-pointer"
           >
             <option value="Ganjil">Semester Ganjil</option>
             <option value="Genap">Semester Genap</option>
           </select>
-          <select 
-            value={filterTahun} 
+          <select
+            value={filterTahun}
             onChange={(e) => setFilterTahun(e.target.value)}
-            className="w-full min-w-0 px-2 sm:px-4 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-yellow-400 outline-none text-sm font-semibold text-gray-700 text-ellipsis overflow-hidden"
+            className="w-full sm:w-auto px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:bg-white outline-none text-xs font-semibold text-gray-700 cursor-pointer"
           >
             <option value={`${currentYear - 1}/${currentYear}`}>{currentYear - 1}/{currentYear}</option>
             <option value={`${currentYear}/${currentYear + 1}`}>{currentYear}/{currentYear + 1}</option>
@@ -146,70 +173,81 @@ export default function PrestasiEkskulSiswa() {
       </div>
 
       {isLoading ? (
-        <div className="flex justify-center items-center py-20">
-           <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-yellow-500"></div>
+        <div className="space-y-[26px]">
+          {Array.from({ length: 2 }).map((_, i) => (
+            <div key={i} className="bg-white rounded-[16px] border border-gray-200 p-[26px] space-y-4">
+              <div className="h-5 w-44 bg-gray-200 rounded animate-pulse" />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-[16px]">
+                <div className="h-24 bg-gray-200 rounded-xl animate-pulse" />
+                <div className="h-24 bg-gray-200 rounded-xl animate-pulse" />
+              </div>
+            </div>
+          ))}
         </div>
       ) : (
-        <div className="space-y-8">
-          
+        <div className="space-y-[26px]">
           {/* BAGIAN PRESTASI */}
-          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-            <div className="p-5 border-b border-gray-100 bg-amber-50/50 flex items-center gap-2">
-               <Medal className="text-amber-600" size={22} />
-               <div>
-                 <h3 className="font-bold text-gray-800 text-lg">Catatan Prestasi</h3>
-                 <p className="text-xs text-gray-500">Seluruh prestasi akademik & non-akademik yang pernah diraih (Semua Tahun).</p>
-               </div>
+          <div className="bg-white rounded-[16px] shadow-sm border border-gray-200 overflow-hidden">
+            <div className="p-[16px] border-b border-gray-200 bg-gray-50 flex items-center gap-[10px]">
+              <div className="w-10 h-10 rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                <Medal size={20} />
+              </div>
+              <div>
+                <h3 className="font-bold text-primary text-base">Catatan Prestasi</h3>
+                <p className="text-xs text-gray-500">Seluruh prestasi akademik &amp; non-akademik yang pernah diraih (Semua Tahun).</p>
+              </div>
             </div>
 
-            <div className="p-6">
-               {prestasiList.length === 0 ? (
-                 <div className="text-center py-12 bg-gray-50 rounded-xl border border-dashed border-gray-200">
-                   <Trophy className="mx-auto text-gray-300 mb-3" size={40} />
-                   <h4 className="text-gray-500 font-medium">Belum Ada Data Prestasi</h4>
-                   <p className="text-gray-400 text-sm mt-1">Ayo terus semangat belajar dan berkarya untuk meraih prestasi!</p>
-                 </div>
-               ) : (
-                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                   {prestasiList.map((item) => (
-                     <div key={item.id} className="border border-gray-100 rounded-xl p-4 flex gap-4 hover:shadow-md transition bg-white group">
-                       <div className="w-16 h-16 rounded-lg bg-amber-100 flex items-center justify-center text-amber-600 shrink-0 border border-amber-200 overflow-hidden relative">
-                         {item.foto_bukti ? (
-                           <img src={item.foto_bukti} alt="Bukti" className="w-full h-full object-cover group-hover:scale-110 transition duration-300" />
-                         ) : (
-                           <Trophy size={28} />
-                         )}
-                       </div>
-                       <div className="flex-1">
-                         <h4 className="font-bold text-gray-800 text-base leading-tight group-hover:text-amber-600 transition">{item.nama_prestasi}</h4>
-                         <div className="flex flex-wrap gap-2 mt-2">
-                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-700 uppercase">🏆 {item.peringkat}</span>
-                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-700 uppercase">{item.tingkat}</span>
-                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-700 uppercase">{item.jenis_prestasi}</span>
-                         </div>
-                         <div className="mt-3 text-xs text-gray-500 grid grid-cols-2 gap-y-1">
-                           <div><span className="font-semibold">Tahun:</span> {item.tahun}</div>
-                           <div><span className="font-semibold">Penyelenggara:</span> {item.penyelenggara || '-'}</div>
-                         </div>
-                       </div>
-                     </div>
-                   ))}
-                 </div>
-               )}
+            <div className="p-[26px]">
+              {prestasiList.length === 0 ? (
+                <div className="text-center py-12 bg-gray-50 rounded-[16px] border border-dashed border-gray-200">
+                  <Trophy className="mx-auto text-gray-300 mb-3" size={40} />
+                  <h4 className="text-gray-600 font-bold text-sm">Belum Ada Data Prestasi</h4>
+                  <p className="text-gray-500 text-xs mt-1">Ayo terus semangat belajar dan berkarya untuk meraih prestasi!</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-[16px]">
+                  {prestasiList.map((item) => (
+                    <div key={item.id} className="border border-gray-200 rounded-[16px] p-[16px] flex gap-[16px] hover:shadow-md transition bg-white group">
+                      <div className="w-16 h-16 rounded-[10px] bg-primaryContainer flex items-center justify-center text-primary shrink-0 border border-indigo-200 overflow-hidden relative">
+                        {item.foto_bukti ? (
+                          <img src={item.foto_bukti} alt="Bukti" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                        ) : (
+                          <Trophy size={26} />
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <h4 className="font-bold text-gray-900 text-sm leading-snug group-hover:text-primary transition">{item.nama_prestasi}</h4>
+                        <div className="flex flex-wrap gap-1.5 mt-2">
+                          <span className="px-[10px] py-[2px] rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 uppercase">{item.peringkat}</span>
+                          <span className="px-[10px] py-[2px] rounded-full text-[10px] font-bold bg-primaryContainer text-primary uppercase">{item.tingkat}</span>
+                          <span className="px-[10px] py-[2px] rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase">{item.jenis_prestasi}</span>
+                        </div>
+                        <div className="mt-2.5 text-xs text-gray-500 grid grid-cols-2 gap-y-1">
+                          <div><span className="font-semibold text-gray-700">Tahun:</span> {item.tahun}</div>
+                          <div><span className="font-semibold text-gray-700">Penyelenggara:</span> {item.penyelenggara || '-'}</div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-[26px]">
             {/* BAGIAN EKSKUL */}
-            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-              <div className="p-5 border-b border-gray-100 bg-blue-50/50 flex items-center gap-2">
-                 <Activity className="text-blue-600" size={22} />
-                 <div>
-                   <h3 className="font-bold text-gray-800 text-lg">Keaktifan Ekstrakurikuler</h3>
-                   <p className="text-xs text-gray-500">Tahun Ajaran {filterTahun} Semester {filterSemester}</p>
-                 </div>
+            <div className="bg-white rounded-[16px] shadow-sm border border-gray-200 overflow-hidden">
+              <div className="p-[16px] border-b border-gray-200 bg-gray-50 flex items-center gap-[10px]">
+                <div className="w-10 h-10 rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                  <Activity size={20} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-primary text-base">Keaktifan Ekstrakurikuler</h3>
+                  <p className="text-xs text-gray-500">Tahun Ajaran {filterTahun} Semester {filterSemester}</p>
+                </div>
               </div>
-              <div className="p-6">
+              <div className="p-[26px]">
                  {ekskulList.length === 0 ? (
                    <div className="text-center py-8 text-gray-500 text-sm italic">
                      Kamu belum terdaftar di ekstrakurikuler manapun pada periode ini.
@@ -281,15 +319,17 @@ export default function PrestasiEkskulSiswa() {
             </div>
 
             {/* BAGIAN KOKURIKULER (P5) */}
-            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-              <div className="p-5 border-b border-gray-100 bg-emerald-50/50 flex items-center gap-2">
-                 <Star className="text-emerald-600" size={22} />
-                 <div>
-                   <h3 className="font-bold text-gray-800 text-lg">Kokurikuler (Projek P5)</h3>
-                   <p className="text-xs text-gray-500">Tahun Ajaran {filterTahun} Semester {filterSemester}</p>
-                 </div>
+            <div className="bg-white rounded-[16px] shadow-sm border border-gray-200 overflow-hidden">
+              <div className="p-[16px] border-b border-gray-200 bg-gray-50 flex items-center gap-[10px]">
+                <div className="w-10 h-10 rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                  <Star size={20} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-primary text-base">Kokurikuler (Projek P5)</h3>
+                  <p className="text-xs text-gray-500">Tahun Ajaran {filterTahun} Semester {filterSemester}</p>
+                </div>
               </div>
-              <div className="p-6">
+              <div className="p-[26px]">
                  {kokuList.length === 0 ? (
                    <div className="text-center py-8 text-gray-500 text-sm italic">
                      Belum ada data kegiatan Projek P5 pada periode ini.

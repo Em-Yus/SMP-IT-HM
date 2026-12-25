@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { Tent, Plus, RefreshCw, Trash2, Edit, Users, Filter, Printer, Search, Award, Calendar, BookOpen } from 'lucide-react';
+import { Tent, Plus, RefreshCw, Trash2, Edit, Users, Filter, Printer, Search, Calendar } from 'lucide-react';
 import Swal from 'sweetalert2';
 import EkskulFormModal from '../components/EkskulFormModal';
 import AnggotaEkskulModal from '../components/AnggotaEkskulModal';
 import CetakAnggotaEkskulModal from '../components/CetakAnggotaEkskulModal';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
 export default function Ekstrakurikuler() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [dataEkskul, setDataEkskul] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -141,96 +143,109 @@ export default function Ekstrakurikuler() {
   const totalAnggotaKeseluruhan = dataEkskul.reduce((acc, curr) => acc + (curr.jumlah_anggota || 0), 0);
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-[#2a2c87] flex items-center gap-2">
-            <Tent className="text-[#85c226]" size={28} /> Ekstrakurikuler
-          </h2>
-          <p className="text-gray-500 text-sm mt-1">
-            Kelola program ekskul & anggota per semester, serta cetak data anggota lengkap.
-          </p>
+    <div className="space-y-[26px]">
+      {/* Sticky Page Header */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Tent size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight">
+                Ekstrakurikuler
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+                Kelola program ekskul & anggota per semester, serta cetak data anggota lengkap.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={fetchEkskul}
+              disabled={isLoading}
+              className="bg-white border border-gray-200 text-gray-700 px-3.5 py-2 rounded-xl font-bold shadow-xs hover:bg-gray-50 transition flex items-center gap-1.5 text-xs disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} /> Refresh
+            </button>
+            <button
+              onClick={handleAdd}
+              className="bg-primary hover:bg-primary/90 text-white px-4 py-2 rounded-xl font-bold shadow-sm transition flex items-center gap-1.5 text-xs"
+            >
+              <Plus size={15} /> Tambah Ekskul
+            </button>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2.5 w-full md:w-auto">
-          <button 
-            onClick={fetchEkskul} 
-            className="flex-1 md:flex-none justify-center bg-white border border-gray-300 text-gray-700 px-4 py-2.5 rounded-xl font-bold shadow-xs hover:bg-gray-50 transition flex items-center gap-2 text-sm"
-          >
-            <RefreshCw size={16} className={isLoading ? "animate-spin" : ""} /> Refresh
-          </button>
-          <button 
-            onClick={handleAdd} 
-            className="flex-1 md:flex-none justify-center bg-[#2a2c87] hover:bg-blue-900 text-white px-5 py-2.5 rounded-xl font-bold shadow-md transition flex items-center gap-2 text-sm"
-          >
-            <Plus size={18} /> Tambah Ekskul
-          </button>
-        </div>
-      </div>
+      </header>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-blue-50 text-[#2a2c87] flex items-center justify-center shrink-0">
-            <Tent size={24} />
-          </div>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex items-center justify-between gap-3">
           <div>
-            <p className="text-xs text-gray-500 font-semibold uppercase">Total Program Ekskul</p>
-            <h3 className="text-2xl font-black text-[#2a2c87] mt-0.5">{dataEkskul.length}</h3>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">Total Program Ekskul</p>
+            <h3 className="text-2xl font-extrabold text-primary tabular-nums mt-1">{dataEkskul.length}</h3>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+            <Tent size={20} />
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-            <Users size={24} />
-          </div>
+        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex items-center justify-between gap-3">
           <div>
-            <p className="text-xs text-gray-500 font-semibold uppercase">Total Anggota Terdaftar</p>
-            <h3 className="text-2xl font-black text-emerald-600 mt-0.5">{totalAnggotaKeseluruhan} <span className="text-xs font-semibold text-gray-400">Siswa</span></h3>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">Total Anggota Terdaftar</p>
+            <h3 className="text-2xl font-extrabold text-emerald-700 tabular-nums mt-1">
+              {totalAnggotaKeseluruhan} <span className="text-xs font-semibold text-gray-500">Siswa</span>
+            </h3>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+            <Users size={20} />
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-xs flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center shrink-0">
-            <Calendar size={24} />
-          </div>
+        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex items-center justify-between gap-3">
           <div>
-            <p className="text-xs text-gray-500 font-semibold uppercase">Periode Aktif</p>
-            <h3 className="text-base font-bold text-gray-800 mt-0.5">TA {filterTA} ({filterSemester})</h3>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">Periode Aktif</p>
+            <h3 className="text-lg font-extrabold text-gray-800 mt-1">TA {filterTA} ({filterSemester})</h3>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+            <Calendar size={20} />
           </div>
         </div>
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="bg-white p-4 rounded-2xl shadow-xs border border-gray-100 flex flex-col md:flex-row gap-4 items-center justify-between">
+      <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 flex flex-col md:flex-row gap-3 items-center justify-between">
         <div className="relative w-full md:w-80">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={17} />
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
           <input
             type="text"
             placeholder="Cari nama ekskul atau pembina..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-[#85c226] focus:bg-white text-sm outline-none transition"
+            className="w-full pl-9 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary focus:bg-white text-sm outline-none transition"
           />
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto items-center">
-          <div className="flex items-center gap-2 text-xs font-bold text-gray-500 uppercase shrink-0">
-            <Filter size={15} /> Filter TA:
+        <div className="flex flex-col sm:flex-row gap-2.5 w-full md:w-auto items-center">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-gray-600 uppercase shrink-0">
+            <Filter size={14} /> Periode:
           </div>
-          <select 
-            value={filterTA} 
+          <select
+            value={filterTA}
             onChange={(e) => setFilterTA(e.target.value)}
-            className="w-full sm:w-auto px-4 py-2 border border-gray-200 bg-gray-50 rounded-xl focus:ring-2 focus:ring-[#85c226] focus:bg-white text-sm font-semibold outline-none cursor-pointer"
+            className="w-full sm:w-auto px-3.5 py-2 border border-gray-200 bg-gray-50 rounded-xl focus:ring-2 focus:ring-primary focus:bg-white text-sm font-semibold outline-none cursor-pointer"
           >
             {availableTA.map(ta => (
               <option key={ta} value={ta}>TA: {ta}</option>
             ))}
           </select>
-          <select 
-            value={filterSemester} 
+          <select
+            value={filterSemester}
             onChange={(e) => setFilterSemester(e.target.value)}
-            className="w-full sm:w-auto px-4 py-2 border border-gray-200 bg-gray-50 rounded-xl focus:ring-2 focus:ring-[#85c226] focus:bg-white text-sm font-semibold outline-none cursor-pointer"
+            className="w-full sm:w-auto px-3.5 py-2 border border-gray-200 bg-gray-50 rounded-xl focus:ring-2 focus:ring-primary focus:bg-white text-sm font-semibold outline-none cursor-pointer"
           >
             <option value="Ganjil">Semester Ganjil</option>
             <option value="Genap">Semester Genap</option>
@@ -238,118 +253,111 @@ export default function Ekstrakurikuler() {
         </div>
       </div>
 
-      {/* Main Table */}
-      <div className="bg-white rounded-2xl shadow-xs border border-gray-100 overflow-hidden">
-        <div className="overflow-x-auto custom-scrollbar w-full">
-          <table className="w-full min-w-max text-left border-collapse whitespace-nowrap">
-            <thead className="bg-gray-50/80 text-gray-600 uppercase text-xs font-bold border-b border-gray-200">
+      {/* Main Table (Pola 1 Sticky Header) */}
+      <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-clip">
+        <table className="w-full border-separate border-spacing-0 text-xs">
+          <thead className="sticky-page-thead bg-primary text-white">
+            <tr>
+              <th className="px-3 py-3 text-center font-bold uppercase tracking-wider w-12 border-b border-indigo-900/40">No</th>
+              <th className="px-3 py-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Nama Ekstrakurikuler</th>
+              <th className="px-3 py-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Pembina</th>
+              <th className="px-3 py-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Jadwal Pelaksanaan</th>
+              <th className="px-3 py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">Anggota</th>
+              <th className="px-3 py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100 text-sm">
+            {isLoading ? (
+              Array.from({ length: 5 }).map((_, i) => (
+                <tr key={i}>
+                  <td className="px-3 py-3.5 text-center"><div className="h-4 w-6 bg-gray-200 rounded animate-pulse mx-auto" /></td>
+                  <td className="px-3 py-3.5"><div className="h-4 w-44 bg-gray-200 rounded animate-pulse" /></td>
+                  <td className="px-3 py-3.5"><div className="h-4 w-36 bg-gray-200 rounded animate-pulse" /></td>
+                  <td className="px-3 py-3.5"><div className="h-4 w-28 bg-gray-200 rounded animate-pulse" /></td>
+                  <td className="px-3 py-3.5 text-center"><div className="h-6 w-20 bg-gray-200 rounded-full animate-pulse mx-auto" /></td>
+                  <td className="px-3 py-3.5 text-center"><div className="h-7 w-48 bg-gray-200 rounded-lg animate-pulse mx-auto" /></td>
+                </tr>
+              ))
+            ) : filteredEkskul.length === 0 ? (
               <tr>
-                <th className="px-6 py-4 w-16 text-center">No</th>
-                <th className="px-6 py-4">Nama Ekstrakurikuler</th>
-                <th className="px-6 py-4">Pembina</th>
-                <th className="px-6 py-4">Jadwal Pelaksanaan</th>
-                <th className="px-6 py-4 text-center">Anggota</th>
-                <th className="px-6 py-4 text-center">Aksi</th>
+                <td colSpan="6" className="px-6 py-12 text-center text-gray-500 font-medium">
+                  {searchTerm
+                    ? 'Tidak ada ekstrakurikuler yang sesuai dengan pencarian.'
+                    : `Belum ada data ekstrakurikuler pada TA ${filterTA} Semester ${filterSemester}.`}
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 text-sm">
-              {isLoading ? (
-                <tr>
-                  <td colSpan="6" className="px-6 py-12 text-center text-gray-400">
-                    <div className="flex flex-col items-center justify-center">
-                      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#2a2c87] mb-2"></div>
-                      <span>Memuat data ekstrakurikuler...</span>
+            ) : (
+              filteredEkskul.map((item, idx) => (
+                <tr key={item.id} className="hover:bg-slate-50 transition-colors">
+                  <td className="px-3 py-3 text-gray-500 font-medium text-center">{idx + 1}</td>
+                  <td className="px-3 py-3 font-bold text-primary">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                        <Tent size={15} />
+                      </div>
+                      <span>{item.nama_ekskul}</span>
+                    </div>
+                  </td>
+                  <td className="px-3 py-3 text-gray-700 font-medium">{item.pembina_nama || '-'}</td>
+                  <td className="px-3 py-3">
+                    <div className="flex flex-wrap gap-1 items-center">
+                      {item.hari_pelaksanaan && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          {item.hari_pelaksanaan}
+                        </span>
+                      )}
+                      {item.jam_pelaksanaan && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-gray-100 text-gray-700">
+                          {item.jam_pelaksanaan}
+                        </span>
+                      )}
+                      {!item.hari_pelaksanaan && !item.jam_pelaksanaan && (
+                        <span className="text-gray-400 italic text-xs">Belum diatur</span>
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-3 py-3 text-center">
+                    <span className="inline-flex items-center justify-center bg-primaryContainer text-primary px-2.5 py-1 rounded-full font-bold text-xs gap-1">
+                      <Users size={13} /> {item.jumlah_anggota || 0} Siswa
+                    </span>
+                  </td>
+                  <td className="px-3 py-3 text-center">
+                    <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                      <button
+                        onClick={() => handleAnggota(item)}
+                        className="text-emerald-700 hover:text-white hover:bg-emerald-600 font-bold bg-emerald-50 px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 text-xs border border-emerald-200 hover:border-transparent"
+                        title="Kelola Anggota & Nilai"
+                      >
+                        <Users size={13} /> Anggota
+                      </button>
+                      <button
+                        onClick={() => handleCetak(item)}
+                        className="text-primary hover:text-white hover:bg-primary font-bold bg-primaryContainer px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 text-xs border border-indigo-200 hover:border-transparent"
+                        title="Cetak & Ekspor Data Anggota"
+                      >
+                        <Printer size={13} /> Cetak
+                      </button>
+                      <button
+                        onClick={() => handleEdit(item)}
+                        className="text-amber-800 hover:text-white hover:bg-amber-600 font-bold bg-amber-50 px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 text-xs border border-amber-200 hover:border-transparent"
+                        title="Edit Ekskul"
+                      >
+                        <Edit size={13} /> Edit
+                      </button>
+                      <button
+                        onClick={() => handleDelete(item.id, item.nama_ekskul)}
+                        className="text-red-700 hover:text-white hover:bg-red-600 font-bold bg-red-50 px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 text-xs border border-red-200 hover:border-transparent"
+                        title="Hapus Ekskul"
+                      >
+                        <Trash2 size={13} /> Hapus
+                      </button>
                     </div>
                   </td>
                 </tr>
-              ) : filteredEkskul.length === 0 ? (
-                <tr>
-                  <td colSpan="6" className="px-6 py-12 text-center text-gray-400 font-medium">
-                    {searchTerm 
-                      ? 'Tidak ada ekstrakurikuler yang sesuai dengan pencarian.' 
-                      : `Belum ada data ekstrakurikuler pada TA ${filterTA} Semester ${filterSemester}.`}
-                  </td>
-                </tr>
-              ) : (
-                filteredEkskul.map((item, idx) => (
-                  <tr key={item.id} className="hover:bg-blue-50/30 transition-colors">
-                    <td className="px-6 py-4 text-gray-500 font-medium text-center">{idx + 1}</td>
-                    <td className="px-6 py-4 font-bold text-[#2a2c87] text-base">
-                      <div className="flex items-center gap-2">
-                        <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#2a2c87] flex items-center justify-center shrink-0 font-bold">
-                          <Tent size={16} />
-                        </div>
-                        <span>{item.nama_ekskul}</span>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-gray-700 font-medium">{item.pembina_nama || '-'}</td>
-                    <td className="px-6 py-4">
-                      <div className="flex flex-col gap-1 items-start">
-                        {item.hari_pelaksanaan && (
-                          <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-green-100 text-green-700">
-                            {item.hari_pelaksanaan}
-                          </span>
-                        )}
-                        {item.jam_pelaksanaan && (
-                          <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-gray-100 text-gray-600">
-                            {item.jam_pelaksanaan}
-                          </span>
-                        )}
-                        {!item.hari_pelaksanaan && !item.jam_pelaksanaan && (
-                          <span className="text-gray-400 italic text-xs">Belum diatur</span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-center">
-                      <span className="inline-flex items-center justify-center bg-emerald-50 text-emerald-700 px-3 py-1 rounded-lg font-bold text-xs gap-1.5 border border-emerald-100">
-                        <Users size={14} /> {item.jumlah_anggota || 0} Siswa
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-center">
-                      <div className="flex items-center justify-center gap-2">
-                        {/* Kelola Anggota Button */}
-                        <button 
-                          onClick={() => handleAnggota(item)} 
-                          className="text-emerald-700 hover:text-white hover:bg-emerald-600 font-bold bg-emerald-50 px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 text-xs shadow-xs border border-emerald-200 hover:border-transparent" 
-                          title="Kelola Anggota & Nilai"
-                        >
-                          <Users size={14} /> Kelola Anggota
-                        </button>
-
-                        {/* Cetak Data Anggota Button */}
-                        <button 
-                          onClick={() => handleCetak(item)} 
-                          className="text-indigo-700 hover:text-white hover:bg-indigo-600 font-bold bg-indigo-50 px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 text-xs shadow-xs border border-indigo-200 hover:border-transparent" 
-                          title="Cetak & Ekspor Data Anggota"
-                        >
-                          <Printer size={14} /> Cetak Anggota
-                        </button>
-
-                        {/* Edit Button */}
-                        <button 
-                          onClick={() => handleEdit(item)} 
-                          className="p-1.5 text-amber-600 bg-amber-50 hover:bg-amber-100 rounded-lg transition border border-amber-200" 
-                          title="Edit Ekskul"
-                        >
-                          <Edit size={16} />
-                        </button>
-
-                        {/* Delete Button */}
-                        <button 
-                          onClick={() => handleDelete(item.id, item.nama_ekskul)} 
-                          className="p-1.5 text-red-600 bg-red-50 hover:bg-red-100 rounded-lg transition border border-red-200" 
-                          title="Hapus Ekskul"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+              ))
+            )}
+          </tbody>
+        </table>
       </div>
 
       {/* Modal Tambah/Edit Ekskul */}

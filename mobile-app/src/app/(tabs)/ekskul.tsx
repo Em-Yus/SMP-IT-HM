@@ -118,7 +118,7 @@ export default function EkskulScreen() {
   if (loading) {
     return (
       <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
-        <ActivityIndicator size="large" color="#2a2c87" />
+        <ActivityIndicator size="large" color="#1E257F" />
       </View>
     );
   }
@@ -153,7 +153,7 @@ export default function EkskulScreen() {
                   onPress={() => toggleExpand(ekskul.id)}
                 >
                   <LinearGradient
-                    colors={['#2a2c87', '#1a1a54']}
+                    colors={['#1E257F', '#1a1a54']}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 0 }}
                     style={styles.cardGradient}
@@ -251,7 +251,7 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 28,
     fontWeight: 'bold',
-    color: '#2a2c87',
+    color: '#1E257F',
     marginBottom: 4,
   },
   headerSubtitle: {
@@ -364,7 +364,7 @@ const styles = StyleSheet.create({
   anggotaTitle: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#2a2c87',
+    color: '#1E257F',
     marginBottom: 12,
   },
   anggotaItem: {
@@ -442,7 +442,7 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
   badgePredikat: {
-    backgroundColor: '#2a2c87',
+    backgroundColor: '#1E257F',
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,

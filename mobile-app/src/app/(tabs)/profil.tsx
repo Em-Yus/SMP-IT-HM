@@ -513,40 +513,32 @@ export default function ProfilScreen() {
             >
               <Text style={styles.modalSectionHeader}>A. Identitas Utama</Text>
 
-              <Text style={styles.inputLabel}>Nama Lengkap *</Text>
+              <Text style={styles.inputLabel}>Nama Lengkap (Data Resmi Dapodik)</Text>
               <TextInput
-                style={styles.inputField}
-                value={formData?.nama || ''}
-                onChangeText={(t) => setFormData({ ...formData, nama: t })}
-                editable={!saving}
+                style={[styles.inputField, styles.inputDisabled]}
+                value={formData?.nama || '-'}
+                editable={false}
               />
 
-              <Text style={styles.inputLabel}>NIPD (Tidak dapat diubah)</Text>
+              <Text style={styles.inputLabel}>NIPD (Data Resmi Sekolah)</Text>
               <TextInput
                 style={[styles.inputField, styles.inputDisabled]}
                 value={formData?.nipd || '-'}
                 editable={false}
               />
 
-              <Text style={styles.inputLabel}>NISN (Tidak dapat diubah)</Text>
+              <Text style={styles.inputLabel}>NISN (Data Resmi Dapodik)</Text>
               <TextInput
                 style={[styles.inputField, styles.inputDisabled]}
                 value={formData?.nisn || '-'}
                 editable={false}
               />
 
-              <Text style={styles.inputLabel}>NIK Siswa (16 Digit)</Text>
+              <Text style={styles.inputLabel}>NIK Siswa (Data Resmi Dapodik)</Text>
               <TextInput
-                style={styles.inputField}
-                value={formData?.nik || ''}
-                onChangeText={(t) =>
-                  setFormData({ ...formData, nik: t.replace(/[^0-9]/g, '').slice(0, 16) })
-                }
-                keyboardType="number-pad"
-                maxLength={16}
-                editable={!saving}
-                placeholder="16 digit NIK"
-                placeholderTextColor="#94A3B8"
+                style={[styles.inputField, styles.inputDisabled]}
+                value={formData?.nik || '-'}
+                editable={false}
               />
 
               <Text style={styles.inputLabel}>Jenis Kelamin</Text>
@@ -569,18 +561,18 @@ export default function ProfilScreen() {
                 })}
               </View>
 
-              <Text style={styles.inputLabel}>Tempat Lahir</Text>
+              <Text style={styles.inputLabel}>Tempat Lahir (Data Resmi Dapodik)</Text>
               <TextInput
-                style={styles.inputField}
-                value={formData?.tempat_lahir || ''}
-                onChangeText={(t) => setFormData({ ...formData, tempat_lahir: t })}
-                editable={!saving}
+                style={[styles.inputField, styles.inputDisabled]}
+                value={formData?.tempat_lahir || '-'}
+                editable={false}
               />
 
-              <CustomDatePicker
-                label="Tanggal Lahir"
-                value={formData?.tanggal_lahir}
-                onChange={(t) => setFormData({ ...formData, tanggal_lahir: t })}
+              <Text style={styles.inputLabel}>Tanggal Lahir (Data Resmi Dapodik)</Text>
+              <TextInput
+                style={[styles.inputField, styles.inputDisabled]}
+                value={formatDate(formData?.tanggal_lahir)}
+                editable={false}
               />
 
               <Text style={styles.modalSectionHeader}>B. Alamat Lengkap</Text>
@@ -702,20 +694,18 @@ export default function ProfilScreen() {
 
               <Text style={styles.modalSectionHeader}>D. Orang Tua / Wali &amp; Kontak</Text>
 
-              <Text style={styles.inputLabel}>Nama Ayah</Text>
+              <Text style={styles.inputLabel}>Nama Ayah (Data Resmi Dapodik)</Text>
               <TextInput
-                style={styles.inputField}
-                value={formData?.nama_ayah || ''}
-                onChangeText={(t) => setFormData({ ...formData, nama_ayah: t })}
-                editable={!saving}
+                style={[styles.inputField, styles.inputDisabled]}
+                value={formData?.nama_ayah || '-'}
+                editable={false}
               />
 
-              <Text style={styles.inputLabel}>Nama Ibu</Text>
+              <Text style={styles.inputLabel}>Nama Ibu (Data Resmi Dapodik)</Text>
               <TextInput
-                style={styles.inputField}
-                value={formData?.nama_ibu || ''}
-                onChangeText={(t) => setFormData({ ...formData, nama_ibu: t })}
-                editable={!saving}
+                style={[styles.inputField, styles.inputDisabled]}
+                value={formData?.nama_ibu || '-'}
+                editable={false}
               />
 
               <Text style={styles.inputLabel}>Nama Wali (Jika Ada)</Text>

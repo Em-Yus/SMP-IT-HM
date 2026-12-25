@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabaseClient';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 import { Clock, Plus, RefreshCw, Trash2, Edit, CheckCircle, AlertCircle, X, Check, DollarSign, ShieldAlert } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function MasterJamGuru() {
+  const stickyHeaderRef = useStickyPageHeader();
   const navigate = useNavigate();
   const [data, setData] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -221,33 +223,49 @@ export default function MasterJamGuru() {
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
-            <Clock className="text-primary" /> Master Jam Kerja & Standar Honor Guru
-          </h2>
-          <p className="text-gray-500 text-sm mt-1">
-            Atur jam wajib kehadiran guru (masuk/pulang) dan standar nominal honor per hari / per jam pelajaran (JP).
-          </p>
+    <div className="min-h-screen pb-16 space-y-[26px]">
+      {/* Sticky Page Header (Standar SMP IT HM 4B + Golden Ratio) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Clock size={20} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] font-bold text-primary tracking-[-0.015em] truncate">
+                Master Jam Kerja &amp; Standar Honor Guru
+              </h1>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-0.5 truncate">
+                Atur jam wajib kehadiran guru (masuk/pulang) dan standar nominal honor per hari / per jam pelajaran (JP).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={checkRoleAndFetch}
+              disabled={isLoading}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-white border border-gray-200 rounded-[10px] text-[13px] leading-none font-semibold text-gray-700 hover:bg-gray-50 transition cursor-pointer disabled:opacity-60"
+              title="Muat Ulang Data"
+            >
+              <RefreshCw size={15} className={isLoading ? 'animate-spin' : ''} />
+              <span>Muat Ulang</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenAdd}
+              className="inline-flex items-center gap-1.5 bg-primary hover:bg-indigo-900 text-white px-4 py-2.5 rounded-[10px] text-[13px] leading-none font-bold shadow-xs transition cursor-pointer"
+            >
+              <Plus size={15} />
+              <span>Tambah Jam Kerja</span>
+            </button>
+          </div>
         </div>
-        <div className="flex items-center gap-3">
-          <button
-            onClick={checkRoleAndFetch}
-            className="p-2.5 bg-white border border-gray-200 rounded-xl text-gray-600 hover:bg-gray-50 transition shadow-sm"
-            title="Refresh Data"
-          >
-            <RefreshCw size={18} className={isLoading ? 'animate-spin' : ''} />
-          </button>
-          <button
-            onClick={handleOpenAdd}
-            className="flex items-center gap-2 bg-primary hover:bg-blue-900 text-white px-4 py-2.5 rounded-xl font-semibold shadow-md shadow-blue-500/10 transition"
-          >
-            <Plus size={18} /> Tambah Jam Kerja
-          </button>
-        </div>
-      </div>
+      </header>
 
       {/* Info Card Ketentuan */}
       <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 rounded-2xl p-5 shadow-sm">
@@ -274,31 +292,31 @@ export default function MasterJamGuru() {
         </div>
       </div>
 
-      {/* Table List */}
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-gray-50/80 text-gray-500 uppercase text-[11px] font-bold tracking-wider border-b border-gray-100">
-                <th className="py-4 px-6">Tipe Hari / Opsi</th>
-                <th className="py-4 px-6">Jam Masuk</th>
-                <th className="py-4 px-6">Jam Pulang</th>
-                <th className="py-4 px-6">Honor Kehadiran</th>
-                <th className="py-4 px-6">Honor per JP</th>
-                <th className="py-4 px-6">Keterangan</th>
-                <th className="py-4 px-6 text-center">Status</th>
-                <th className="py-4 px-6 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 text-sm">
-              {isLoading ? (
-                <tr>
-                  <td colSpan="8" className="text-center py-12 text-gray-400">
-                    <RefreshCw className="animate-spin inline mr-2 text-primary" size={20} />
-                    Memuat data jadwal kerja guru...
+      {/* Table List (Standar Pola 1: overflow-clip langsung + .sticky-page-thead) */}
+      <div className="bg-white rounded-[16px] shadow-sm border border-gray-200 overflow-clip">
+        <table className="w-full text-left text-xs border-separate border-spacing-0">
+          <thead className="sticky-page-thead bg-primary text-white uppercase font-bold tracking-wider">
+            <tr>
+              <th className="py-3 px-4 border-b border-indigo-900/40">Tipe Hari / Opsi</th>
+              <th className="py-3 px-4 text-center border-b border-indigo-900/40">Jam Masuk</th>
+              <th className="py-3 px-4 text-center border-b border-indigo-900/40">Jam Pulang</th>
+              <th className="py-3 px-4 text-right border-b border-indigo-900/40">Honor Kehadiran</th>
+              <th className="py-3 px-4 text-right border-b border-indigo-900/40">Honor per JP</th>
+              <th className="py-3 px-4 border-b border-indigo-900/40">Keterangan</th>
+              <th className="py-3 px-4 text-center border-b border-indigo-900/40">Status</th>
+              <th className="py-3 px-4 text-center border-b border-indigo-900/40">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100 text-sm">
+            {isLoading ? (
+              [1, 2, 3, 4].map((n) => (
+                <tr key={`skel-jam-${n}`}>
+                  <td colSpan="8" className="p-2.5 border-b border-gray-100">
+                    <div className="h-9 rounded-xl bg-gray-200 animate-pulse" />
                   </td>
                 </tr>
-              ) : data.length === 0 ? (
+              ))
+            ) : data.length === 0 ? (
                 <tr>
                   <td colSpan="8" className="text-center py-12 text-gray-400">
                     Belum ada opsi jam kerja guru yang dibuat.
@@ -351,21 +369,25 @@ export default function MasterJamGuru() {
                         </button>
                       )}
                     </td>
-                    <td className="py-4 px-6 text-center">
-                      <div className="flex items-center justify-center gap-2">
+                    <td className="py-3.5 px-4 text-center">
+                      <div className="flex items-center justify-center gap-1.5">
                         <button
+                          type="button"
                           onClick={() => handleOpenEdit(item)}
-                          className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition"
-                          title="Edit"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-primary bg-primaryContainer hover:bg-indigo-100 rounded-[8px] transition cursor-pointer whitespace-nowrap"
+                          title="Edit Jam Kerja"
                         >
-                          <Edit size={16} />
+                          <Edit size={13} />
+                          <span>Edit</span>
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleDelete(item)}
-                          className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition"
-                          title="Hapus"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-[8px] transition cursor-pointer whitespace-nowrap"
+                          title="Hapus Jam Kerja"
                         >
-                          <Trash2 size={16} />
+                          <Trash2 size={13} />
+                          <span>Hapus</span>
                         </button>
                       </div>
                     </td>
@@ -374,7 +396,6 @@ export default function MasterJamGuru() {
               )}
             </tbody>
           </table>
-        </div>
       </div>
 
       {/* Modal Tambah / Edit */}

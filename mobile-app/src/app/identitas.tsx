@@ -188,7 +188,7 @@ export default function IdentitasLembaga() {
   if (loading) {
     return (
       <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color="#2a2c87" />
+        <ActivityIndicator size="large" color="#1E257F" />
         <Text style={{ marginTop: 12, color: '#6b7280', fontSize: 13 }}>Memuat identitas lembaga...</Text>
       </View>
     );
@@ -230,7 +230,7 @@ export default function IdentitasLembaga() {
             style={[styles.tabBtn, currentTab === 'identitas' && styles.tabBtnActive]} 
             onPress={() => setCurrentTab('identitas')}
           >
-            <Building2 size={16} color={currentTab === 'identitas' ? '#2a2c87' : '#9ca3af'} />
+            <Building2 size={16} color={currentTab === 'identitas' ? '#1E257F' : '#9ca3af'} />
             <Text style={[styles.tabText, currentTab === 'identitas' && styles.tabTextActive]}>Identitas</Text>
           </TouchableOpacity>
 
@@ -238,7 +238,7 @@ export default function IdentitasLembaga() {
             style={[styles.tabBtn, currentTab === 'legalitas_lembaga' && styles.tabBtnActive]} 
             onPress={() => setCurrentTab('legalitas_lembaga')}
           >
-            <ShieldCheck size={16} color={currentTab === 'legalitas_lembaga' ? '#2a2c87' : '#9ca3af'} />
+            <ShieldCheck size={16} color={currentTab === 'legalitas_lembaga' ? '#1E257F' : '#9ca3af'} />
             <Text style={[styles.tabText, currentTab === 'legalitas_lembaga' && styles.tabTextActive]}>Legalitas Sekolah</Text>
           </TouchableOpacity>
 
@@ -246,7 +246,7 @@ export default function IdentitasLembaga() {
             style={[styles.tabBtn, currentTab === 'legalitas_yayasan' && styles.tabBtnActive]} 
             onPress={() => setCurrentTab('legalitas_yayasan')}
           >
-            <Landmark size={16} color={currentTab === 'legalitas_yayasan' ? '#2a2c87' : '#9ca3af'} />
+            <Landmark size={16} color={currentTab === 'legalitas_yayasan' ? '#1E257F' : '#9ca3af'} />
             <Text style={[styles.tabText, currentTab === 'legalitas_yayasan' && styles.tabTextActive]}>Legalitas Yayasan</Text>
           </TouchableOpacity>
         </ScrollView>
@@ -264,7 +264,7 @@ export default function IdentitasLembaga() {
                 {data.logo_url ? (
                   <Image source={{ uri: data.logo_url }} style={styles.logoImage} resizeMode="contain" />
                 ) : (
-                  <Building2 size={48} color="#2a2c87" />
+                  <Building2 size={48} color="#1E257F" />
                 )}
               </View>
               <Text style={{ fontSize: 12, fontWeight: '700', color: '#6b7280', textTransform: 'uppercase', textAlign: 'center', marginTop: 8, letterSpacing: 0.5 }}>
@@ -287,7 +287,7 @@ export default function IdentitasLembaga() {
 
               <View style={styles.infoRow}>
                 <View style={styles.iconBox}>
-                  <Landmark size={18} color="#2a2c87" />
+                  <Landmark size={18} color="#1E257F" />
                 </View>
                 <View style={styles.infoTextContainer}>
                   <Text style={styles.infoLabel}>Yayasan Penyelenggara</Text>
@@ -298,7 +298,7 @@ export default function IdentitasLembaga() {
 
               <View style={styles.infoRow}>
                 <View style={styles.iconBox}>
-                  <User size={18} color="#2a2c87" />
+                  <User size={18} color="#1E257F" />
                 </View>
                 <View style={styles.infoTextContainer}>
                   <Text style={styles.infoLabel}>Kepala Sekolah</Text>
@@ -309,7 +309,7 @@ export default function IdentitasLembaga() {
 
               <View style={styles.infoRow}>
                 <View style={styles.iconBox}>
-                  <Award size={18} color="#2a2c87" />
+                  <Award size={18} color="#1E257F" />
                 </View>
                 <View style={styles.infoTextContainer}>
                   <Text style={styles.infoLabel}>Jenjang & Kurikulum</Text>
@@ -319,7 +319,7 @@ export default function IdentitasLembaga() {
 
               <View style={styles.infoRow}>
                 <View style={styles.iconBox}>
-                  <MapPin size={18} color="#2a2c87" />
+                  <MapPin size={18} color="#1E257F" />
                 </View>
                 <View style={styles.infoTextContainer}>
                   <Text style={styles.infoLabel}>Alamat Lengkap</Text>
@@ -335,7 +335,7 @@ export default function IdentitasLembaga() {
               {/* Kontak */}
               <View style={styles.infoRow}>
                 <View style={styles.iconBox}>
-                  <Phone size={18} color="#2a2c87" />
+                  <Phone size={18} color="#1E257F" />
                 </View>
                 <View style={styles.infoTextContainer}>
                   <Text style={styles.infoLabel}>Telepon / WhatsApp</Text>
@@ -345,7 +345,7 @@ export default function IdentitasLembaga() {
 
               <View style={styles.infoRow}>
                 <View style={styles.iconBox}>
-                  <Mail size={18} color="#2a2c87" />
+                  <Mail size={18} color="#1E257F" />
                 </View>
                 <View style={styles.infoTextContainer}>
                   <Text style={styles.infoLabel}>Email Resmi</Text>
@@ -355,7 +355,7 @@ export default function IdentitasLembaga() {
 
               <View style={styles.infoRow}>
                 <View style={styles.iconBox}>
-                  <Globe size={18} color="#2a2c87" />
+                  <Globe size={18} color="#1E257F" />
                 </View>
                 <View style={styles.infoTextContainer}>
                   <Text style={styles.infoLabel}>Website / Portal</Text>
@@ -481,11 +481,11 @@ export default function IdentitasLembaga() {
                 style={[styles.btnDocAction, !legalitasLembaga.sk_pendirian?.file_url && styles.btnDocDisabled]}
                 onPress={() => handleOpenFile(legalitasLembaga.sk_pendirian?.file_url, 'SK Pendirian')}
               >
-                <FileText size={15} color={legalitasLembaga.sk_pendirian?.file_url ? '#2a2c87' : '#9ca3af'} />
+                <FileText size={15} color={legalitasLembaga.sk_pendirian?.file_url ? '#1E257F' : '#9ca3af'} />
                 <Text style={[styles.btnDocText, !legalitasLembaga.sk_pendirian?.file_url && { color: '#9ca3af' }]}>
                   {legalitasLembaga.sk_pendirian?.file_url ? 'Lihat Dokumen SK' : 'Belum Ada Berkas'}
                 </Text>
-                {legalitasLembaga.sk_pendirian?.file_url && <ExternalLink size={14} color="#2a2c87" />}
+                {legalitasLembaga.sk_pendirian?.file_url && <ExternalLink size={14} color="#1E257F" />}
               </TouchableOpacity>
             </View>
 
@@ -508,11 +508,11 @@ export default function IdentitasLembaga() {
                 style={[styles.btnDocAction, !legalitasLembaga.sk_operasional?.file_url && styles.btnDocDisabled]}
                 onPress={() => handleOpenFile(legalitasLembaga.sk_operasional?.file_url, 'SK Izin Operasional')}
               >
-                <FileText size={15} color={legalitasLembaga.sk_operasional?.file_url ? '#2a2c87' : '#9ca3af'} />
+                <FileText size={15} color={legalitasLembaga.sk_operasional?.file_url ? '#1E257F' : '#9ca3af'} />
                 <Text style={[styles.btnDocText, !legalitasLembaga.sk_operasional?.file_url && { color: '#9ca3af' }]}>
                   {legalitasLembaga.sk_operasional?.file_url ? 'Lihat Dokumen Izin' : 'Belum Ada Berkas'}
                 </Text>
-                {legalitasLembaga.sk_operasional?.file_url && <ExternalLink size={14} color="#2a2c87" />}
+                {legalitasLembaga.sk_operasional?.file_url && <ExternalLink size={14} color="#1E257F" />}
               </TouchableOpacity>
             </View>
 
@@ -535,11 +535,11 @@ export default function IdentitasLembaga() {
                 style={[styles.btnDocAction, !legalitasLembaga.akreditasi?.file_url && styles.btnDocDisabled]}
                 onPress={() => handleOpenFile(legalitasLembaga.akreditasi?.file_url, 'Sertifikat Akreditasi')}
               >
-                <FileText size={15} color={legalitasLembaga.akreditasi?.file_url ? '#2a2c87' : '#9ca3af'} />
+                <FileText size={15} color={legalitasLembaga.akreditasi?.file_url ? '#1E257F' : '#9ca3af'} />
                 <Text style={[styles.btnDocText, !legalitasLembaga.akreditasi?.file_url && { color: '#9ca3af' }]}>
                   {legalitasLembaga.akreditasi?.file_url ? 'Lihat Sertifikat' : 'Belum Ada Berkas'}
                 </Text>
-                {legalitasLembaga.akreditasi?.file_url && <ExternalLink size={14} color="#2a2c87" />}
+                {legalitasLembaga.akreditasi?.file_url && <ExternalLink size={14} color="#1E257F" />}
               </TouchableOpacity>
             </View>
 
@@ -561,11 +561,11 @@ export default function IdentitasLembaga() {
                 style={[styles.btnDocAction, !legalitasLembaga.npwp?.file_url && styles.btnDocDisabled]}
                 onPress={() => handleOpenFile(legalitasLembaga.npwp?.file_url, 'NPWP Sekolah')}
               >
-                <FileText size={15} color={legalitasLembaga.npwp?.file_url ? '#2a2c87' : '#9ca3af'} />
+                <FileText size={15} color={legalitasLembaga.npwp?.file_url ? '#1E257F' : '#9ca3af'} />
                 <Text style={[styles.btnDocText, !legalitasLembaga.npwp?.file_url && { color: '#9ca3af' }]}>
                   {legalitasLembaga.npwp?.file_url ? 'Lihat Berkas NPWP' : 'Belum Ada Berkas'}
                 </Text>
-                {legalitasLembaga.npwp?.file_url && <ExternalLink size={14} color="#2a2c87" />}
+                {legalitasLembaga.npwp?.file_url && <ExternalLink size={14} color="#1E257F" />}
               </TouchableOpacity>
             </View>
 
@@ -584,11 +584,11 @@ export default function IdentitasLembaga() {
                 style={[styles.btnDocAction, !legalitasLembaga.piagam_npsn?.file_url && styles.btnDocDisabled]}
                 onPress={() => handleOpenFile(legalitasLembaga.piagam_npsn?.file_url, 'Piagam NPSN')}
               >
-                <FileText size={15} color={legalitasLembaga.piagam_npsn?.file_url ? '#2a2c87' : '#9ca3af'} />
+                <FileText size={15} color={legalitasLembaga.piagam_npsn?.file_url ? '#1E257F' : '#9ca3af'} />
                 <Text style={[styles.btnDocText, !legalitasLembaga.piagam_npsn?.file_url && { color: '#9ca3af' }]}>
                   {legalitasLembaga.piagam_npsn?.file_url ? 'Lihat Piagam NPSN' : 'Belum Ada Berkas'}
                 </Text>
-                {legalitasLembaga.piagam_npsn?.file_url && <ExternalLink size={14} color="#2a2c87" />}
+                {legalitasLembaga.piagam_npsn?.file_url && <ExternalLink size={14} color="#1E257F" />}
               </TouchableOpacity>
             </View>
 
@@ -605,11 +605,11 @@ export default function IdentitasLembaga() {
                       style={[styles.btnDocAction, !item.file_url && styles.btnDocDisabled]}
                       onPress={() => handleOpenFile(item.file_url, item.judul)}
                     >
-                      <FileText size={15} color={item.file_url ? '#2a2c87' : '#9ca3af'} />
+                      <FileText size={15} color={item.file_url ? '#1E257F' : '#9ca3af'} />
                       <Text style={[styles.btnDocText, !item.file_url && { color: '#9ca3af' }]}>
                         {item.file_url ? 'Lihat Dokumen' : 'Belum Ada Berkas'}
                       </Text>
-                      {item.file_url && <ExternalLink size={14} color="#2a2c87" />}
+                      {item.file_url && <ExternalLink size={14} color="#1E257F" />}
                     </TouchableOpacity>
                   </View>
                 ))}
@@ -626,7 +626,7 @@ export default function IdentitasLembaga() {
             {/* Profil Yayasan Card */}
             <View style={styles.card}>
               <View style={[styles.iconBox, { width: 52, height: 52, borderRadius: 26, backgroundColor: '#eef2ff' }]}>
-                <Landmark size={28} color="#2a2c87" />
+                <Landmark size={28} color="#1E257F" />
               </View>
               <Text style={styles.schoolName}>{data.nama_yayasan || 'Yayasan Penyelenggara'}</Text>
               <Text style={styles.schoolNpsn}>Ketua Yayasan: {data.ketua_yayasan || '-'}</Text>
@@ -635,7 +635,7 @@ export default function IdentitasLembaga() {
 
               <View style={styles.infoRow}>
                 <View style={styles.iconBox}>
-                  <MapPin size={18} color="#2a2c87" />
+                  <MapPin size={18} color="#1E257F" />
                 </View>
                 <View style={styles.infoTextContainer}>
                   <Text style={styles.infoLabel}>Alamat Sekretariat Yayasan</Text>
@@ -645,7 +645,7 @@ export default function IdentitasLembaga() {
 
               <View style={styles.infoRow}>
                 <View style={styles.iconBox}>
-                  <Phone size={18} color="#2a2c87" />
+                  <Phone size={18} color="#1E257F" />
                 </View>
                 <View style={styles.infoTextContainer}>
                   <Text style={styles.infoLabel}>Kontak Yayasan</Text>
@@ -671,11 +671,11 @@ export default function IdentitasLembaga() {
                 style={[styles.btnDocAction, !legalitasYayasan.akta_pendirian?.file_url && styles.btnDocDisabled]}
                 onPress={() => handleOpenFile(legalitasYayasan.akta_pendirian?.file_url, 'Akta Pendirian Yayasan')}
               >
-                <FileText size={15} color={legalitasYayasan.akta_pendirian?.file_url ? '#2a2c87' : '#9ca3af'} />
+                <FileText size={15} color={legalitasYayasan.akta_pendirian?.file_url ? '#1E257F' : '#9ca3af'} />
                 <Text style={[styles.btnDocText, !legalitasYayasan.akta_pendirian?.file_url && { color: '#9ca3af' }]}>
                   {legalitasYayasan.akta_pendirian?.file_url ? 'Lihat Dokumen Akta' : 'Belum Ada Berkas'}
                 </Text>
-                {legalitasYayasan.akta_pendirian?.file_url && <ExternalLink size={14} color="#2a2c87" />}
+                {legalitasYayasan.akta_pendirian?.file_url && <ExternalLink size={14} color="#1E257F" />}
               </TouchableOpacity>
             </View>
 
@@ -697,11 +697,11 @@ export default function IdentitasLembaga() {
                 style={[styles.btnDocAction, !legalitasYayasan.sk_kemenkumham?.file_url && styles.btnDocDisabled]}
                 onPress={() => handleOpenFile(legalitasYayasan.sk_kemenkumham?.file_url, 'SK Kemenkumham')}
               >
-                <FileText size={15} color={legalitasYayasan.sk_kemenkumham?.file_url ? '#2a2c87' : '#9ca3af'} />
+                <FileText size={15} color={legalitasYayasan.sk_kemenkumham?.file_url ? '#1E257F' : '#9ca3af'} />
                 <Text style={[styles.btnDocText, !legalitasYayasan.sk_kemenkumham?.file_url && { color: '#9ca3af' }]}>
                   {legalitasYayasan.sk_kemenkumham?.file_url ? 'Lihat SK Kemenkumham' : 'Belum Ada Berkas'}
                 </Text>
-                {legalitasYayasan.sk_kemenkumham?.file_url && <ExternalLink size={14} color="#2a2c87" />}
+                {legalitasYayasan.sk_kemenkumham?.file_url && <ExternalLink size={14} color="#1E257F" />}
               </TouchableOpacity>
             </View>
 
@@ -723,11 +723,11 @@ export default function IdentitasLembaga() {
                 style={[styles.btnDocAction, !legalitasYayasan.npwp?.file_url && styles.btnDocDisabled]}
                 onPress={() => handleOpenFile(legalitasYayasan.npwp?.file_url, 'NPWP Yayasan')}
               >
-                <FileText size={15} color={legalitasYayasan.npwp?.file_url ? '#2a2c87' : '#9ca3af'} />
+                <FileText size={15} color={legalitasYayasan.npwp?.file_url ? '#1E257F' : '#9ca3af'} />
                 <Text style={[styles.btnDocText, !legalitasYayasan.npwp?.file_url && { color: '#9ca3af' }]}>
                   {legalitasYayasan.npwp?.file_url ? 'Lihat NPWP Yayasan' : 'Belum Ada Berkas'}
                 </Text>
-                {legalitasYayasan.npwp?.file_url && <ExternalLink size={14} color="#2a2c87" />}
+                {legalitasYayasan.npwp?.file_url && <ExternalLink size={14} color="#1E257F" />}
               </TouchableOpacity>
             </View>
 
@@ -750,11 +750,11 @@ export default function IdentitasLembaga() {
                 style={[styles.btnDocAction, !legalitasYayasan.tanah?.file_url && styles.btnDocDisabled]}
                 onPress={() => handleOpenFile(legalitasYayasan.tanah?.file_url, 'Sertifikat Tanah / Wakaf')}
               >
-                <FileText size={15} color={legalitasYayasan.tanah?.file_url ? '#2a2c87' : '#9ca3af'} />
+                <FileText size={15} color={legalitasYayasan.tanah?.file_url ? '#1E257F' : '#9ca3af'} />
                 <Text style={[styles.btnDocText, !legalitasYayasan.tanah?.file_url && { color: '#9ca3af' }]}>
                   {legalitasYayasan.tanah?.file_url ? 'Lihat Akta / Sertifikat' : 'Belum Ada Berkas'}
                 </Text>
-                {legalitasYayasan.tanah?.file_url && <ExternalLink size={14} color="#2a2c87" />}
+                {legalitasYayasan.tanah?.file_url && <ExternalLink size={14} color="#1E257F" />}
               </TouchableOpacity>
             </View>
 
@@ -771,11 +771,11 @@ export default function IdentitasLembaga() {
                       style={[styles.btnDocAction, !item.file_url && styles.btnDocDisabled]}
                       onPress={() => handleOpenFile(item.file_url, item.judul)}
                     >
-                      <FileText size={15} color={item.file_url ? '#2a2c87' : '#9ca3af'} />
+                      <FileText size={15} color={item.file_url ? '#1E257F' : '#9ca3af'} />
                       <Text style={[styles.btnDocText, !item.file_url && { color: '#9ca3af' }]}>
                         {item.file_url ? 'Lihat Dokumen' : 'Belum Ada Berkas'}
                       </Text>
-                      {item.file_url && <ExternalLink size={14} color="#2a2c87" />}
+                      {item.file_url && <ExternalLink size={14} color="#1E257F" />}
                     </TouchableOpacity>
                   </View>
                 ))}
@@ -875,7 +875,7 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   header: {
-    backgroundColor: '#2a2c87',
+    backgroundColor: '#1E257F',
     paddingTop: 56,
     paddingBottom: 18,
     paddingHorizontal: 16,
@@ -926,7 +926,7 @@ const styles = StyleSheet.create({
     color: '#64748b',
   },
   tabTextActive: {
-    color: '#2a2c87',
+    color: '#1E257F',
     fontWeight: 'bold',
   },
   content: {
@@ -1081,7 +1081,7 @@ const styles = StyleSheet.create({
   docNumberText: {
     fontSize: 12,
     fontWeight: 'bold',
-    color: '#2a2c87',
+    color: '#1E257F',
   },
   docTitle: {
     fontSize: 14,
@@ -1128,7 +1128,7 @@ const styles = StyleSheet.create({
   btnDocText: {
     fontSize: 12,
     fontWeight: 'bold',
-    color: '#2a2c87',
+    color: '#1E257F',
   },
   sectionHeaderTitle: {
     fontSize: 13,
@@ -1142,7 +1142,7 @@ const styles = StyleSheet.create({
     marginTop: 20,
     paddingHorizontal: 20,
     paddingVertical: 10,
-    backgroundColor: '#2a2c87',
+    backgroundColor: '#1E257F',
     borderRadius: 8,
   },
   backText: {
@@ -1191,7 +1191,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   saveBtn: {
-    backgroundColor: '#2a2c87',
+    backgroundColor: '#1E257F',
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',

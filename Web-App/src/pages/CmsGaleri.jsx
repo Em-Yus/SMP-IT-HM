@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { Image as ImageIcon, Trash2, Upload, RefreshCw, Folder, Calendar } from 'lucide-react';
+import { Image as ImageIcon, Trash2, Upload, RefreshCw, Folder, Calendar, Edit3 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { getSapaanPegawai } from '../utils/sapaanHelper';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
 export default function CmsGaleri() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [albums, setAlbums] = useState({});
   const [isLoading, setIsLoading] = useState(true);
   const [isUploading, setIsUploading] = useState(false);
@@ -167,157 +169,184 @@ export default function CmsGaleri() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-[#2a2c87] flex items-center gap-2">
-            <ImageIcon className="text-[#85c226]" /> Pengaturan Galeri (Berdasarkan Album & Tanggal)
-          </h2>
-          <p className="text-gray-500 text-sm mt-1">Buat album kegiatan baru, lengkapi tanggalnya, dan kelola foto-foto di dalamnya.</p>
+    <div className="space-y-[26px] pb-12">
+      {/* Sticky Page Header */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-[16px]">
+          <div className="flex items-center gap-[10px] min-w-0">
+            <div className="w-10 h-10 rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <ImageIcon size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight">
+                Pengaturan Galeri Website
+              </h2>
+              <p className="text-[13px] text-gray-500 mt-0.5">
+                Buat album kegiatan baru, lengkapi tanggalnya, dan kelola foto-foto di dalamnya ({Object.keys(albums).length} album).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-[10px]">
+            <button
+              onClick={fetchGaleri}
+              disabled={isLoading}
+              className="bg-white border border-gray-200 text-gray-700 px-[16px] py-[10px] rounded-[10px] font-bold hover:bg-gray-50 transition flex items-center gap-[6px] text-xs disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} /> Refresh
+            </button>
+          </div>
         </div>
-        <div className="flex gap-2 w-full md:w-auto">
-          <button onClick={fetchGaleri} className="flex flex-1 md:flex-none items-center justify-center gap-2 px-4 py-2.5 bg-white border border-gray-300 text-gray-700 rounded-xl hover:bg-gray-50 transition font-bold text-sm shadow-sm">
-            <RefreshCw size={16} className={isLoading ? "animate-spin" : ""} /> Refresh
-          </button>
-        </div>
-      </div>
+      </header>
 
       {/* Form Upload */}
-      <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 mb-8 flex flex-col lg:flex-row gap-4 items-stretch lg:items-end">
-         <div className="flex-1 w-full grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-               <label className="block text-sm font-bold text-gray-700 mb-2">Nama Kegiatan / Album Baru</label>
-               <input 
-                  type="text" 
-                  placeholder="Contoh: Perkemahan Jumat Sabtu"
-                  value={albumNameInput}
-                  onChange={(e) => setAlbumNameInput(e.target.value)}
-                  className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#85c226] focus:border-[#85c226]"
-               />
-            </div>
-            <div>
-               <label className="block text-sm font-bold text-gray-700 mb-2">Tanggal Pelaksanaan</label>
-               <input 
-                  type="date" 
-                  value={albumDateInput}
-                  onChange={(e) => setAlbumDateInput(e.target.value)}
-                  className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#85c226] focus:border-[#85c226]"
-               />
-            </div>
-         </div>
-         <div className="w-full lg:w-auto">
-            <label className={`w-full lg:w-auto flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl font-bold text-sm text-white shadow-sm transition cursor-pointer ${isUploading || !albumNameInput.trim() ? 'bg-gray-400 cursor-not-allowed' : 'bg-[#85c226] hover:bg-green-600'}`}>
-              <Upload size={18} /> {isUploading ? 'Mengunggah...' : 'Pilih Foto & Upload'}
-              <input 
-                type="file" 
-                multiple 
-                accept="image/jpeg,image/png,image/webp" 
-                className="hidden" 
-                onChange={handleFileUpload}
-                disabled={isUploading || !albumNameInput.trim()}
-              />
+      <div className="bg-white p-[26px] rounded-[16px] shadow-sm border border-gray-200 flex flex-col lg:flex-row gap-[16px] items-stretch lg:items-end">
+        <div className="flex-1 w-full grid grid-cols-1 md:grid-cols-[1.618fr_1fr] gap-[16px]">
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-[6px]">
+              Nama Kegiatan / Album Baru
             </label>
-         </div>
+            <input
+              type="text"
+              placeholder="Contoh: Perkemahan Jumat Sabtu"
+              value={albumNameInput}
+              onChange={(e) => setAlbumNameInput(e.target.value)}
+              className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:bg-white outline-none text-[13px] transition"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-[6px]">
+              Tanggal Pelaksanaan
+            </label>
+            <input
+              type="date"
+              value={albumDateInput}
+              onChange={(e) => setAlbumDateInput(e.target.value)}
+              className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:bg-white outline-none text-[13px] transition"
+            />
+          </div>
+        </div>
+        <div className="w-full lg:w-auto">
+          <label className={`w-full lg:w-auto flex items-center justify-center gap-[6px] px-[26px] py-[10px] rounded-[10px] font-bold text-xs text-white shadow-sm transition ${isUploading || !albumNameInput.trim() ? 'bg-gray-300 cursor-not-allowed' : 'bg-primary hover:bg-primary/90 cursor-pointer'}`}>
+            <Upload size={15} /> {isUploading ? 'Mengunggah...' : 'Pilih Foto & Upload'}
+            <input
+              type="file"
+              multiple
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={handleFileUpload}
+              disabled={isUploading || !albumNameInput.trim()}
+            />
+          </label>
+        </div>
       </div>
 
       {/* Galeri Grid per Album */}
-      <div className="space-y-8">
-         {isLoading ? (
-            <div className="flex flex-col items-center justify-center h-64 bg-white rounded-2xl border border-gray-100">
-              <RefreshCw className="animate-spin text-[#85c226] mb-4" size={32} />
-              <p className="text-gray-500 font-medium">Memuat Album Galeri...</p>
+      <div className="space-y-[26px]">
+        {isLoading ? (
+          <div className="bg-white p-[26px] rounded-[16px] border border-gray-200 shadow-sm space-y-4">
+            <div className="h-5 w-48 bg-gray-200 rounded animate-pulse" />
+            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-[16px]">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="aspect-square bg-gray-200 rounded-[16px] animate-pulse" />
+              ))}
             </div>
-         ) : Object.keys(albums).length === 0 ? (
-            <div className="text-center py-20 bg-white rounded-2xl border border-gray-100">
-               <Folder size={64} className="mx-auto mb-4 text-gray-300" />
-               <p className="text-lg font-bold text-gray-600">Belum ada album kegiatan.</p>
-               <p className="text-sm text-gray-400 mt-1">Ketikkan nama album di atas beserta tanggalnya, lalu unggah foto pertama {getSapaanPegawai()}.</p>
-            </div>
-         ) : (
-            // Urutkan album berdasarkan tanggal (terbaru dulu)
-            Object.keys(albums).sort((a, b) => new Date(albums[b].date) - new Date(albums[a].date)).map((albumName, idx) => (
-               <div key={idx} className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6 border-b border-gray-100 pb-4">
-                     <div className="w-full">
-                        <h3 className="text-xl font-bold text-gray-800 flex items-center gap-2 flex-wrap">
-                           <Folder className="text-[#2a2c87] shrink-0" size={24} /> <span className="break-words">{albumName}</span>
-                           <span className="bg-gray-100 text-gray-500 text-xs px-2 py-1 rounded-full font-semibold">
-                              {albums[albumName].images.length} Foto
-                           </span>
-                        </h3>
-                        <p className="text-sm text-gray-500 flex items-center gap-1.5 mt-2 font-medium">
-                           <Calendar size={14} className="text-[#85c226]" /> {formatDate(albums[albumName].date)}
-                        </p>
-                     </div>
-                     <div className="flex items-center gap-2 w-full sm:w-auto border-t border-gray-100 sm:border-0 pt-4 sm:pt-0">
-                        <button 
-                           onClick={async () => {
-                              const { value: newAlbumName } = await Swal.fire({
-                                 title: 'Edit Nama Album',
-                                 input: 'text',
-                                 inputLabel: 'Nama Kegiatan / Album Baru',
-                                 inputValue: albumName,
-                                 showCancelButton: true,
-                                 confirmButtonText: 'Simpan',
-                                 cancelButtonText: 'Batal',
-                                 inputValidator: (value) => {
-                                    if (!value || !value.trim()) {
-                                       return 'Nama album tidak boleh kosong!'
-                                    }
-                                 }
-                              });
+          </div>
+        ) : Object.keys(albums).length === 0 ? (
+          <div className="text-center py-16 bg-white rounded-[16px] border border-gray-200 shadow-sm">
+            <Folder size={52} className="mx-auto mb-3 text-gray-300" />
+            <p className="text-base font-bold text-gray-700">Belum ada album kegiatan.</p>
+            <p className="text-[13px] text-gray-500 mt-1">Ketikkan nama album di atas beserta tanggalnya, lalu unggah foto pertama {getSapaanPegawai()}.</p>
+          </div>
+        ) : (
+          Object.keys(albums).sort((a, b) => new Date(albums[b].date) - new Date(albums[a].date)).map((albumName, idx) => (
+            <div key={idx} className="bg-white p-[26px] rounded-[16px] shadow-sm border border-gray-200">
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-[16px] mb-[16px] border-b border-gray-100 pb-[16px]">
+                <div className="min-w-0">
+                  <h3 className="text-lg font-bold text-primary flex items-center gap-[10px] flex-wrap">
+                    <Folder className="text-primary shrink-0" size={20} />
+                    <span className="break-words">{albumName}</span>
+                    <span className="bg-primaryContainer text-primary text-[11px] px-[10px] py-[4px] rounded-full font-bold">
+                      {albums[albumName].images.length} Foto
+                    </span>
+                  </h3>
+                  <p className="text-xs text-gray-500 flex items-center gap-1.5 mt-1.5 font-medium">
+                    <Calendar size={13} className="text-primary" /> {formatDate(albums[albumName].date)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-[6px] shrink-0">
+                  <button
+                    onClick={async () => {
+                      const { value: newAlbumName } = await Swal.fire({
+                        title: 'Edit Nama Album',
+                        input: 'text',
+                        inputLabel: 'Nama Kegiatan / Album Baru',
+                        inputValue: albumName,
+                        showCancelButton: true,
+                        confirmButtonText: 'Simpan',
+                        cancelButtonText: 'Batal',
+                        confirmButtonColor: '#1E257F',
+                        inputValidator: (value) => {
+                          if (!value || !value.trim()) {
+                            return 'Nama album tidak boleh kosong!';
+                          }
+                        }
+                      });
 
-                              if (newAlbumName && newAlbumName.trim() !== albumName) {
-                                 Swal.fire({ title: 'Menyimpan...', allowOutsideClick: false, didOpen: () => { Swal.showLoading(); } });
-                                 try {
-                                    const { error } = await supabase
-                                       .from('cms_galeri')
-                                       .update({ album_name: newAlbumName.trim() })
-                                       .eq('album_name', albumName);
-                                    
-                                    if (error) throw error;
-                                    
-                                    Swal.fire('Berhasil!', 'Nama album telah diperbarui.', 'success');
-                                    fetchGaleri();
-                                 } catch (err) {
-                                    console.error(err);
-                                    Swal.fire('Gagal', 'Terjadi kesalahan saat mengedit nama album.', 'error');
-                                 }
-                              }
-                           }}
-                           className="flex-1 sm:flex-none justify-center text-blue-500 hover:text-blue-700 hover:bg-blue-50 px-3 py-1.5 rounded-lg transition text-sm font-bold flex items-center gap-1.5 border border-transparent hover:border-blue-100"
-                        >
-                           Edit Nama
-                        </button>
-                        <button 
-                           onClick={() => handleDeleteAlbum(albumName, albums[albumName].images)}
-                           className="flex-1 sm:flex-none justify-center text-red-500 hover:text-red-700 hover:bg-red-50 px-3 py-1.5 rounded-lg transition text-sm font-bold flex items-center gap-1.5 border border-transparent hover:border-red-100"
-                        >
-                           <Trash2 size={16} /> Hapus
-                        </button>
-                     </div>
+                      if (newAlbumName && newAlbumName.trim() !== albumName) {
+                        Swal.fire({ title: 'Menyimpan...', allowOutsideClick: false, didOpen: () => { Swal.showLoading(); } });
+                        try {
+                          const { error } = await supabase
+                            .from('cms_galeri')
+                            .update({ album_name: newAlbumName.trim() })
+                            .eq('album_name', albumName);
+
+                          if (error) throw error;
+
+                          Swal.fire('Berhasil!', 'Nama album telah diperbarui.', 'success');
+                          fetchGaleri();
+                        } catch (err) {
+                          console.error(err);
+                          Swal.fire('Gagal', 'Terjadi kesalahan saat mengedit nama album.', 'error');
+                        }
+                      }
+                    }}
+                    className="text-primary hover:text-white hover:bg-primary bg-primaryContainer border border-indigo-200 hover:border-transparent px-[10px] py-[6px] rounded-[10px] transition text-xs font-bold inline-flex items-center gap-[4px]"
+                  >
+                    <Edit3 size={13} /> Edit Nama
+                  </button>
+                  <button
+                    onClick={() => handleDeleteAlbum(albumName, albums[albumName].images)}
+                    className="text-red-700 hover:text-white hover:bg-red-600 bg-red-50 border border-red-200 hover:border-transparent px-[10px] py-[6px] rounded-[10px] transition text-xs font-bold inline-flex items-center gap-[4px]"
+                  >
+                    <Trash2 size={13} /> Hapus
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-[16px]">
+                {albums[albumName].images.map((item) => (
+                  <div key={item.id} className="relative group overflow-hidden aspect-square bg-gray-100 rounded-[10px] border border-gray-200">
+                    <img src={item.url} alt="Galeri" className="w-full h-full object-cover transition duration-300 group-hover:scale-105" loading="lazy" />
+
+                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition duration-300 flex items-center justify-center">
+                      <button
+                        onClick={() => handleDelete(item.id)}
+                        className="bg-red-600 hover:bg-red-700 text-white p-2.5 rounded-full shadow-lg transform translate-y-3 group-hover:translate-y-0 transition duration-300"
+                        title="Hapus Foto"
+                      >
+                        <Trash2 size={18} />
+                      </button>
+                    </div>
                   </div>
-                  
-                  <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                     {albums[albumName].images.map((item) => (
-                       <div key={item.id} className="relative group overflow-hidden aspect-square bg-gray-100 rounded-xl border border-gray-200">
-                         <img src={item.url} alt="Galeri" className="w-full h-full object-cover transition duration-300 group-hover:scale-110" loading="lazy" />
-                         
-                         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition duration-300 flex items-center justify-center">
-                            <button 
-                              onClick={() => handleDelete(item.id)}
-                              className="bg-red-500 hover:bg-red-600 text-white p-3 rounded-full shadow-lg transform translate-y-4 group-hover:translate-y-0 transition duration-300"
-                              title="Hapus Foto"
-                            >
-                              <Trash2 size={20} />
-                            </button>
-                         </div>
-                       </div>
-                     ))}
-                  </div>
-               </div>
-            ))
-         )}
+                ))}
+              </div>
+            </div>
+          ))
+        )}
       </div>
     </div>
   );

@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../services/supabaseClient';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 import { Trophy, Plus, RefreshCw, Search, Edit, Trash2, X, Upload, Save, ImageIcon } from 'lucide-react';
 import Swal from 'sweetalert2';
 
 export default function Prestasi() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [dataPrestasi, setDataPrestasi] = useState([]);
   const [dataKelas, setDataKelas] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -260,57 +262,90 @@ export default function Prestasi() {
   );
 
   return (
-    <div className="font-sans">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-[#2a2c87] flex items-center gap-2">
-            <Trophy className="text-[#85c226]" /> Data Prestasi Siswa
-          </h2>
-          <p className="text-gray-500 text-sm mt-1">Kelola pencatatan dan publikasi prestasi akademik maupun non-akademik.</p>
-        </div>
-      </div>
+    <div className="min-h-screen pb-16 space-y-[26px] font-sans">
+      {/* Sticky Page Header (Standar SMP IT HM 4B + Golden Ratio) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200"
+      >
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Trophy size={20} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] font-bold text-primary tracking-[-0.015em] truncate">
+                Data Prestasi Siswa
+              </h1>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-0.5 truncate">
+                Kelola pencatatan dan publikasi prestasi akademik maupun non-akademik siswa.
+              </p>
+            </div>
+          </div>
 
-      <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 mb-6 flex flex-col md:flex-row gap-4 justify-between items-center">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={fetchData}
+              disabled={isLoading}
+              className="inline-flex items-center gap-1.5 bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 px-4 py-2.5 rounded-[10px] font-semibold transition text-[13px] leading-none cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw size={15} className={isLoading ? 'animate-spin' : ''} />
+              <span>Muat Ulang</span>
+            </button>
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="inline-flex items-center gap-1.5 bg-primary hover:bg-indigo-900 text-white px-4 py-2.5 rounded-[10px] font-bold shadow-xs transition text-[13px] leading-none cursor-pointer"
+            >
+              <Plus size={15} />
+              <span>Tambah Prestasi</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Panel Pencarian */}
+      <div className="bg-white p-4 sm:p-[26px] rounded-[16px] shadow-sm border border-gray-200 flex flex-col md:flex-row gap-4 justify-between items-center">
         <div className="relative w-full md:w-96">
-          <Search size={18} className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
+          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
           <input
             type="text"
             placeholder="Cari nama siswa atau prestasi..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-10 pr-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#85c226]"
+            className="w-full bg-gray-50 border border-gray-200 rounded-[10px] pl-10 pr-4 py-2.5 text-[13px] leading-[21px] focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary"
           />
         </div>
-        <div className="flex gap-3 w-full md:w-auto">
-           <button onClick={fetchData} className="flex-1 md:flex-none justify-center bg-gray-50 border border-gray-200 text-gray-600 hover:bg-gray-100 px-4 py-2.5 rounded-xl font-bold transition flex items-center gap-2 text-sm shadow-sm">
-             <RefreshCw size={16} className={isLoading ? "animate-spin" : ""} /> Refresh
-           </button>
-           <button onClick={openAddModal} className="flex-1 md:flex-none justify-center bg-[#2a2c87] hover:bg-blue-900 text-white px-4 py-2.5 rounded-xl font-bold shadow-sm transition flex items-center gap-2 text-sm">
-             <Plus size={16} /> Tambah Prestasi
-           </button>
-        </div>
+        <span className="text-[13px] text-gray-600 tabular-nums">
+          Total <strong className="text-gray-900">{filteredData.length}</strong> prestasi tercatat
+        </span>
       </div>
 
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse whitespace-nowrap">
-            <thead className="bg-gray-50 text-gray-600 uppercase text-xs font-bold border-b border-gray-200">
-              <tr>
-                <th className="px-6 py-4">No</th>
-                <th className="px-6 py-4">Siswa</th>
-                <th className="px-6 py-4">Nama Prestasi</th>
-                <th className="px-6 py-4">Kategori & Tingkat</th>
-                <th className="px-6 py-4">Peringkat</th>
-                <th className="px-6 py-4">Bukti</th>
-                <th className="px-6 py-4 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 text-sm">
-              {isLoading ? (
-                <tr>
-                  <td colSpan="7" className="px-6 py-10 text-center text-gray-400">Memuat data...</td>
+      {/* Tabel Data Prestasi (Standar Pola 1: overflow-clip langsung + .sticky-page-thead) */}
+      <div className="bg-white rounded-[16px] shadow-sm border border-gray-200 overflow-clip">
+        <table className="w-full text-left border-separate border-spacing-0 text-xs">
+          <thead className="sticky-page-thead bg-primary text-white uppercase font-bold tracking-wider">
+            <tr>
+              <th className="px-4 py-3 text-center border-b border-indigo-900/40 w-12">No</th>
+              <th className="px-4 py-3 border-b border-indigo-900/40">Siswa</th>
+              <th className="px-4 py-3 border-b border-indigo-900/40">Nama Prestasi</th>
+              <th className="px-4 py-3 border-b border-indigo-900/40">Kategori &amp; Tingkat</th>
+              <th className="px-4 py-3 border-b border-indigo-900/40">Peringkat</th>
+              <th className="px-4 py-3 text-center border-b border-indigo-900/40">Bukti</th>
+              <th className="px-4 py-3 text-center border-b border-indigo-900/40">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100 text-sm">
+            {isLoading ? (
+              [1, 2, 3, 4, 5].map((n) => (
+                <tr key={`skel-pres-${n}`}>
+                  <td colSpan="7" className="p-2.5 border-b border-gray-100">
+                    <div className="h-9 rounded-xl bg-gray-200 animate-pulse" />
+                  </td>
                 </tr>
-              ) : filteredData.length === 0 ? (
+              ))
+            ) : filteredData.length === 0 ? (
                 <tr>
                   <td colSpan="7" className="px-6 py-10 text-center text-gray-400">Belum ada data prestasi ditemukan.</td>
                 </tr>
@@ -363,7 +398,6 @@ export default function Prestasi() {
               )}
             </tbody>
           </table>
-        </div>
       </div>
 
       {/* Modal Popup Tambah/Edit */}

@@ -155,7 +155,7 @@ export default function DataRuang() {
   const renderItem = ({ item }: { item: Ruang }) => (
     <TouchableOpacity style={styles.card} onPress={() => openDetail(item)}>
       <View style={styles.avatarContainerList}>
-        <Building size={24} color="#2a2c87" />
+        <Building size={24} color="#1E257F" />
       </View>
       <View style={styles.cardContent}>
         <Text style={styles.cardName}>{item.nama_ruang}</Text>
@@ -187,7 +187,7 @@ export default function DataRuang() {
 
       {loading ? (
         <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color="#2a2c87" />
+          <ActivityIndicator size="large" color="#1E257F" />
         </View>
       ) : (
         <FlatList refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
@@ -246,14 +246,14 @@ export default function DataRuang() {
             ) : selectedRuang ? (
               <ScrollView showsVerticalScrollIndicator={false} style={{ padding: 20 }}>
                 <View style={styles.detailAvatarContainer}>
-                  <Building size={80} color="#2a2c87" />
+                  <Building size={80} color="#1E257F" />
                   <Text style={styles.detailName}>{selectedRuang.nama_ruang}</Text>
                   <Text style={styles.detailBadge}>{selectedRuang.kode_ruang}</Text>
                 </View>
 
                 <View style={styles.crudActionRow}>
                   <TouchableOpacity style={styles.crudEditButton} onPress={openEditForm}>
-                    <Edit color="#2a2c87" size={18} />
+                    <Edit color="#1E257F" size={18} />
                     <Text style={styles.crudEditBtnText}>Edit Data</Text>
                   </TouchableOpacity>
                   <TouchableOpacity style={styles.crudDeleteButton} onPress={handleDelete}>
@@ -286,7 +286,7 @@ export default function DataRuang() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f3f4f6' },
   centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  header: { backgroundColor: '#2a2c87', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20, borderBottomLeftRadius: 24, borderBottomRightRadius: 24 },
+  header: { backgroundColor: '#1E257F', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20, borderBottomLeftRadius: 24, borderBottomRightRadius: 24 },
   headerTop: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
   backButton: { padding: 8, marginRight: 8 },
   headerTitle: { fontSize: 24, fontWeight: 'bold', color: '#fff' },
@@ -301,21 +301,21 @@ const styles = StyleSheet.create({
   cardSubtitle: { fontSize: 14, color: '#6b7280' },
   emptyContainer: { alignItems: 'center', marginTop: 40 },
   emptyText: { color: '#6b7280', fontSize: 16 },
-  fab: { position: 'absolute', bottom: 84, right: 24, width: 56, height: 56, borderRadius: 28, backgroundColor: '#2a2c87', justifyContent: 'center', alignItems: 'center', elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.2, shadowRadius: 4 },
+  fab: { position: 'absolute', bottom: 84, right: 24, width: 56, height: 56, borderRadius: 28, backgroundColor: '#1E257F', justifyContent: 'center', alignItems: 'center', elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.2, shadowRadius: 4 },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
   modalContent: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '90%', flexShrink: 1 },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 20, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
   modalTitle: { fontSize: 18, fontWeight: 'bold', color: '#1f2937' },
   inputLabel: { fontSize: 14, fontWeight: '600', color: '#374151', marginBottom: 8 },
   inputField: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12, fontSize: 15, color: '#1f2937', marginBottom: 16 },
-  saveButton: { backgroundColor: '#2a2c87', flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 14, borderRadius: 12, marginTop: 8, gap: 8 },
+  saveButton: { backgroundColor: '#1E257F', flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 14, borderRadius: 12, marginTop: 8, gap: 8 },
   saveButtonText: { color: '#fff', fontSize: 16, fontWeight: 'bold' },
   detailAvatarContainer: { alignItems: 'center', marginBottom: 24 },
   detailName: { fontSize: 22, fontWeight: 'bold', color: '#1f2937', marginTop: 16, marginBottom: 4, textAlign: 'center' },
   detailBadge: { backgroundColor: '#eef2ff', color: '#4f46e5', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 16, fontSize: 14, fontWeight: '500', overflow: 'hidden' },
   crudActionRow: { flexDirection: 'row', gap: 12, marginBottom: 24 },
   crudEditButton: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#f3f4f6', paddingVertical: 12, borderRadius: 12, gap: 8 },
-  crudEditBtnText: { color: '#2a2c87', fontWeight: 'bold', fontSize: 15 },
+  crudEditBtnText: { color: '#1E257F', fontWeight: 'bold', fontSize: 15 },
   crudDeleteButton: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fef2f2', paddingVertical: 12, borderRadius: 12, gap: 8 },
   crudDeleteBtnText: { color: '#ef4444', fontWeight: 'bold', fontSize: 15 },
   infoGroup: { marginBottom: 24, backgroundColor: '#f9fafb', padding: 16, borderRadius: 16 },

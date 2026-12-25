@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 import { Search, RefreshCw, UserX, Info, X, UserCheck } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function DataPegawaiNonaktif() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [dataPegawai, setDataPegawai] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -83,54 +85,75 @@ export default function DataPegawaiNonaktif() {
   });
 
   return (
-    <div>
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-red-600 flex items-center gap-2">
-            <UserX className="text-red-600" /> Data Pegawai Nonaktif
-          </h2>
-          <p className="text-gray-500 text-sm mt-1">Daftar pegawai dan guru yang sudah tidak aktif (keluar/pensiun).</p>
+    <div className="min-h-screen pb-16 space-y-[26px]">
+      {/* Sticky Page Header (Standar SMP IT HM 4B + Golden Ratio) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200"
+      >
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <UserX size={20} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] font-bold text-primary tracking-[-0.015em] truncate">
+                Data Pegawai Nonaktif
+              </h1>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-0.5 truncate">
+                Daftar pegawai dan guru yang sudah tidak aktif (keluar/pensiun).
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={fetchData}
+              disabled={isLoading}
+              className="inline-flex items-center gap-1.5 bg-white border border-gray-200 text-gray-700 px-4 py-2.5 rounded-[10px] font-semibold hover:bg-gray-50 transition text-[13px] leading-none cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw size={15} className={isLoading ? 'animate-spin' : ''} />
+              <span>Muat Ulang</span>
+            </button>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button onClick={fetchData} className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-semibold shadow-sm hover:bg-gray-50 transition flex items-center gap-2 text-sm">
-            <RefreshCw size={16} className={isLoading ? "animate-spin" : ""} /> Refresh
-          </button>
-        </div>
-      </div>
+      </header>
 
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 mb-6 flex flex-col md:flex-row gap-4 justify-between items-center">
+      <div className="bg-white p-4 sm:p-[26px] rounded-[16px] shadow-sm border border-gray-200 flex flex-col md:flex-row gap-4 justify-between items-center">
         <div className="flex-1 w-full relative">
-          <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400" size={18} />
-          <input 
-            type="text" 
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" size={16} />
+          <input
+            type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Cari nama atau NUPTK..." 
-            className="w-full pl-11 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-red-500 focus:bg-white outline-none text-sm font-medium transition text-gray-800"
+            placeholder="Cari nama atau NUPTK..."
+            className="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:bg-white outline-none text-[13px] leading-[21px] font-medium transition text-gray-800"
           />
         </div>
       </div>
 
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse whitespace-nowrap">
-            <thead className="bg-gray-50 text-gray-600 uppercase text-xs font-bold border-b border-gray-100">
-              <tr>
-                <th className="px-6 py-4">Nama Lengkap</th>
-                <th className="px-6 py-4">NUPTK/NIP</th>
-                <th className="px-6 py-4">Tanggal Keluar</th>
-                <th className="px-6 py-4">Status</th>
-                <th className="px-6 py-4 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 text-sm">
-              {isLoading ? (
-                <tr>
-                  <td colSpan="5" className="px-6 py-10 text-center text-gray-400">
-                    Memuat data...
+      {/* Tabel Pegawai Nonaktif (Standar Pola 1: overflow-clip langsung + .sticky-page-thead) */}
+      <div className="bg-white rounded-[16px] shadow-sm border border-gray-200 overflow-clip">
+        <table className="w-full text-left border-separate border-spacing-0 text-xs">
+          <thead className="sticky-page-thead bg-primary text-white uppercase font-bold tracking-wider">
+            <tr>
+              <th className="px-5 py-3 border-b border-indigo-900/40">Nama Lengkap</th>
+              <th className="px-5 py-3 border-b border-indigo-900/40">NUPTK/NIP</th>
+              <th className="px-5 py-3 border-b border-indigo-900/40 text-center">Tanggal Keluar</th>
+              <th className="px-5 py-3 border-b border-indigo-900/40 text-center">Status</th>
+              <th className="px-5 py-3 border-b border-indigo-900/40 text-center">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100 text-sm">
+            {isLoading ? (
+              [1, 2, 3, 4].map((n) => (
+                <tr key={`skel-non-${n}`}>
+                  <td colSpan="5" className="p-2.5 border-b border-gray-100">
+                    <div className="h-9 rounded-xl bg-gray-200 animate-pulse" />
                   </td>
                 </tr>
-              ) : filteredData.length === 0 ? (
+              ))
+            ) : filteredData.length === 0 ? (
                 <tr>
                   <td colSpan="5" className="px-6 py-10 text-center text-gray-400">
                     Tidak ada data pegawai nonaktif.
@@ -147,13 +170,15 @@ export default function DataPegawaiNonaktif() {
                         Nonaktif
                       </span>
                     </td>
-                    <td className="px-6 py-4 text-center">
-                      <div className="flex justify-center gap-2">
-                        <button onClick={() => handleOpenDetail(item)} className="text-blue-600 bg-blue-50 hover:bg-blue-100 p-1.5 rounded transition" title="Detail Pegawai">
-                          <Info size={18} />
+                    <td className="px-4 py-3.5 text-center">
+                      <div className="flex justify-center gap-1.5">
+                        <button type="button" onClick={() => handleOpenDetail(item)} className="inline-flex items-center gap-1 text-primary bg-primaryContainer hover:bg-indigo-100 px-2.5 py-1.5 rounded-[8px] text-xs font-semibold transition cursor-pointer whitespace-nowrap" title="Detail Pegawai">
+                          <Info size={13} />
+                          <span>Detail</span>
                         </button>
-                        <button onClick={() => handleReactivate(item)} className="text-emerald-600 bg-emerald-50 hover:bg-emerald-100 p-1.5 rounded transition" title="Aktifkan Kembali">
-                          <UserCheck size={18} />
+                        <button type="button" onClick={() => handleReactivate(item)} className="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1.5 rounded-[8px] text-xs font-semibold transition cursor-pointer whitespace-nowrap" title="Aktifkan Kembali">
+                          <UserCheck size={13} />
+                          <span>Aktifkan</span>
                         </button>
                       </div>
                     </td>
@@ -162,7 +187,6 @@ export default function DataPegawaiNonaktif() {
               )}
             </tbody>
           </table>
-        </div>
       </div>
 
       {/* --- MODAL DETAIL PEGAWAI --- */}

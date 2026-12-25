@@ -270,7 +270,7 @@ export default function GaleriWebsite() {
         </View>
 
         {isLoading ? (
-          <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
+          <ActivityIndicator size="large" color="#1E257F" style={{ marginTop: 40 }} />
         ) : albumKeys.length === 0 ? (
           <View style={styles.emptyState}>
              <Folder size={48} color="#d1d5db" />
@@ -312,7 +312,7 @@ export default function GaleriWebsite() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f3f4f6' },
-  header: { backgroundColor: '#2a2c87', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
+  header: { backgroundColor: '#1E257F', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
   headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
   backBtn: { marginRight: 16 },
   headerTitle: { fontSize: 22, fontWeight: 'bold', color: '#fff' },
@@ -325,7 +325,7 @@ const styles = StyleSheet.create({
   input: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 10, padding: 12, fontSize: 14 },
   
   btnUpload: { backgroundColor: '#85c226', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, borderRadius: 12, gap: 8 },
-  btnCamera: { backgroundColor: '#2a2c87', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, borderRadius: 12, gap: 8 },
+  btnCamera: { backgroundColor: '#1E257F', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, borderRadius: 12, gap: 8 },
   btnUploadText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
   btnDisabled: { backgroundColor: '#9ca3af' },
 

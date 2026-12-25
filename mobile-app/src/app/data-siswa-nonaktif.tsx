@@ -213,7 +213,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#f9fafb',
   },
   header: {
-    backgroundColor: '#dc2626', // Red theme
+    backgroundColor: '#1E257F',
     paddingTop: 60,
     paddingBottom: 20,
     paddingHorizontal: 16,

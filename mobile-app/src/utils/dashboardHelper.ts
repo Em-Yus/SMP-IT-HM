@@ -68,7 +68,6 @@ export const WEB_TO_MOBILE_ROUTE: Record<string, string> = {
   '/pengeluaran': '/pengeluaran',
   '/rekap-honor-guru': '/rekap-honor-guru',
   '/rekap-keuangan': '/rekap-keuangan',
-  '/admin/pendaftaran-spmb': '/pendaftaran-spmb',
   '/verifikasi-ppdb': '/verifikasi-ppdb',
   '/prestasi': '/prestasi-siswa',
   '/ekstrakurikuler': '/ekstrakurikuler',

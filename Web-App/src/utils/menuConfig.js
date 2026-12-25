@@ -96,7 +96,6 @@ export const menusConfig = [
       { to: '/prestasi', icon: Trophy, label: 'Prestasi Siswa' },
       { to: '/ekstrakurikuler', icon: Activity, label: 'Ekstrakurikuler' },
       { to: '/kokurikuler', icon: Puzzle, label: 'Kokurikuler' },
-      { to: '/admin/pendaftaran-spmb', icon: FileText, label: 'Pendaftaran SPMB' },
       { to: '/verifikasi-ppdb', icon: FileSignature, label: 'Verifikasi PPDB' },
     ],
   },

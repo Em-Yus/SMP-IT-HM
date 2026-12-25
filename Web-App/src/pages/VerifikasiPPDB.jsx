@@ -1,17 +1,17 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { useNavigate } from 'react-router-dom';
-import { Users, CheckCircle, XCircle, Clock, Search, Plus, RefreshCw, FileSignature, Edit, Trash2, Save, FileDown, Printer } from 'lucide-react';
+import { Users, CheckCircle, XCircle, Clock, Search, RefreshCw, FileSignature, Edit, Trash2, Save, FileDown, Printer, Loader2 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { getSapaanPegawai } from '../utils/sapaanHelper';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
 export default function VerifikasiPPDB() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [dataPendaftar, setDataPendaftar] = useState([]);
   const [dataKelas, setDataKelas] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [sortOption, setSortOption] = useState('terbaru');
-  const navigate = useNavigate();
   
   // Stats
   const [stats, setStats] = useState({
@@ -330,90 +330,110 @@ export default function VerifikasiPPDB() {
   });
 
   return (
-    <div>
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-primary flex items-center gap-2">
-            <FileSignature className="text-primary" /> Verifikasi Berkas Fisik
-          </h2>
-          <p className="text-gray-500 text-sm mt-1">Kelola dan pastikan kelengkapan dokumen siswa baru & pindahan.</p>
+    <div className="space-y-[26px]">
+      {/* Sticky Page Header */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <FileSignature size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight">
+                Verifikasi Berkas Fisik PPDB
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+                Kelola dan pastikan kelengkapan dokumen siswa baru & pindahan.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={fetchData}
+              disabled={isLoading}
+              className="bg-white border border-gray-200 text-gray-700 px-3.5 py-2 rounded-xl font-bold shadow-xs hover:bg-gray-50 transition flex items-center gap-1.5 text-xs disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} /> Refresh
+            </button>
+            <button
+              onClick={handleExportExcel}
+              className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-4 py-2.5 rounded-[10px] font-bold transition flex items-center gap-1.5 text-xs"
+            >
+              <FileDown size={14} /> Ekspor Excel
+            </button>
+            <button
+              onClick={handleCetak}
+              className="bg-primary hover:bg-primary/90 text-white px-4 py-2.5 rounded-[10px] font-bold shadow-sm transition flex items-center gap-1.5 text-xs"
+            >
+              <Printer size={14} /> Cetak
+            </button>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button onClick={() => navigate('/admin/pendaftaran-spmb')} className="bg-primary hover:bg-blue-900 text-white px-4 py-2 rounded-lg font-semibold shadow-sm transition flex items-center gap-2 text-sm print:hidden">
-            <Plus size={16} /> Tambah Pendaftar
-          </button>
-          <button onClick={handleExportExcel} className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-semibold shadow-sm transition flex items-center gap-2 text-sm print:hidden">
-            <FileDown size={16} /> Export
-          </button>
-          <button onClick={handleCetak} className="bg-gray-800 hover:bg-black text-white px-4 py-2 rounded-lg font-semibold shadow-sm transition flex items-center gap-2 text-sm print:hidden">
-            <Printer size={16} /> Cetak
-          </button>
-          <button onClick={fetchData} className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-semibold shadow-sm hover:bg-gray-50 transition flex items-center gap-2 text-sm print:hidden">
-            <RefreshCw size={16} className={isLoading ? "animate-spin" : ""} /> Refresh
-          </button>
-        </div>
-      </div>
+      </header>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-        <div className="bg-white p-4 rounded-xl shadow-sm border-l-4 border-blue-500 flex justify-between items-center transition hover:shadow-md">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex justify-between items-center gap-3">
           <div>
-            <p className="text-[10px] md:text-xs text-gray-500 font-bold uppercase tracking-wider mb-1">Total Pendaftar</p>
-            <h3 className="text-2xl md:text-3xl font-bold text-gray-800">{stats.total}</h3>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">Total Pendaftar</p>
+            <h3 className="text-2xl font-extrabold text-primary tabular-nums mt-1">{stats.total}</h3>
           </div>
-          <div className="w-10 h-10 md:w-12 md:h-12 rounded-full bg-blue-50 flex items-center justify-center text-blue-500 shrink-0">
-            <Users />
-          </div>
-        </div>
-        
-        <div className="bg-white p-4 rounded-xl shadow-sm border-l-4 border-green-500 flex justify-between items-center transition hover:shadow-md">
-          <div>
-            <p className="text-[10px] md:text-xs text-green-600 font-bold uppercase tracking-wider mb-1">Sudah Lengkap</p>
-            <h3 className="text-2xl md:text-3xl font-bold text-gray-800">{stats.lengkap}</h3>
-          </div>
-          <div className="w-10 h-10 md:w-12 md:h-12 rounded-full bg-green-50 flex items-center justify-center text-green-500 shrink-0">
-            <CheckCircle />
+          <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+            <Users size={20} />
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl shadow-sm border-l-4 border-red-500 flex justify-between items-center transition hover:shadow-md">
+        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex justify-between items-center gap-3">
           <div>
-            <p className="text-[10px] md:text-xs text-red-600 font-bold uppercase tracking-wider mb-1">Belum Lengkap</p>
-            <h3 className="text-2xl md:text-3xl font-bold text-gray-800">{stats.kurang}</h3>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">Sudah Lengkap</p>
+            <h3 className="text-2xl font-extrabold text-emerald-700 tabular-nums mt-1">{stats.lengkap}</h3>
           </div>
-          <div className="w-10 h-10 md:w-12 md:h-12 rounded-full bg-red-50 flex items-center justify-center text-red-500 shrink-0">
-            <XCircle />
+          <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+            <CheckCircle size={20} />
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl shadow-sm border-l-4 border-yellow-400 flex justify-between items-center transition hover:shadow-md">
+        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex justify-between items-center gap-3">
           <div>
-            <p className="text-[10px] md:text-xs text-yellow-600 font-bold uppercase tracking-wider mb-1">Belum Verifikasi</p>
-            <h3 className="text-2xl md:text-3xl font-bold text-gray-800">{stats.belum}</h3>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">Belum Lengkap</p>
+            <h3 className="text-2xl font-extrabold text-red-700 tabular-nums mt-1">{stats.kurang}</h3>
           </div>
-          <div className="w-10 h-10 md:w-12 md:h-12 rounded-full bg-yellow-50 flex items-center justify-center text-yellow-600 shrink-0">
-            <Clock />
+          <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+            <XCircle size={20} />
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex justify-between items-center gap-3">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-600">Belum Verifikasi</p>
+            <h3 className="text-2xl font-extrabold text-amber-800 tabular-nums mt-1">{stats.belum}</h3>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+            <Clock size={20} />
           </div>
         </div>
       </div>
 
       {/* Filters & Search */}
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 mb-6 flex flex-col md:flex-row gap-4 justify-between items-center">
+      <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 flex flex-col md:flex-row gap-3 justify-between items-center print:hidden">
         <div className="flex-1 w-full relative">
-          <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400" size={18} />
-          <input 
-            type="text" 
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+          <input
+            type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Cari nama calon siswa..." 
-            className="w-full pl-11 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-accent focus:bg-white outline-none text-sm font-medium transition text-primary"
+            placeholder="Cari nama atau NISN calon siswa..."
+            className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary focus:bg-white outline-none text-sm font-medium transition text-gray-800"
           />
         </div>
         <div className="w-full md:w-auto">
-          <select 
+          <select
             value={sortOption}
             onChange={(e) => setSortOption(e.target.value)}
-            className="w-full md:w-auto px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-accent focus:bg-white outline-none text-sm font-medium transition text-gray-700 cursor-pointer"
+            className="w-full md:w-auto px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary focus:bg-white outline-none text-sm font-semibold transition text-gray-700 cursor-pointer"
           >
             <option value="terbaru">Terbaru</option>
             <option value="terlama">Terlama</option>
@@ -423,148 +443,181 @@ export default function VerifikasiPPDB() {
         </div>
       </div>
 
-      {/* Table */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse whitespace-nowrap">
-            <thead className="bg-gray-50 text-gray-600 uppercase text-xs font-bold border-b border-gray-100">
+      {/* Table (Pola 1 Sticky Header) */}
+      <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-clip">
+        <table className="w-full border-separate border-spacing-0 text-xs">
+          <thead className="sticky-page-thead bg-primary text-white">
+            <tr>
+              <th className="px-3 py-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Nama Lengkap & NISN</th>
+              <th className="px-3 py-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Asal Sekolah</th>
+              <th className="px-2 py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40" title="Formulir Pendaftaran">FMR</th>
+              <th className="px-2 py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40" title="Ijazah / SKL">IJZ</th>
+              <th className="px-2 py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40" title="Surat Pindah">PND</th>
+              <th className="px-2 py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40" title="Kartu Keluarga">KK</th>
+              <th className="px-2 py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40" title="Akta Kelahiran">AKT</th>
+              <th className="px-2 py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40" title="Rapor">RPR</th>
+              <th className="px-2 py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40" title="KTP Orang Tua">KTP</th>
+              <th className="px-2 py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40" title="Pas Foto">FTO</th>
+              <th className="px-2 py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40" title="KIP / PIP / KKS">PIP</th>
+              <th className="px-3 py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">Status</th>
+              <th className="px-3 py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40 print:hidden">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100 text-xs">
+            {isLoading ? (
+              Array.from({ length: 5 }).map((_, i) => (
+                <tr key={i}>
+                  <td className="px-3 py-3.5"><div className="h-4 w-36 bg-gray-200 rounded animate-pulse" /></td>
+                  <td className="px-3 py-3.5"><div className="h-4 w-28 bg-gray-200 rounded animate-pulse" /></td>
+                  {Array.from({ length: 9 }).map((__, j) => (
+                    <td key={j} className="px-2 py-3.5 text-center"><div className="h-4 w-4 bg-gray-200 rounded animate-pulse mx-auto" /></td>
+                  ))}
+                  <td className="px-3 py-3.5 text-center"><div className="h-5 w-20 bg-gray-200 rounded-full animate-pulse mx-auto" /></td>
+                  <td className="px-3 py-3.5 text-center print:hidden"><div className="h-7 w-32 bg-gray-200 rounded-lg animate-pulse mx-auto" /></td>
+                </tr>
+              ))
+            ) : filteredData.length === 0 ? (
               <tr>
-                <th className="px-6 py-4">Nama Lengkap & NISN</th>
-                <th className="px-6 py-4">Asal Sekolah</th>
-                <th className="px-3 py-4 text-center" title="Formulir Pendaftaran">FMR</th>
-                <th className="px-3 py-4 text-center" title="Ijazah / SKL">IJZ</th>
-                <th className="px-3 py-4 text-center" title="Surat Pindah">PND</th>
-                <th className="px-3 py-4 text-center" title="Kartu Keluarga">KK</th>
-                <th className="px-3 py-4 text-center" title="Akta Kelahiran">AKT</th>
-                <th className="px-3 py-4 text-center" title="Rapor">RPR</th>
-                <th className="px-3 py-4 text-center" title="KTP Orang Tua">KTP</th>
-                <th className="px-3 py-4 text-center" title="Pas Foto">FTO</th>
-                <th className="px-3 py-4 text-center" title="KIP / PIP / KKS">PIP</th>
-                <th className="px-6 py-4">Status</th>
-                <th className="px-6 py-4 text-center print:hidden">Aksi</th>
+                <td colSpan="13" className="px-6 py-12 text-center text-gray-500 font-medium text-sm">
+                  Tidak ada data pendaftar.
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 text-sm">
-              {isLoading ? (
-                <tr>
-                  <td colSpan="13" className="px-6 py-10 text-center text-gray-400">
-                    Memuat data...
+            ) : (
+              filteredData.map((item, idx) => (
+                <tr key={item.id || idx} className="hover:bg-slate-50 transition-colors">
+                  <td className="px-3 py-3">
+                    <div className="font-bold text-gray-800">{item.nama}</div>
+                    <div className="text-[11px] text-gray-500">{item.nisn || '-'}</div>
                   </td>
-                </tr>
-              ) : filteredData.length === 0 ? (
-                <tr>
-                  <td colSpan="13" className="px-6 py-10 text-center text-gray-400">
-                    Tidak ada data pendaftar.
+                  <td className="px-3 py-3 text-gray-600">{item.sekolah_asal || '-'}</td>
+                  <td className="px-2 py-3 text-center">{item.ceklis_formulir === 'Ada' ? '✅' : '❌'}</td>
+                  <td className="px-2 py-3 text-center">{item.ceklis_ijazah === 'Ada' ? '✅' : '❌'}</td>
+                  <td className="px-2 py-3 text-center">{item.ceklis_pindah === 'Ada' ? '✅' : '❌'}</td>
+                  <td className="px-2 py-3 text-center">{item.ceklis_kk === 'Ada' ? '✅' : '❌'}</td>
+                  <td className="px-2 py-3 text-center">{item.ceklis_akta === 'Ada' ? '✅' : '❌'}</td>
+                  <td className="px-2 py-3 text-center">{item.ceklis_rapor === 'Ada' ? '✅' : '❌'}</td>
+                  <td className="px-2 py-3 text-center">{item.ceklis_ktp === 'Ada' ? '✅' : '❌'}</td>
+                  <td className="px-2 py-3 text-center">{item.ceklis_foto === 'Ada' ? '✅' : '❌'}</td>
+                  <td className="px-2 py-3 text-center">{item.ceklis_pip === 'Ada' ? '✅' : '❌'}</td>
+                  <td className="px-3 py-3 text-center">
+                    <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                      item.status_berkas === 'Lengkap'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : item.status_berkas === 'Kurang'
+                          ? 'bg-red-50 text-red-700 border-red-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}>
+                      {item.status_berkas || 'Belum Verifikasi'}
+                    </span>
                   </td>
-                </tr>
-              ) : (
-                filteredData.map((item, idx) => (
-                  <tr key={idx} className="hover:bg-gray-50 transition">
-                    <td className="px-6 py-4">
-                      <div className="font-semibold text-gray-800">{item.nama}</div>
-                      <div className="text-xs text-gray-500">{item.nisn}</div>
-                    </td>
-                    <td className="px-6 py-4 text-gray-600">{item.sekolah_asal}</td>
-                    <td className="px-3 py-4 text-center">{item.ceklis_formulir === 'Ada' ? '✅' : '❌'}</td>
-                    <td className="px-3 py-4 text-center">{item.ceklis_ijazah === 'Ada' ? '✅' : '❌'}</td>
-                    <td className="px-3 py-4 text-center">{item.ceklis_pindah === 'Ada' ? '✅' : '❌'}</td>
-                    <td className="px-3 py-4 text-center">{item.ceklis_kk === 'Ada' ? '✅' : '❌'}</td>
-                    <td className="px-3 py-4 text-center">{item.ceklis_akta === 'Ada' ? '✅' : '❌'}</td>
-                    <td className="px-3 py-4 text-center">{item.ceklis_rapor === 'Ada' ? '✅' : '❌'}</td>
-                    <td className="px-3 py-4 text-center">{item.ceklis_ktp === 'Ada' ? '✅' : '❌'}</td>
-                    <td className="px-3 py-4 text-center">{item.ceklis_foto === 'Ada' ? '✅' : '❌'}</td>
-                    <td className="px-3 py-4 text-center">{item.ceklis_pip === 'Ada' ? '✅' : '❌'}</td>
-                    <td className="px-6 py-4">
-                      <span className={`px-2 py-1 rounded text-xs font-semibold ${
-                        item.status_berkas === 'Lengkap' ? 'bg-green-100 text-green-700' :
-                        item.status_berkas === 'Kurang' ? 'bg-red-100 text-red-700' :
-                        'bg-yellow-100 text-yellow-700'
-                      }`}>
-                        {item.status_berkas}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 print:hidden">
-                      <div className="flex items-center justify-center gap-2">
-                        <button onClick={() => openEditModal(item)} className="text-blue-600 hover:text-blue-800 font-medium bg-blue-50 px-2.5 py-1.5 rounded-md hover:bg-blue-100 transition flex items-center gap-1 text-xs" title="Verifikasi Ulang">
-                          <Edit size={14} /> Verif
-                        </button>
-                        
-                        {item.status_berkas === 'Lengkap' && (
-                          <button onClick={() => handleTerimaSiswa(item)} className="text-green-600 hover:text-green-800 font-medium bg-green-50 px-2.5 py-1.5 rounded-md hover:bg-green-100 transition flex items-center gap-1 text-xs" title="Terima sebagai Siswa Aktif">
-                            <CheckCircle size={14} /> Terima
-                          </button>
-                        )}
+                  <td className="px-3 py-3 print:hidden">
+                    <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                      <button
+                        onClick={() => openEditModal(item)}
+                        className="text-primary hover:text-white hover:bg-primary font-bold bg-primaryContainer px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 text-xs border border-indigo-200 hover:border-transparent"
+                        title="Verifikasi Ulang"
+                      >
+                        <Edit size={13} /> Verif
+                      </button>
 
-                        <button onClick={() => handleDelete(item.id, item.nama)} className="text-red-600 hover:text-red-800 font-medium bg-red-50 px-2.5 py-1.5 rounded-md hover:bg-red-100 transition flex items-center gap-1 text-xs" title="Hapus Data">
-                          <Trash2 size={14} /> Hapus
+                      {item.status_berkas === 'Lengkap' && (
+                        <button
+                          onClick={() => handleTerimaSiswa(item)}
+                          className="text-emerald-700 hover:text-white hover:bg-emerald-600 font-bold bg-emerald-50 px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 text-xs border border-emerald-200 hover:border-transparent"
+                          title="Terima sebagai Siswa Aktif"
+                        >
+                          <CheckCircle size={13} /> Terima
                         </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                      )}
+
+                      <button
+                        onClick={() => handleDelete(item.id, item.nama)}
+                        className="text-red-700 hover:text-white hover:bg-red-600 font-bold bg-red-50 px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 text-xs border border-red-200 hover:border-transparent"
+                        title="Hapus Data"
+                      >
+                        <Trash2 size={13} /> Hapus
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
       </div>
 
       {/* Edit Modal */}
       {isModalOpen && selectedItem && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="p-4 border-b bg-gray-50 flex justify-between items-center shrink-0">
-              <h3 className="font-bold text-gray-800">Verifikasi Berkas Susulan</h3>
-              <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-600">
-                <XCircle size={24} />
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="p-4 border-b border-gray-200 bg-gray-50 flex justify-between items-center shrink-0">
+              <h3 className="font-bold text-primary">Verifikasi Berkas Susulan</h3>
+              <button onClick={() => setIsModalOpen(false)} disabled={isLoading} className="text-gray-400 hover:text-gray-600 disabled:opacity-50">
+                <XCircle size={22} />
               </button>
             </div>
             
             <div className="p-4 overflow-y-auto flex-1">
-              <p className="text-sm text-gray-500 mb-4">Centang dokumen yang diserahkan oleh <strong>{selectedItem.nama}</strong>:</p>
+              <p className="text-sm text-gray-600 mb-4">Centang dokumen yang diserahkan oleh <strong className="text-gray-900">{selectedItem.nama}</strong>:</p>
               
-              <div className="space-y-3">
-                <label className="flex items-center space-x-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
-                  <input type="checkbox" name="formulir" checked={editCeklis.formulir} onChange={handleCeklisChange} className="w-5 h-5 text-primary rounded focus:ring-primary" />
+              <div className="space-y-2.5">
+                <label className="flex items-center space-x-3 p-3 border border-gray-200 rounded-xl cursor-pointer hover:bg-gray-50">
+                  <input type="checkbox" name="formulir" checked={editCeklis.formulir} onChange={handleCeklisChange} className="w-4 h-4 text-primary rounded focus:ring-primary" />
                   <span className="text-sm font-medium">Formulir Pendaftaran <span className="text-red-500">*</span></span>
                 </label>
-                <label className="flex items-center space-x-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
-                  <input type="checkbox" name="ijazah" checked={editCeklis.ijazah} onChange={handleCeklisChange} className="w-5 h-5 text-primary rounded focus:ring-primary" />
+                <label className="flex items-center space-x-3 p-3 border border-gray-200 rounded-xl cursor-pointer hover:bg-gray-50">
+                  <input type="checkbox" name="ijazah" checked={editCeklis.ijazah} onChange={handleCeklisChange} className="w-4 h-4 text-primary rounded focus:ring-primary" />
                   <span className="text-sm font-medium">Ijazah / SKL <span className="text-red-500">*</span></span>
                 </label>
-                <label className="flex items-center space-x-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
-                  <input type="checkbox" name="pindah" checked={editCeklis.pindah} onChange={handleCeklisChange} className="w-5 h-5 text-primary rounded focus:ring-primary" />
+                <label className="flex items-center space-x-3 p-3 border border-gray-200 rounded-xl cursor-pointer hover:bg-gray-50">
+                  <input type="checkbox" name="pindah" checked={editCeklis.pindah} onChange={handleCeklisChange} className="w-4 h-4 text-primary rounded focus:ring-primary" />
                   <span className="text-sm font-medium">Surat Pindah Mutasi <span className="text-red-500">*</span></span>
                 </label>
-                <label className="flex items-center space-x-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
-                  <input type="checkbox" name="kk" checked={editCeklis.kk} onChange={handleCeklisChange} className="w-5 h-5 text-primary rounded focus:ring-primary" />
+                <label className="flex items-center space-x-3 p-3 border border-gray-200 rounded-xl cursor-pointer hover:bg-gray-50">
+                  <input type="checkbox" name="kk" checked={editCeklis.kk} onChange={handleCeklisChange} className="w-4 h-4 text-primary rounded focus:ring-primary" />
                   <span className="text-sm font-medium">FC Kartu Keluarga <span className="text-red-500">*</span></span>
                 </label>
-                <label className="flex items-center space-x-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
-                  <input type="checkbox" name="akta" checked={editCeklis.akta} onChange={handleCeklisChange} className="w-5 h-5 text-primary rounded focus:ring-primary" />
+                <label className="flex items-center space-x-3 p-3 border border-gray-200 rounded-xl cursor-pointer hover:bg-gray-50">
+                  <input type="checkbox" name="akta" checked={editCeklis.akta} onChange={handleCeklisChange} className="w-4 h-4 text-primary rounded focus:ring-primary" />
                   <span className="text-sm font-medium">FC Akta Kelahiran <span className="text-red-500">*</span></span>
                 </label>
-                <label className="flex items-center space-x-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
-                  <input type="checkbox" name="rapor" checked={editCeklis.rapor} onChange={handleCeklisChange} className="w-5 h-5 text-primary rounded focus:ring-primary" />
+                <label className="flex items-center space-x-3 p-3 border border-gray-200 rounded-xl cursor-pointer hover:bg-gray-50">
+                  <input type="checkbox" name="rapor" checked={editCeklis.rapor} onChange={handleCeklisChange} className="w-4 h-4 text-primary rounded focus:ring-primary" />
                   <span className="text-sm font-medium">Rapor Sekolah</span>
                 </label>
-                <label className="flex items-center space-x-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
-                  <input type="checkbox" name="ktp" checked={editCeklis.ktp} onChange={handleCeklisChange} className="w-5 h-5 text-primary rounded focus:ring-primary" />
+                <label className="flex items-center space-x-3 p-3 border border-gray-200 rounded-xl cursor-pointer hover:bg-gray-50">
+                  <input type="checkbox" name="ktp" checked={editCeklis.ktp} onChange={handleCeklisChange} className="w-4 h-4 text-primary rounded focus:ring-primary" />
                   <span className="text-sm font-medium">FC KTP Orang Tua</span>
                 </label>
-                <label className="flex items-center space-x-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
-                  <input type="checkbox" name="foto" checked={editCeklis.foto} onChange={handleCeklisChange} className="w-5 h-5 text-primary rounded focus:ring-primary" />
+                <label className="flex items-center space-x-3 p-3 border border-gray-200 rounded-xl cursor-pointer hover:bg-gray-50">
+                  <input type="checkbox" name="foto" checked={editCeklis.foto} onChange={handleCeklisChange} className="w-4 h-4 text-primary rounded focus:ring-primary" />
                   <span className="text-sm font-medium">Pas Foto 3x4</span>
                 </label>
-                <label className="flex items-center space-x-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
-                  <input type="checkbox" name="pip" checked={editCeklis.pip} onChange={handleCeklisChange} className="w-5 h-5 text-primary rounded focus:ring-primary" />
+                <label className="flex items-center space-x-3 p-3 border border-gray-200 rounded-xl cursor-pointer hover:bg-gray-50">
+                  <input type="checkbox" name="pip" checked={editCeklis.pip} onChange={handleCeklisChange} className="w-4 h-4 text-primary rounded focus:ring-primary" />
                   <span className="text-sm font-medium">Buku/Kartu PIP</span>
                 </label>
               </div>
             </div>
             
-            <div className="p-4 border-t shrink-0">
-              <button onClick={saveVerifikasi} disabled={isLoading} className="w-full bg-primary hover:bg-blue-900 text-white py-2 rounded-lg font-semibold flex items-center justify-center gap-2 transition disabled:opacity-50">
-                {isLoading ? 'Menyimpan...' : <><Save size={18} /> Simpan Perubahan</>}
+            <div className="p-4 border-t border-gray-100 flex justify-end gap-2 shrink-0">
+              <button
+                onClick={() => setIsModalOpen(false)}
+                disabled={isLoading}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 transition disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                onClick={saveVerifikasi}
+                disabled={isLoading}
+                className="bg-primary hover:bg-primary/90 text-white px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+              >
+                {isLoading ? (
+                  <><Loader2 size={14} className="animate-spin" /> Menyimpan...</>
+                ) : (
+                  <><Save size={14} /> Simpan Perubahan</>
+                )}
               </button>
             </div>
           </div>

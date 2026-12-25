@@ -28,6 +28,7 @@ import Swal from 'sweetalert2';
 import CryptoJS from 'crypto-js';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 import { grantDispensasiKepsek, revokeDispensasiKepsek } from '../utils/cbtKeuanganHelper';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 const SECRET_KEY = import.meta.env.VITE_KARTU_SISWA_SECRET || 'KARTU_SISWA_SECRET';
@@ -51,6 +52,7 @@ const MONTHS_GENAP = [
 ];
 
 export default function TagihanSiswa() {
+  const stickyHeaderRef = useStickyPageHeader();
   const navigate = useNavigate();
 
   const currentYear = new Date().getFullYear();
@@ -1162,51 +1164,41 @@ export default function TagihanSiswa() {
   });
 
   return (
-    <div className="max-w-7xl mx-auto px-4 pb-10 space-y-5 bg-bgSoft min-h-screen print:bg-white print:p-0">
-      {/* =====================================================================
-          HEADER HALAMAN FIXED (Sesuai Standar smpithm-dev-guide)
-      ===================================================================== */}
-      <div className="sticky -top-4 md:-top-8 z-30 bg-bgSoft/95 backdrop-blur-sm pt-2 pb-2 print:hidden">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-2xl shadow-sm border border-gray-200">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-primary/10 text-primary rounded-xl">
-              <Wallet size={24} />
+    <div className="space-y-[26px] print:bg-white print:p-0">
+      {/* Sticky Page Header */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Wallet size={20} />
             </div>
-            <div>
-              <h2 className="text-xl sm:text-2xl font-bold text-gray-800">Tagihan & Cicilan Siswa</h2>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight">
+                Tagihan &amp; Cicilan Siswa
+              </h2>
               <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-                Rekap cicilan bulanan, status kelayakan ujian CBT, dan rincian pembayaran siswa
+                Rekap cicilan bulanan, status kelayakan ujian CBT, dan rincian pembayaran siswa.
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {canCrudTagihan && (
-              <button
-                type="button"
-                onClick={handleBulkSave}
-                disabled={savingBulk || pendingBulkChangesCount === 0}
-                className={`flex items-center gap-2 px-4 py-2.5 font-bold text-xs rounded-xl shadow-sm transition ${
-                  pendingBulkChangesCount > 0
-                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                    : 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                }`}
-              >
-                <Save size={15} />
-                <span>
-                  {savingBulk
-                    ? 'Menyimpan...'
-                    : pendingBulkChangesCount > 0
-                    ? `Simpan Massal (${pendingBulkChangesCount})`
-                    : 'Simpan Massal'}
-                </span>
-              </button>
-            )}
+            <button
+              onClick={fetchMatrixData}
+              disabled={loadingMatrix}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-gray-50 text-gray-700 font-bold text-xs rounded-xl border border-gray-200 shadow-xs transition disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={loadingMatrix ? 'animate-spin' : ''} />
+              <span>Muat Ulang</span>
+            </button>
             <button
               type="button"
               onClick={handleExportMatrixExcel}
               disabled={loadingMatrix || filteredMatrixRows.length === 0}
-              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition disabled:opacity-50"
+              className="flex items-center gap-1.5 px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-xs rounded-[10px] transition disabled:opacity-50"
               title="Ekspor Rekap Tagihan ke Excel"
             >
               <Download size={14} />
@@ -1216,7 +1208,7 @@ export default function TagihanSiswa() {
               type="button"
               onClick={handlePrintMatrixReport}
               disabled={loadingMatrix || filteredMatrixRows.length === 0}
-              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl shadow-sm transition disabled:opacity-50"
+              className="flex items-center gap-1.5 px-4 py-2.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 font-bold text-xs rounded-[10px] transition disabled:opacity-50"
               title="Cetak Laporan Rekap Tagihan Resmi"
             >
               <Printer size={14} />
@@ -1224,22 +1216,35 @@ export default function TagihanSiswa() {
             </button>
             <button
               onClick={() => setIsCameraOpen(true)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-blue-900 text-white font-bold text-xs rounded-xl shadow-sm transition"
+              className="flex items-center gap-1.5 px-4 py-2.5 bg-primaryContainer hover:bg-indigo-100 text-primary font-bold text-xs rounded-[10px] border border-indigo-200 transition"
             >
-              <QrCode size={15} />
-              <span>Scan Kartu Siswa</span>
+              <QrCode size={14} />
+              <span>Scan Kartu</span>
             </button>
-            <button
-              onClick={fetchMatrixData}
-              disabled={loadingMatrix}
-              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-gray-50 hover:bg-gray-100 text-gray-700 font-bold text-xs rounded-xl border border-gray-200 transition"
-            >
-              <RefreshCw size={14} className={loadingMatrix ? 'animate-spin' : ''} />
-              <span>Muat Ulang</span>
-            </button>
+            {canCrudTagihan && (
+              <button
+                type="button"
+                onClick={handleBulkSave}
+                disabled={savingBulk || pendingBulkChangesCount === 0}
+                className={`flex items-center gap-1.5 px-4 py-2.5 font-bold text-xs rounded-[10px] shadow-sm transition ${
+                  pendingBulkChangesCount > 0
+                    ? 'bg-primary hover:bg-primary/90 text-white'
+                    : 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                }`}
+              >
+                <Save size={14} />
+                <span>
+                  {savingBulk
+                    ? 'Menyimpan...'
+                    : pendingBulkChangesCount > 0
+                    ? `Simpan Massal (${pendingBulkChangesCount})`
+                    : 'Simpan Massal'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
-      </div>
+      </header>
 
       {/* =====================================================================
           PANEL FILTER KELAS, SEMESTER, PENCARIAN & LEGENDA STATUS
@@ -1335,34 +1340,58 @@ export default function TagihanSiswa() {
       </div>
 
       {/* =====================================================================
-          TABEL MATRIKS CICILAN BULANAN (TAMPILAN UTAMA)
+          TABEL MATRIKS CICILAN BULANAN (Pola 1 Sticky Header)
       ===================================================================== */}
-      <div className="overflow-x-auto rounded-2xl border border-gray-200 bg-white shadow-sm print:hidden">
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-clip print:hidden">
         {loadingMatrix ? (
-          <div className="py-16 flex flex-col items-center justify-center text-gray-500 gap-3">
-            <RefreshCw size={28} className="animate-spin text-primary" />
-            <span className="text-xs font-semibold">Memuat rekap cicilan bulanan siswa...</span>
-          </div>
+          <table className="w-full border-separate border-spacing-0 text-xs">
+            <thead className="sticky-page-thead bg-primary text-white">
+              <tr>
+                <th className="py-3 px-2 text-center w-10 border-b border-r border-indigo-900/40 font-bold uppercase tracking-wider">No</th>
+                <th className="py-3 px-3 text-left border-b border-r border-indigo-900/40 font-bold uppercase tracking-wider">Nama Siswa</th>
+                {activeMonths.map((m) => (
+                  <th key={m.num} className="py-3 px-2 text-right border-b border-r border-indigo-900/40 font-bold uppercase tracking-wider">
+                    {m.label}
+                  </th>
+                ))}
+                <th className="py-3 px-3 text-right bg-[#14195C] border-b border-r border-indigo-900/40 font-bold uppercase tracking-wider">Jumlah</th>
+                <th className="py-3 px-3 text-right bg-[#14195C] border-b border-indigo-900/40 font-bold uppercase tracking-wider">Kurang / Lebih</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <tr key={i}>
+                  <td className="py-3 px-2 text-center"><div className="h-4 w-5 bg-gray-200 rounded animate-pulse mx-auto" /></td>
+                  <td className="py-3 px-3"><div className="h-4 w-40 bg-gray-200 rounded animate-pulse" /></td>
+                  {activeMonths.map((m) => (
+                    <td key={m.num} className="py-3 px-2"><div className="h-4 w-14 bg-gray-200 rounded animate-pulse ml-auto" /></td>
+                  ))}
+                  <td className="py-3 px-3"><div className="h-4 w-20 bg-gray-200 rounded animate-pulse ml-auto" /></td>
+                  <td className="py-3 px-3"><div className="h-4 w-24 bg-gray-200 rounded animate-pulse ml-auto" /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         ) : filteredMatrixRows.length === 0 ? (
           <div className="py-16 text-center text-gray-500 space-y-1">
             <p className="text-sm font-bold text-gray-700">Tidak ada data siswa</p>
             <p className="text-xs">Ubah filter kelas atau kata kunci pencarian {getSapaanPegawai()}.</p>
           </div>
         ) : (
-          <table className="w-full text-xs border-collapse">
-            <thead>
-              <tr className="bg-gray-50 text-gray-600 uppercase font-bold border-b border-gray-200">
-                <th className="py-3 px-3 text-center w-12 border-r border-gray-200">No</th>
-                <th className="py-3 px-4 text-left min-w-[230px] border-r border-gray-200">Nama Siswa</th>
+          <table className="w-full border-separate border-spacing-0 text-xs">
+            <thead className="sticky-page-thead bg-primary text-white">
+              <tr>
+                <th className="py-3 px-2 text-center w-10 border-b border-r border-indigo-900/40 font-bold uppercase tracking-wider">No</th>
+                <th className="py-3 px-3 text-left min-w-[200px] border-b border-r border-indigo-900/40 font-bold uppercase tracking-wider">Nama Siswa</th>
                 {activeMonths.map((m) => (
-                  <th key={m.num} className="py-3 px-3 text-right min-w-[100px] border-r border-gray-200">
+                  <th key={m.num} className="py-3 px-2 text-right border-b border-r border-indigo-900/40 font-bold uppercase tracking-wider whitespace-nowrap">
                     {m.label}
                   </th>
                 ))}
-                <th className="py-3 px-4 text-right min-w-[125px] bg-primary/5 text-primary border-r border-gray-200">
+                <th className="py-3 px-3 text-right bg-[#14195C] border-b border-r border-indigo-900/40 font-bold uppercase tracking-wider whitespace-nowrap">
                   Jumlah
                 </th>
-                <th className="py-3 px-4 text-right min-w-[140px] bg-primary/5 text-primary">
+                <th className="py-3 px-3 text-right bg-[#14195C] border-b border-indigo-900/40 font-bold uppercase tracking-wider whitespace-nowrap">
                   Kurang / Lebih
                 </th>
               </tr>

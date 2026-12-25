@@ -1,9 +1,11 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { Settings, Save, Image as ImageIcon, RefreshCw } from 'lucide-react';
+import { Settings, Save, Image as ImageIcon, RefreshCw, Loader2 } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
 export default function CmsBeranda() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [formData, setFormData] = useState({
     tagline: '',
     sejarah_1: '',
@@ -151,128 +153,160 @@ export default function CmsBeranda() {
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="flex flex-col items-center">
-          <RefreshCw className="animate-spin text-[#85c226] mb-4" size={32} />
-          <p className="text-gray-500 font-medium">Memuat Pengaturan Beranda...</p>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="max-w-5xl mx-auto">
-      <div className="mb-8">
-        <h2 className="text-2xl font-bold text-[#2a2c87] flex items-center gap-2">
-          <Settings className="text-[#85c226]" /> Pengaturan Beranda (Landing Page)
-        </h2>
-        <p className="text-gray-500 text-sm mt-1">Ubah tampilan halaman utama website pendaftaran sekolah di sini.</p>
-      </div>
-
-      <form onSubmit={handleSubmit} className="space-y-6">
-        
-        {/* Foto Hero */}
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-          <h3 className="text-lg font-bold text-gray-800 mb-4 border-b pb-2 flex items-center gap-2">
-            <ImageIcon size={18} className="text-[#85c226]" /> Latar Belakang Utama (Hero Image)
-          </h3>
-          <div className="grid md:grid-cols-2 gap-6 items-center">
-            <div>
-              <p className="text-sm text-gray-500 mb-4">
-                Gambar ini akan menjadi latar belakang penuh di bagian teratas website. Disarankan menggunakan resolusi landscape (misal: 1920x1080) agar tidak pecah di layar komputer.
-              </p>
-              <input 
-                type="file" 
-                accept="image/jpeg,image/png,image/webp" 
-                onChange={(e) => handleFileChange(e, 'hero')}
-                className="block w-full overflow-hidden text-ellipsis text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"
-              />
+    <div className="space-y-[26px] pb-12">
+      {/* Sticky Page Header */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-[16px]">
+          <div className="flex items-center gap-[10px] min-w-0">
+            <div className="w-10 h-10 rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Settings size={20} />
             </div>
-            <div className="bg-gray-100 rounded-xl aspect-video flex items-center justify-center overflow-hidden border-2 border-dashed border-gray-300 relative">
-               {heroPreview ? (
-                 <img src={heroPreview} alt="Preview Hero" className="w-full h-full object-cover" />
-               ) : (
-                 <span className="text-gray-400 text-sm">Belum ada gambar</span>
-               )}
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight">
+                Pengaturan Beranda (Landing Page)
+              </h2>
+              <p className="text-[13px] text-gray-500 mt-0.5">
+                Ubah foto hero, tagline, foto profil, dan sejarah sekolah pada halaman utama website.
+              </p>
             </div>
           </div>
-        </div>
 
-        {/* Tagline */}
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-           <h3 className="text-lg font-bold text-gray-800 mb-4 border-b pb-2">Tagline / Slogan Sekolah</h3>
-           <input 
-              type="text" 
-              name="tagline" 
-              value={formData.tagline} 
-              onChange={handleInputChange} 
-              className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#85c226] focus:border-[#85c226]" 
+          <div className="flex flex-wrap items-center gap-[10px]">
+            <button
+              type="button"
+              onClick={fetchCmsData}
+              disabled={isLoading || isSaving}
+              className="bg-white border border-gray-200 text-gray-700 px-[16px] py-[10px] rounded-[10px] font-bold hover:bg-gray-50 transition flex items-center gap-[6px] text-xs disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} /> Refresh
+            </button>
+            <button
+              type="submit"
+              form="cms-beranda-form"
+              disabled={isSaving || isLoading}
+              className="bg-primary hover:bg-primary/90 text-white px-[16px] py-[10px] rounded-[10px] font-bold shadow-sm transition flex items-center gap-[6px] text-xs disabled:opacity-50"
+            >
+              {isSaving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+              <span>{isSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {isLoading ? (
+        <div className="space-y-[26px]">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <div key={i} className="bg-white p-[26px] rounded-[16px] border border-gray-200 shadow-sm space-y-4">
+              <div className="h-5 w-48 bg-gray-200 rounded animate-pulse" />
+              <div className="h-28 w-full bg-gray-200 rounded-xl animate-pulse" />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <form id="cms-beranda-form" onSubmit={handleSubmit} className="space-y-[26px]">
+          {/* Foto Hero (Golden Ratio 38.2% : 61.8%) */}
+          <div className="bg-white p-[26px] rounded-[16px] shadow-sm border border-gray-200">
+            <h3 className="text-base font-bold text-primary mb-[16px] pb-[10px] border-b border-gray-100 flex items-center gap-[10px]">
+              <ImageIcon size={18} /> Latar Belakang Utama (Hero Image)
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-[1fr_1.618fr] gap-[26px] items-center">
+              <div className="space-y-[16px]">
+                <p className="text-[13px] leading-[21px] text-gray-600">
+                  Gambar ini menjadi latar belakang penuh di bagian teratas website. Disarankan resolusi landscape (misal: 1920×1080) agar tajam di layar desktop.
+                </p>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(e) => handleFileChange(e, 'hero')}
+                  className="block w-full overflow-hidden text-ellipsis text-xs text-gray-600 file:mr-3 file:py-2 file:px-4 file:rounded-[10px] file:border file:border-indigo-200 file:text-xs file:font-bold file:bg-primaryContainer file:text-primary hover:file:bg-indigo-100 cursor-pointer"
+                />
+              </div>
+              <div className="bg-gray-50 rounded-[16px] aspect-video flex items-center justify-center overflow-hidden border border-dashed border-gray-300 relative">
+                {heroPreview ? (
+                  <img src={heroPreview} alt="Preview Hero" className="w-full h-full object-cover" />
+                ) : (
+                  <span className="text-gray-400 text-[13px]">Belum ada gambar</span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Tagline */}
+          <div className="bg-white p-[26px] rounded-[16px] shadow-sm border border-gray-200">
+            <h3 className="text-base font-bold text-primary mb-[16px] pb-[10px] border-b border-gray-100">
+              Tagline / Slogan Sekolah
+            </h3>
+            <input
+              type="text"
+              name="tagline"
+              value={formData.tagline}
+              onChange={handleInputChange}
+              className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:bg-white outline-none text-sm transition"
               placeholder="Contoh: Mengaji - Berprestasi - Berakhlaq Terpuji"
-           />
-        </div>
+            />
+          </div>
 
-        {/* Profil dan Sejarah */}
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-          <h3 className="text-lg font-bold text-gray-800 mb-4 border-b pb-2">Bagian Profil Sekolah</h3>
-          <div className="grid md:grid-cols-12 gap-8">
-            <div className="md:col-span-4">
-               <label className="block text-sm font-bold text-gray-700 mb-2">Foto Profil Sekolah</label>
-               <div className="bg-gray-100 rounded-xl aspect-square flex items-center justify-center overflow-hidden border-2 border-dashed border-gray-300 mb-3 relative">
+          {/* Profil dan Sejarah (Golden Ratio 38.2% : 61.8%) */}
+          <div className="bg-white p-[26px] rounded-[16px] shadow-sm border border-gray-200">
+            <h3 className="text-base font-bold text-primary mb-[16px] pb-[10px] border-b border-gray-100">
+              Bagian Profil &amp; Sejarah Sekolah
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-[1fr_1.618fr] gap-[26px] items-start">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-[10px]">
+                  Foto Profil Sekolah
+                </label>
+                <div className="bg-gray-50 rounded-[16px] aspect-square flex items-center justify-center overflow-hidden border border-dashed border-gray-300 mb-[10px] relative">
                   {profilPreview ? (
                     <img src={profilPreview} alt="Preview Profil" className="w-full h-full object-cover" />
                   ) : (
-                    <span className="text-gray-400 text-sm">Belum ada gambar</span>
+                    <span className="text-gray-400 text-[13px]">Belum ada gambar</span>
                   )}
-               </div>
-               <input 
-                  type="file" 
-                  accept="image/jpeg,image/png,image/webp" 
+                </div>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
                   onChange={(e) => handleFileChange(e, 'profil')}
-                  className="block w-full overflow-hidden text-ellipsis text-xs text-gray-500 file:mr-2 file:py-1.5 file:px-3 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"
-               />
-            </div>
-            <div className="md:col-span-8 space-y-4">
-               <div>
-                 <label className="block text-sm font-bold text-gray-700 mb-1.5">Paragraf Sejarah 1</label>
-                 <textarea 
-                    name="sejarah_1" 
-                    rows="4" 
-                    value={formData.sejarah_1} 
-                    onChange={handleInputChange} 
-                    className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#85c226] focus:border-[#85c226] text-sm" 
+                  className="block w-full overflow-hidden text-ellipsis text-xs text-gray-600 file:mr-2 file:py-2 file:px-3 file:rounded-[10px] file:border file:border-indigo-200 file:text-xs file:font-bold file:bg-primaryContainer file:text-primary hover:file:bg-indigo-100 cursor-pointer"
+                />
+              </div>
+
+              <div className="space-y-[16px]">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-[6px]">
+                    Paragraf Sejarah 1
+                  </label>
+                  <textarea
+                    name="sejarah_1"
+                    rows="4"
+                    value={formData.sejarah_1}
+                    onChange={handleInputChange}
+                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:bg-white outline-none text-[13px] leading-[21px] transition"
                     placeholder="Tuliskan sejarah berdirinya sekolah..."
-                 ></textarea>
-               </div>
-               <div>
-                 <label className="block text-sm font-bold text-gray-700 mb-1.5">Paragraf Sejarah 2 (Lanjutan)</label>
-                 <textarea 
-                    name="sejarah_2" 
-                    rows="4" 
-                    value={formData.sejarah_2} 
-                    onChange={handleInputChange} 
-                    className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-[#85c226] focus:border-[#85c226] text-sm" 
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-gray-600 mb-[6px]">
+                    Paragraf Sejarah 2 (Lanjutan)
+                  </label>
+                  <textarea
+                    name="sejarah_2"
+                    rows="4"
+                    value={formData.sejarah_2}
+                    onChange={handleInputChange}
+                    className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:bg-white outline-none text-[13px] leading-[21px] transition"
                     placeholder="Tuliskan fokus pendidikan atau informasi tambahan..."
-                 ></textarea>
-               </div>
+                  />
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-
-        {/* Submit Button */}
-        <div className="flex justify-end pt-4 pb-10">
-           <button 
-             type="submit" 
-             disabled={isSaving} 
-             className="w-full md:w-auto px-8 py-3 bg-[#2a2c87] text-white rounded-xl font-bold hover:bg-blue-900 transition shadow-xl flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed"
-           >
-             <Save size={20} />
-             {isSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}
-           </button>
-        </div>
-
-      </form>
+        </form>
+      )}
     </div>
   );
 }

@@ -177,7 +177,7 @@ export default function TagihanScreen() {
   if (loading) {
     return (
       <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
-        <ActivityIndicator size="large" color="#ef4444" />
+        <ActivityIndicator size="large" color="#1E257F" />
       </View>
     );
   }
@@ -225,14 +225,14 @@ export default function TagihanScreen() {
             style={[styles.tabBtn, activeTab === 'tagihan' && styles.tabActive]}
             onPress={() => setActiveTab('tagihan')}
           >
-            <ReceiptText size={18} color={activeTab === 'tagihan' ? '#ef4444' : '#6b7280'} />
+            <ReceiptText size={16} color={activeTab === 'tagihan' ? '#1E257F' : '#6b7280'} />
             <Text style={[styles.tabText, activeTab === 'tagihan' && styles.tabTextActive]}>Rincian Tagihan</Text>
           </TouchableOpacity>
           <TouchableOpacity 
             style={[styles.tabBtn, activeTab === 'riwayat' && styles.tabActive]}
             onPress={() => setActiveTab('riwayat')}
           >
-            <History size={18} color={activeTab === 'riwayat' ? '#ef4444' : '#6b7280'} />
+            <History size={16} color={activeTab === 'riwayat' ? '#1E257F' : '#6b7280'} />
             <Text style={[styles.tabText, activeTab === 'riwayat' && styles.tabTextActive]}>Riwayat Setoran</Text>
           </TouchableOpacity>
         </View>
@@ -255,7 +255,7 @@ export default function TagihanScreen() {
                 >
                   <View style={styles.rincianCard}>
                     <View style={styles.iconContainerBlue}>
-                      <TrendingUp size={20} color="#85c226" />
+                      <TrendingUp size={20} color="#1E257F" />
                     </View>
                     <View style={styles.rincianInfo}>
                       <Text style={styles.rincianUraian}>{item.uraian}</Text>
@@ -328,100 +328,99 @@ export default function TagihanScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#daffcc',
+    backgroundColor: '#f8fafc',
   },
   header: {
     paddingTop: 48,
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
     paddingBottom: 20,
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#daffcc',
+    backgroundColor: '#1E257F',
   },
   headerTitle: {
-    fontSize: 24,
+    fontSize: 20,
     fontWeight: 'bold',
-    color: '#111827',
+    color: '#ffffff',
   },
   headerSubtitle: {
-    fontSize: 14,
-    color: '#6b7280',
+    fontSize: 13,
+    color: 'rgba(255,255,255,0.8)',
     marginTop: 4,
   },
   contentContainer: {
-    padding: 20,
+    padding: 16,
   },
   heroCard: {
-    borderRadius: 24,
-    padding: 24,
+    borderRadius: 16,
+    padding: 26,
     overflow: 'hidden',
     position: 'relative',
-    elevation: 8,
-    shadowColor: '#ef4444',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    marginBottom: 24,
+    elevation: 6,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.15,
+    shadowRadius: 10,
+    marginBottom: 26,
   },
   heroIconBg: {
     position: 'absolute',
-    right: -20,
-    bottom: -30,
-    opacity: 0.1,
+    right: -16,
+    bottom: -26,
+    opacity: 0.12,
     transform: [{ rotate: '-15deg' }]
   },
   heroTitle: {
     color: 'rgba(255,255,255,0.9)',
-    fontSize: 15,
+    fontSize: 13,
     fontWeight: '600',
-    marginBottom: 8,
+    marginBottom: 6,
   },
   heroValue: {
     color: '#fff',
-    fontSize: 36,
+    fontSize: 26,
     fontWeight: 'bold',
     letterSpacing: -0.5,
   },
   heroFooter: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 24,
-    backgroundColor: 'rgba(255,255,255,0.15)',
+    marginTop: 16,
+    backgroundColor: 'rgba(255,255,255,0.16)',
     padding: 16,
-    borderRadius: 16,
+    borderRadius: 10,
   },
   heroFooterItem: {
     flex: 1,
   },
   heroDivider: {
     width: 1,
-    height: 30,
+    height: 26,
     backgroundColor: 'rgba(255,255,255,0.3)',
     marginHorizontal: 16,
   },
   footerLabel: {
-    color: 'rgba(255,255,255,0.8)',
-    fontSize: 11,
+    color: 'rgba(255,255,255,0.85)',
+    fontSize: 10,
     marginBottom: 4,
   },
   footerAmount: {
     color: '#fff',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: 'bold',
   },
   tabContainer: {
     flexDirection: 'row',
-    backgroundColor: '#e5e7eb',
+    backgroundColor: '#e2e8f0',
     padding: 4,
-    borderRadius: 12,
-    marginBottom: 20,
+    borderRadius: 10,
+    marginBottom: 16,
   },
   tabBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 6,
+    minHeight: 42,
     paddingVertical: 10,
     borderRadius: 10,
   },
@@ -430,57 +429,54 @@ const styles = StyleSheet.create({
     elevation: 2,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
+    shadowOpacity: 0.08,
     shadowRadius: 2,
   },
   tabText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
-    color: '#6b7280',
+    color: '#64748b',
   },
   tabTextActive: {
-    color: '#ef4444',
+    color: '#1E257F',
   },
   emptyBox: {
     backgroundColor: '#fff',
-    padding: 40,
-    borderRadius: 20,
+    padding: 42,
+    borderRadius: 16,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#e5e7eb',
+    borderColor: '#e2e8f0',
     borderStyle: 'dashed',
   },
   emptyText: {
-    color: '#9ca3af',
-    fontSize: 14,
+    color: '#64748b',
+    fontSize: 13,
   },
   rincianCard: {
     backgroundColor: '#fff',
     borderRadius: 16,
     padding: 16,
-    marginBottom: 12,
+    marginBottom: 10,
     flexDirection: 'row',
     alignItems: 'center',
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 3,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
   },
   iconContainerBlue: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#daffcc', // blue-50
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: '#eef2ff',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 16,
   },
   iconContainerGreen: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#ecfdf5', // emerald-50
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: '#ecfdf5',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 16,
@@ -489,31 +485,31 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   rincianUraian: {
-    fontSize: 14,
-    color: '#6b7280',
+    fontSize: 13,
+    color: '#64748b',
     marginBottom: 4,
   },
   rincianAmount: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#111827',
+    color: '#0f172a',
   },
   rincianDate: {
     fontSize: 13,
-    color: '#6b7280',
+    color: '#64748b',
     marginTop: 4,
   },
   statusBadge: {
     backgroundColor: '#ecfdf5',
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 20,
+    borderRadius: 6,
     borderWidth: 1,
     borderColor: '#d1fae5',
   },
   statusLunas: {
-    fontSize: 11,
-    fontWeight: '900',
+    fontSize: 10,
+    fontWeight: '700',
     color: '#10b981',
   }
 });

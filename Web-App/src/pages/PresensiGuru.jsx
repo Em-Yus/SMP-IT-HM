@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../services/supabaseClient';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
+import { exportPresensiGuruExcel, exportPresensiGuruPeriodeExcel } from '../utils/presensiGuruExcel';
 import { 
   Clock, Search, Save, Calendar, CheckCircle, XCircle, AlertCircle, 
   RefreshCw, Download, UserCheck, FileText, QrCode, DollarSign, 
@@ -236,6 +238,7 @@ function QrScannerModal({ isOpen, onClose, onScan, isProcessing }) {
 }
 
 export default function PresensiGuru() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [currentTab, setCurrentTab] = useState('saya'); // 'saya' | 'rekap'
   const [currentUser, setCurrentUser] = useState(null);
   const [isOperator, setIsOperator] = useState(false);
@@ -269,11 +272,35 @@ export default function PresensiGuru() {
   const [isLoadingSchedules, setIsLoadingSchedules] = useState(false);
 
   // ==== STATE REKAP OPERATOR ====
+  const nowInit = new Date();
+  const curYear = nowInit.getFullYear();
+  const curMonth = nowInit.getMonth() + 1;
+  const defaultTp = curMonth >= 7 ? `${curYear}/${curYear + 1}` : `${curYear - 1}/${curYear}`;
+  const defaultSem = curMonth >= 7 ? 'Ganjil' : 'Genap';
+
   const [pegawai, setPegawai] = useState([]);
   const [presensiMap, setPresensiMap] = useState({});
+  const [rekapSummaryMap, setRekapSummaryMap] = useState({});
   const [isLoadingRekap, setIsLoadingRekap] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [rekapPeriode, setRekapPeriode] = useState('harian'); // 'harian' | 'bulanan' | 'semester'
   const [tanggal, setTanggal] = useState(getLocalDate());
+  const [rekapBulan, setRekapBulan] = useState(curMonth);
+  const [rekapTahun, setRekapTahun] = useState(curYear);
+  const [rekapTahunPelajaran, setRekapTahunPelajaran] = useState(defaultTp);
+  const [rekapSemester, setRekapSemester] = useState(defaultSem);
+
+  const NAMA_BULAN = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+  ];
+  const tahunOptions = [curYear - 2, curYear - 1, curYear, curYear + 1];
+  const tpOptions = [
+    `${curYear - 2}/${curYear - 1}`,
+    `${curYear - 1}/${curYear}`,
+    `${curYear}/${curYear + 1}`,
+    `${curYear + 1}/${curYear + 2}`,
+  ];
 
   // Modal Edit Presensi oleh Operator
   const [editOperatorModal, setEditOperatorModal] = useState(null); // { pegawai, presensi }
@@ -341,7 +368,7 @@ export default function PresensiGuru() {
         fetchRekapData();
       }
     }
-  }, [currentTab, tanggal, currentUser]);
+  }, [currentTab, tanggal, rekapPeriode, rekapBulan, rekapTahun, rekapTahunPelajaran, rekapSemester, currentUser]);
 
   const fetchMasterJam = async () => {
     try {
@@ -965,18 +992,59 @@ export default function PresensiGuru() {
 
       setPegawai(dataPegawai || []);
 
-      const { data: dataPresensi } = await supabase
-        .from('presensi_guru')
-        .select('*')
-        .eq('tanggal', tanggal);
+      if (rekapPeriode === 'harian') {
+        const { data: dataPresensi } = await supabase
+          .from('presensi_guru')
+          .select('*')
+          .eq('tanggal', tanggal);
 
-      const map = {};
-      if (dataPresensi) {
-        dataPresensi.forEach(p => {
-          map[p.guru_id] = p;
+        const map = {};
+        if (dataPresensi) {
+          dataPresensi.forEach(p => {
+            map[p.guru_id] = p;
+          });
+        }
+        setPresensiMap(map);
+        setRekapSummaryMap({});
+      } else {
+        let startDate = '';
+        let endDate = '';
+        if (rekapPeriode === 'bulanan') {
+          const mm = String(rekapBulan).padStart(2, '0');
+          const lastDay = new Date(rekapTahun, rekapBulan, 0).getDate();
+          startDate = `${rekapTahun}-${mm}-01`;
+          endDate = `${rekapTahun}-${mm}-${String(lastDay).padStart(2, '0')}`;
+        } else {
+          const [y1, y2] = String(rekapTahunPelajaran).split('/').map(Number);
+          if (rekapSemester === 'Ganjil') {
+            startDate = `${y1}-07-01`;
+            endDate = `${y1}-12-31`;
+          } else {
+            startDate = `${y2}-01-01`;
+            endDate = `${y2}-06-30`;
+          }
+        }
+
+        const { data: rangeRows } = await supabase
+          .from('presensi_guru')
+          .select('guru_id, status, honor_kehadiran')
+          .gte('tanggal', startDate)
+          .lte('tanggal', endDate);
+
+        const aggMap = {};
+        (rangeRows || []).forEach((r) => {
+          if (!aggMap[r.guru_id]) {
+            aggMap[r.guru_id] = { hadir: 0, sakit: 0, izin: 0, alpa: 0, totalHonor: 0 };
+          }
+          const st = String(r.status || '').toLowerCase();
+          if (st === 'hadir') aggMap[r.guru_id].hadir += 1;
+          else if (st === 'sakit') aggMap[r.guru_id].sakit += 1;
+          else if (st === 'izin') aggMap[r.guru_id].izin += 1;
+          else if (st === 'alpa' || st === 'alpha') aggMap[r.guru_id].alpa += 1;
+          aggMap[r.guru_id].totalHonor += Number(r.honor_kehadiran || 0);
         });
+        setRekapSummaryMap(aggMap);
       }
-      setPresensiMap(map);
     } catch (e) {
       console.error(e);
     } finally {
@@ -1081,76 +1149,85 @@ export default function PresensiGuru() {
   };
 
   return (
-    <div className="flex flex-col gap-6 pb-14 max-w-7xl mx-auto">
-      {/* ========================================================================= */}
-      {/* TOP HEADER & ACTION LINKS */}
-      {/* ========================================================================= */}
-      <div className="bg-white p-5 md:p-6 rounded-3xl border border-gray-100 shadow-sm space-y-4">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div>
-            <h2 className="text-2xl font-bold text-primary flex items-center gap-2.5">
-              <Clock className="text-primary" /> Presensi Guru & KBM Mengajar
-            </h2>
-            <p className="text-gray-500 text-sm mt-1">
-              Sistem terpadu presensi kehadiran kantor, jam pelajaran KBM di kelas, dan evaluasi honor.
-            </p>
+    <div className="min-h-screen pb-16 space-y-[26px]">
+      {/* Sticky Page Header (Standar SMP IT HM 4B + Golden Ratio) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200"
+      >
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Clock size={20} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] font-bold text-primary tracking-[-0.015em] truncate">
+                Presensi Guru &amp; KBM Mengajar
+              </h1>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-0.5 truncate">
+                Sistem terpadu presensi kehadiran kantor, jam pelajaran KBM di kelas, dan evaluasi honor.
+              </p>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap shrink-0">
             <Link
               to="/rekap-honor-guru"
-              className="flex items-center gap-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-4 py-2 rounded-xl font-bold text-xs transition shadow-xs"
+              className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 px-4 py-2.5 rounded-[10px] font-semibold text-[13px] leading-none transition"
             >
-              <DollarSign size={15} /> Rekap Slip Honor
+              <DollarSign size={15} className="text-emerald-600" />
+              <span>Rekap Honor</span>
             </Link>
             {canManageQrAndJam && (
               <>
                 <Link
                   to="/cetak-qr-presensi-guru"
-                  className="flex items-center gap-2 bg-blue-50 hover:bg-blue-100 text-primary border border-blue-200 px-4 py-2 rounded-xl font-bold text-xs transition shadow-xs"
+                  className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 px-4 py-2.5 rounded-[10px] font-semibold text-[13px] leading-none transition"
                 >
-                  <QrCode size={15} /> Cetak QR Stiker
+                  <QrCode size={15} className="text-primary" />
+                  <span>Cetak QR</span>
                 </Link>
                 <Link
                   to="/master-jam-guru"
-                  className="flex items-center gap-2 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 px-4 py-2 rounded-xl font-bold text-xs transition shadow-xs"
+                  className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 px-4 py-2.5 rounded-[10px] font-semibold text-[13px] leading-none transition"
                 >
-                  <Clock size={15} /> Jam & Standar
+                  <Clock size={15} className="text-amber-600" />
+                  <span>Jam Kerja</span>
                 </Link>
               </>
             )}
           </div>
         </div>
+      </header>
 
-        {/* Tab Selector - Styled exactly as Presensi Siswa */}
-        <div className="flex items-center gap-2 border-t border-gray-100 pt-3">
-          <div className="flex flex-wrap bg-gray-50 p-1 rounded-xl border border-gray-200">
-            <button
-              type="button"
-              onClick={() => setCurrentTab('saya')}
-              className={`px-5 py-2 text-xs font-bold flex items-center gap-2 rounded-lg transition-all ${
-                currentTab === 'saya'
-                  ? 'bg-primary text-white shadow-xs'
-                  : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <UserCheck size={16} /> Presensi Saya
-            </button>
-            {isOperator && (
-              <button
-                type="button"
-                onClick={() => setCurrentTab('rekap')}
-                className={`px-5 py-2 text-xs font-bold flex items-center gap-2 rounded-lg transition-all ${
-                  currentTab === 'rekap'
-                    ? 'bg-primary text-white shadow-xs'
-                    : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                <FileText size={16} /> Rekap Operator
-              </button>
-            )}
-          </div>
-        </div>
+      {/* Tab Selector */}
+      <div className="bg-white p-3 rounded-[16px] border border-gray-200 shadow-sm inline-flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setCurrentTab('saya')}
+          className={`px-4 py-2.5 text-[13px] leading-none font-bold inline-flex items-center gap-2 rounded-[10px] transition cursor-pointer ${
+            currentTab === 'saya'
+              ? 'bg-primary text-white shadow-xs'
+              : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'
+          }`}
+        >
+          <UserCheck size={15} />
+          <span>Presensi Saya</span>
+        </button>
+        {isOperator && (
+          <button
+            type="button"
+            onClick={() => setCurrentTab('rekap')}
+            className={`px-4 py-2.5 text-[13px] leading-none font-bold inline-flex items-center gap-2 rounded-[10px] transition cursor-pointer ${
+              currentTab === 'rekap'
+                ? 'bg-primary text-white shadow-xs'
+                : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'
+            }`}
+          >
+            <FileText size={15} />
+            <span>Rekap Operator</span>
+          </button>
+        )}
       </div>
 
       {/* ========================================================================= */}
@@ -1461,27 +1538,102 @@ export default function PresensiGuru() {
               >
                 <ChevronLeft size={16} />
               </button>
-              <input
-                type="date"
-                value={tanggal}
-                onChange={(e) => setTanggal(e.target.value)}
-                className="px-3.5 py-2 border border-gray-300 rounded-xl text-xs font-bold text-gray-800 outline-none focus:ring-2 focus:ring-primary"
-              />
-              <button
-                type="button"
-                onClick={() => changeDate(1)}
-                className="p-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition"
-                title="Hari Berikutnya"
-              >
-                <ChevronRight size={16} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setTanggal(getLocalDate())}
-                className="px-3 py-2 bg-blue-50 text-primary hover:bg-blue-100 font-bold rounded-xl text-xs transition"
-              >
-                Hari Ini
-              </button>
+              {/* Mode Periode: Harian | Bulanan | Per Semester */}
+              <div className="inline-flex bg-gray-100 p-1 rounded-[10px] border border-gray-200 mr-1">
+                {[
+                  { key: 'harian', label: 'Harian' },
+                  { key: 'bulanan', label: 'Bulanan' },
+                  { key: 'semester', label: 'Per Semester' },
+                ].map((m) => (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onClick={() => setRekapPeriode(m.key)}
+                    className={`px-3 py-1.5 rounded-[8px] text-xs font-bold transition cursor-pointer ${
+                      rekapPeriode === m.key
+                        ? 'bg-primary text-white shadow-xs'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+
+              {rekapPeriode === 'harian' && (
+                <>
+                  <input
+                    type="date"
+                    value={tanggal}
+                    onChange={(e) => setTanggal(e.target.value)}
+                    className="px-3.5 py-2 border border-gray-300 rounded-xl text-xs font-bold text-gray-800 outline-none focus:ring-2 focus:ring-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => changeDate(1)}
+                    className="p-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition cursor-pointer"
+                    title="Hari Berikutnya"
+                  >
+                    <ChevronRight size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTanggal(getLocalDate())}
+                    className="px-3 py-2 bg-primaryContainer text-primary hover:bg-indigo-100 font-bold rounded-xl text-xs transition cursor-pointer"
+                  >
+                    Hari Ini
+                  </button>
+                </>
+              )}
+
+              {rekapPeriode === 'bulanan' && (
+                <>
+                  <select
+                    aria-label="Pilih Bulan"
+                    value={rekapBulan}
+                    onChange={(e) => setRekapBulan(Number(e.target.value))}
+                    className="px-3 py-2 border border-gray-200 rounded-[10px] text-xs font-bold text-gray-800 bg-gray-50 outline-none focus:ring-2 focus:ring-primary"
+                  >
+                    {NAMA_BULAN.map((b, i) => (
+                      <option key={b} value={i + 1}>{b}</option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Pilih Tahun"
+                    value={rekapTahun}
+                    onChange={(e) => setRekapTahun(Number(e.target.value))}
+                    className="px-3 py-2 border border-gray-200 rounded-[10px] text-xs font-bold text-gray-800 bg-gray-50 outline-none focus:ring-2 focus:ring-primary"
+                  >
+                    {tahunOptions.map((y) => (
+                      <option key={y} value={y}>{y}</option>
+                    ))}
+                  </select>
+                </>
+              )}
+
+              {rekapPeriode === 'semester' && (
+                <>
+                  <select
+                    aria-label="Pilih Tahun Pelajaran"
+                    value={rekapTahunPelajaran}
+                    onChange={(e) => setRekapTahunPelajaran(e.target.value)}
+                    className="px-3 py-2 border border-gray-200 rounded-[10px] text-xs font-bold text-gray-800 bg-gray-50 outline-none focus:ring-2 focus:ring-primary"
+                  >
+                    {tpOptions.map((tp) => (
+                      <option key={tp} value={tp}>TP {tp}</option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Pilih Semester"
+                    value={rekapSemester}
+                    onChange={(e) => setRekapSemester(e.target.value)}
+                    className="px-3 py-2 border border-gray-200 rounded-[10px] text-xs font-bold text-gray-800 bg-gray-50 outline-none focus:ring-2 focus:ring-primary"
+                  >
+                    <option value="Ganjil">Semester Ganjil (Jul–Des)</option>
+                    <option value="Genap">Semester Genap (Jan–Jun)</option>
+                  </select>
+                </>
+              )}
             </div>
 
             {/* Search & Export */}
@@ -1501,7 +1653,7 @@ export default function PresensiGuru() {
                 type="button"
                 onClick={fetchRekapData}
                 disabled={isLoadingRekap}
-                className="p-2 border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl transition"
+                className="p-2 border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl transition cursor-pointer"
                 title="Segarkan Rekap"
               >
                 <RefreshCw size={15} className={isLoadingRekap ? "animate-spin text-primary" : ""} />
@@ -1509,10 +1661,36 @@ export default function PresensiGuru() {
 
               <button
                 type="button"
-                onClick={handleExportCSV}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-xs transition flex items-center gap-1.5"
+                onClick={() => {
+                  if (rekapPeriode === 'harian') {
+                    exportPresensiGuruExcel({
+                      tanggal,
+                      pegawaiList: filteredPegawai,
+                      presensiMap,
+                      stats,
+                    });
+                  } else if (rekapPeriode === 'bulanan') {
+                    const label = `${NAMA_BULAN[rekapBulan - 1]} ${rekapTahun}`;
+                    exportPresensiGuruPeriodeExcel({
+                      periodeLabel: `Bulan ${label}`,
+                      fileSuffix: `Bulanan_${NAMA_BULAN[rekapBulan - 1]}_${rekapTahun}`,
+                      pegawaiList: filteredPegawai,
+                      summaryMap: rekapSummaryMap,
+                    });
+                  } else {
+                    exportPresensiGuruPeriodeExcel({
+                      periodeLabel: `Semester ${rekapSemester} TP ${rekapTahunPelajaran}`,
+                      fileSuffix: `Semester_${rekapSemester}_${rekapTahunPelajaran.replace('/', '-')}`,
+                      pegawaiList: filteredPegawai,
+                      summaryMap: rekapSummaryMap,
+                    });
+                  }
+                }}
+                disabled={isLoadingRekap || filteredPegawai.length === 0}
+                className="bg-primary hover:bg-indigo-900 disabled:opacity-50 text-white px-4 py-2.5 rounded-[10px] text-[13px] leading-none font-bold shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <Download size={15} /> Export CSV
+                <Download size={15} />
+                <span>Ekspor Excel</span>
               </button>
             </div>
           </div>
@@ -1546,31 +1724,82 @@ export default function PresensiGuru() {
             </div>
           </div>
 
-          {/* Table Pegawai */}
-          <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-gray-50 text-gray-600 font-bold border-b border-gray-200 uppercase tracking-wider">
+          {/* Table Pegawai (Standar Pola 1: overflow-clip langsung + .sticky-page-thead) */}
+          {rekapPeriode !== 'harian' ? (
+            <div className="bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-clip">
+              <table className="w-full text-left text-xs border-separate border-spacing-0">
+                <thead className="sticky-page-thead bg-primary text-white font-bold uppercase tracking-wider">
                   <tr>
-                    <th className="px-5 py-3.5">No</th>
-                    <th className="px-5 py-3.5">Nama Guru / Pegawai</th>
-                    <th className="px-5 py-3.5">Status</th>
-                    <th className="px-5 py-3.5">Jam Datang</th>
-                    <th className="px-5 py-3.5">Jam Pulang</th>
-                    <th className="px-5 py-3.5">Honor Hadir</th>
-                    <th className="px-5 py-3.5">Keterangan</th>
-                    <th className="px-5 py-3.5 text-center">Aksi Operator</th>
+                    <th className="px-4 py-3 text-center border-b border-indigo-900/40 w-12">No</th>
+                    <th className="px-4 py-3 border-b border-indigo-900/40">Nama Guru / Pegawai</th>
+                    <th className="px-4 py-3 text-center border-b border-indigo-900/40">Hadir</th>
+                    <th className="px-4 py-3 text-center border-b border-indigo-900/40">Sakit</th>
+                    <th className="px-4 py-3 text-center border-b border-indigo-900/40">Izin</th>
+                    <th className="px-4 py-3 text-center border-b border-indigo-900/40">Alpa</th>
+                    <th className="px-4 py-3 text-right border-b border-indigo-900/40">Total Honor Hadir</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {isLoadingRekap ? (
+                    [1, 2, 3, 4, 5].map((n) => (
+                      <tr key={`skel-per-${n}`}>
+                        <td colSpan="7" className="p-2.5 border-b border-gray-100">
+                          <div className="h-9 rounded-xl bg-gray-200 animate-pulse" />
+                        </td>
+                      </tr>
+                    ))
+                  ) : filteredPegawai.length === 0 ? (
                     <tr>
-                      <td colSpan="8" className="px-5 py-12 text-center text-gray-400 font-medium">
-                        <RefreshCw size={20} className="animate-spin text-primary mx-auto mb-2" />
-                        Memuat data rekap presensi...
+                      <td colSpan="7" className="px-5 py-8 text-center text-gray-400">
+                        Tidak ada data pegawai yang sesuai.
                       </td>
                     </tr>
-                  ) : filteredPegawai.length === 0 ? (
+                  ) : (
+                    filteredPegawai.map((peg, idx) => {
+                      const agg = rekapSummaryMap[peg.id] || { hadir: 0, sakit: 0, izin: 0, alpa: 0, totalHonor: 0 };
+                      return (
+                        <tr key={peg.id} className="hover:bg-gray-50 transition">
+                          <td className="px-4 py-3 text-center text-gray-500 font-semibold">{idx + 1}</td>
+                          <td className="px-4 py-3 font-bold text-gray-900">{peg.nama}</td>
+                          <td className="px-4 py-3 text-center font-bold text-emerald-700 tabular-nums">{agg.hadir}</td>
+                          <td className="px-4 py-3 text-center font-bold text-amber-700 tabular-nums">{agg.sakit}</td>
+                          <td className="px-4 py-3 text-center font-bold text-primary tabular-nums">{agg.izin}</td>
+                          <td className="px-4 py-3 text-center font-bold text-rose-700 tabular-nums">{agg.alpa}</td>
+                          <td className="px-4 py-3 text-right font-bold text-emerald-700 tabular-nums">
+                            Rp {Number(agg.totalHonor || 0).toLocaleString('id-ID')}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+          <div className="bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-clip">
+            <table className="w-full text-left text-xs border-separate border-spacing-0">
+              <thead className="sticky-page-thead bg-primary text-white font-bold uppercase tracking-wider">
+                <tr>
+                  <th className="px-4 py-3 text-center border-b border-indigo-900/40 w-12">No</th>
+                  <th className="px-4 py-3 border-b border-indigo-900/40">Nama Guru / Pegawai</th>
+                  <th className="px-4 py-3 text-center border-b border-indigo-900/40">Status</th>
+                  <th className="px-4 py-3 text-center border-b border-indigo-900/40">Jam Datang</th>
+                  <th className="px-4 py-3 text-center border-b border-indigo-900/40">Jam Pulang</th>
+                  <th className="px-4 py-3 text-right border-b border-indigo-900/40">Honor Hadir</th>
+                  <th className="px-4 py-3 border-b border-indigo-900/40">Keterangan</th>
+                  <th className="px-4 py-3 text-center border-b border-indigo-900/40">Aksi Operator</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {isLoadingRekap ? (
+                  [1, 2, 3, 4, 5].map((n) => (
+                    <tr key={`skel-pres-${n}`}>
+                      <td colSpan="8" className="p-2.5 border-b border-gray-100">
+                        <div className="h-9 rounded-xl bg-gray-200 animate-pulse" />
+                      </td>
+                    </tr>
+                  ))
+                ) : filteredPegawai.length === 0 ? (
                     <tr>
                       <td colSpan="8" className="px-5 py-8 text-center text-gray-400">
                         Tidak ada data pegawai yang sesuai.
@@ -1642,8 +1871,8 @@ export default function PresensiGuru() {
                   )}
                 </tbody>
               </table>
-            </div>
           </div>
+          )}
         </div>
       )}
 

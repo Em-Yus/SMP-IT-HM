@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 import { Briefcase, Plus, RefreshCw, Trash2, Edit, Save, X, ShieldCheck, Filter, Award, Users } from 'lucide-react';
 import { menusConfig } from '../utils/menuConfig';
 import Swal from 'sweetalert2';
 import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function DataJabatan() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [dataJabatan, setDataJabatan] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [sortBy, setSortBy] = useState('nama_jabatan');
@@ -279,71 +281,101 @@ export default function DataJabatan() {
   });
 
   return (
-    <div>
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-primary flex items-center gap-2">
-            <Briefcase className="text-primary" /> Master Data Jabatan
-          </h2>
-          <p className="text-gray-500 text-sm mt-1">Kelola daftar jabatan yang tersedia untuk pegawai sekolah.</p>
-        </div>
-        <div className="flex gap-2 items-center">
-          <div className="flex items-center gap-2 bg-white border border-gray-300 rounded-lg px-3 py-2 shadow-sm text-sm">
-            <Filter size={16} className="text-gray-500" />
-            <select 
-              value={sortBy} 
-              onChange={(e) => setSortBy(e.target.value)}
-              className="bg-transparent focus:outline-none text-gray-700 cursor-pointer"
-            >
-              <option value="nama_jabatan">Nama Jabatan</option>
-              <option value="kelompok_jabatan">Kelompok Jabatan</option>
-              <option value="modify">Terbaru (Modify)</option>
-            </select>
+    <div className="min-h-screen pb-16 space-y-[26px]">
+      {/* Sticky Page Header (Standar SMP IT HM 4B + Golden Ratio) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200"
+      >
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Briefcase size={20} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] font-bold text-primary tracking-[-0.015em] truncate">
+                Master Data Jabatan
+              </h1>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-0.5 truncate">
+                Kelola daftar jabatan, kelompok jabatan, dan standar tunjangan pegawai sekolah.
+              </p>
+            </div>
           </div>
-          <button 
-            onClick={() => setIsPanitiaModalOpen(true)} 
-            className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg font-semibold shadow-sm transition flex items-center gap-2 text-sm"
-          >
-            <Award size={16} /> Struktur Panitia Ujian
-            {currentPanitia && (
-              <span className="bg-amber-800 text-[10px] px-1.5 py-0.5 rounded-full uppercase tracking-wider">Aktif</span>
-            )}
-          </button>
-          <button onClick={handleAdd} className="bg-primary hover:bg-blue-900 text-white px-4 py-2 rounded-lg font-semibold shadow-sm transition flex items-center gap-2 text-sm">
-            <Plus size={16} /> Tambah Jabatan
-          </button>
-          <button onClick={fetchData} className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-semibold shadow-sm hover:bg-gray-50 transition flex items-center gap-2 text-sm">
-            <RefreshCw size={16} className={isLoading ? "animate-spin" : ""} /> Refresh
-          </button>
-        </div>
-      </div>
 
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse whitespace-nowrap">
-            <thead className="bg-gray-50 text-gray-600 uppercase text-xs font-bold border-b border-gray-100">
+          {/* Action Hierarchy: Maksimal 1 Primary CTA Solid (Tambah Jabatan) */}
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 bg-gray-50 border border-gray-200 rounded-[10px] px-3.5 py-2.5 text-[13px]">
+              <Filter size={15} className="text-gray-500" />
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="bg-transparent focus:outline-none text-gray-700 font-semibold cursor-pointer"
+              >
+                <option value="nama_jabatan">Nama Jabatan</option>
+                <option value="kelompok_jabatan">Kelompok Jabatan</option>
+                <option value="modify">Terbaru (Modify)</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsPanitiaModalOpen(true)}
+              className="inline-flex items-center gap-1.5 bg-primaryContainer hover:bg-indigo-100 text-primary border border-indigo-200 px-4 py-2.5 rounded-[10px] font-semibold transition text-[13px] leading-none cursor-pointer"
+            >
+              <Award size={15} />
+              <span>Struktur Panitia Ujian</span>
+              {currentPanitia && (
+                <span className="bg-primary text-white text-[10px] px-1.5 py-0.5 rounded-full uppercase tracking-wider">Aktif</span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={fetchData}
+              disabled={isLoading}
+              className="inline-flex items-center gap-1.5 bg-white border border-gray-200 text-gray-700 px-4 py-2.5 rounded-[10px] font-semibold hover:bg-gray-50 transition text-[13px] leading-none cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw size={15} className={isLoading ? 'animate-spin' : ''} />
+              <span>Muat Ulang</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleAdd}
+              className="inline-flex items-center gap-1.5 bg-primary hover:bg-indigo-900 text-white px-4 py-2.5 rounded-[10px] font-bold shadow-xs transition text-[13px] leading-none cursor-pointer"
+            >
+              <Plus size={15} />
+              <span>Tambah Jabatan</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Tabel Data Jabatan (Standar Pola 1: overflow-clip langsung + .sticky-page-thead) */}
+      <div className="bg-white rounded-[16px] shadow-sm border border-gray-200 overflow-clip">
+        <table className="w-full text-left border-separate border-spacing-0 text-xs">
+          <thead className="sticky-page-thead bg-primary text-white uppercase font-bold tracking-wider">
+            <tr>
+              <th className="px-5 py-3 border-b border-indigo-900/40">Nama Jabatan</th>
+              <th className="px-5 py-3 border-b border-indigo-900/40">Kelompok</th>
+              <th className="px-5 py-3 border-b border-indigo-900/40 text-right">Tunjangan / Honor</th>
+              <th className="px-5 py-3 border-b border-indigo-900/40">Deskripsi</th>
+              <th className="px-5 py-3 border-b border-indigo-900/40 text-center">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100 text-sm">
+            {isLoading ? (
+              [1, 2, 3, 4, 5].map((n) => (
+                <tr key={`skel-jab-${n}`}>
+                  <td colSpan="5" className="p-2.5 border-b border-gray-100">
+                    <div className="h-9 rounded-xl bg-gray-200 animate-pulse" />
+                  </td>
+                </tr>
+              ))
+            ) : dataJabatan.length === 0 ? (
               <tr>
-                <th className="px-6 py-4">Nama Jabatan</th>
-                <th className="px-6 py-4">Kelompok</th>
-                <th className="px-6 py-4">Tunjangan / Honor</th>
-                <th className="px-6 py-4">Deskripsi</th>
-                <th className="px-6 py-4 text-center">Aksi</th>
+                <td colSpan="5" className="px-6 py-10 text-center text-gray-400">
+                  Tidak ada data jabatan.
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 text-sm">
-              {isLoading ? (
-                <tr>
-                  <td colSpan="3" className="px-6 py-10 text-center text-gray-400">
-                    Memuat data...
-                  </td>
-                </tr>
-              ) : dataJabatan.length === 0 ? (
-                <tr>
-                  <td colSpan="3" className="px-6 py-10 text-center text-gray-400">
-                    Tidak ada data jabatan.
-                  </td>
-                </tr>
-              ) : (
+            ) : (
                 sortedData.map((item, idx) => (
                   <tr key={idx} className="hover:bg-gray-50 transition">
                     <td className="px-6 py-4 font-semibold text-gray-800">{item.nama_jabatan}</td>
@@ -377,7 +409,6 @@ export default function DataJabatan() {
               )}
             </tbody>
           </table>
-        </div>
       </div>
 
       {isModalOpen && (

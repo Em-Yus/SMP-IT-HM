@@ -708,7 +708,7 @@ export default function Ekstrakurikuler() {
 
       <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content} keyboardShouldPersistTaps="handled">
         {isLoading ? (
-          <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
+          <ActivityIndicator size="large" color="#1E257F" style={{ marginTop: 40 }} />
         ) : dataEkskul.length === 0 ? (
           <Text style={styles.emptyText}>Tidak ada ekstrakurikuler pada TA ini.</Text>
         ) : (
@@ -716,7 +716,7 @@ export default function Ekstrakurikuler() {
             <View key={item.id} style={styles.card}>
               <View style={styles.cardHeader}>
                 <View style={styles.iconCircle}>
-                  <Tent size={20} color="#2a2c87" />
+                  <Tent size={20} color="#1E257F" />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.ekskulName}>{item.nama_ekskul}</Text>
@@ -880,7 +880,7 @@ export default function Ekstrakurikuler() {
 
             <ScrollView style={styles.modalBodyFull} keyboardShouldPersistTaps="handled">
               {loadingAnggota ? (
-                <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
+                <ActivityIndicator size="large" color="#1E257F" style={{ marginTop: 40 }} />
               ) : filteredSiswa.length === 0 ? (
                 <Text style={styles.emptyText}>Tidak ada siswa ditemukan.</Text>
               ) : (
@@ -980,7 +980,7 @@ export default function Ekstrakurikuler() {
             <View style={styles.exportHeaderBar}>
               <TouchableOpacity style={styles.toggleAllBtn} onPress={toggleAllExportCols}>
                 {selectedExportCols.length === EXPORT_COLUMNS.length ? (
-                  <CheckSquare size={18} color="#2a2c87" />
+                  <CheckSquare size={18} color="#1E257F" />
                 ) : (
                   <Square size={18} color="#6b7280" />
                 )}
@@ -1008,7 +1008,7 @@ export default function Ekstrakurikuler() {
                       onPress={() => toggleExportCol(col.id)}
                     >
                       {isChecked ? (
-                        <CheckSquare size={16} color={isHighlight ? '#059669' : '#2a2c87'} />
+                        <CheckSquare size={16} color={isHighlight ? '#059669' : '#1E257F'} />
                       ) : (
                         <Square size={16} color="#9ca3af" />
                       )}
@@ -1062,7 +1062,7 @@ export default function Ekstrakurikuler() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f3f4f6' },
-  header: { backgroundColor: '#2a2c87', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
+  header: { backgroundColor: '#1E257F', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
   headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
   backBtn: { marginRight: 16 },
   headerTitle: { fontSize: 22, fontWeight: 'bold', color: '#fff' },
@@ -1072,7 +1072,7 @@ const styles = StyleSheet.create({
   filterRow: { flexDirection: 'row', gap: 12, marginBottom: 12 },
   pickerWrapper: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, height: 48, justifyContent: 'center' },
   picker: { height: 48 },
-  btnAdd: { backgroundColor: '#2a2c87', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, borderRadius: 12, gap: 8 },
+  btnAdd: { backgroundColor: '#1E257F', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, borderRadius: 12, gap: 8 },
   btnAddText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
 
   content: { flex: 1, padding: 16 },
@@ -1110,7 +1110,7 @@ const styles = StyleSheet.create({
   labelModal: { fontSize: 12, fontWeight: 'bold', color: '#6b7280', marginBottom: 8 },
   inputModal: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, padding: 14, fontSize: 14 },
   modalFooter: { padding: 20, borderTopWidth: 1, borderTopColor: '#f3f4f6', backgroundColor: '#fff' },
-  btnSaveModal: { backgroundColor: '#2a2c87', paddingVertical: 16, borderRadius: 12, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
+  btnSaveModal: { backgroundColor: '#1E257F', paddingVertical: 16, borderRadius: 12, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
   btnSaveModalText: { color: '#fff', fontSize: 16, fontWeight: 'bold' },
 
   // Modal Full Anggota
@@ -1122,7 +1122,7 @@ const styles = StyleSheet.create({
 
   tabSectionAnggota: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 10, backgroundColor: '#fff', gap: 8, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
   tabBtn: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 8, backgroundColor: '#f3f4f6', flexDirection: 'row', alignItems: 'center', gap: 4 },
-  tabBtnActive: { backgroundColor: '#2a2c87' },
+  tabBtnActive: { backgroundColor: '#1E257F' },
   tabBtnActiveGreen: { backgroundColor: '#10b981' },
   tabBtnText: { fontSize: 12, color: '#4b5563', fontWeight: '600' },
   tabBtnTextActive: { color: '#fff', fontWeight: 'bold' },
@@ -1148,7 +1148,7 @@ const styles = StyleSheet.create({
   // Modal Cetak & Ekspor
   exportHeaderBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#f9fafb', borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
   toggleAllBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  toggleAllText: { fontSize: 13, fontWeight: 'bold', color: '#2a2c87' },
+  toggleAllText: { fontSize: 13, fontWeight: 'bold', color: '#1E257F' },
   colCountText: { fontSize: 12, color: '#6b7280' },
   colGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingBottom: 20 },
   colChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#f9fafb' },

@@ -4,11 +4,13 @@ import {
   Building2, Save, RefreshCw, ShieldCheck, Landmark, UploadCloud, 
   Eye, Trash2, Download, ExternalLink, FileText, FileCheck, 
   AlertCircle, MapPin, Phone, Mail, Globe, Plus, X, Image as ImageIcon, 
-  CheckCircle2, File, Sparkles, KeyRound, EyeOff
+  CheckCircle2, File, Sparkles, KeyRound, EyeOff, Loader2
 } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
 export default function DataLembaga() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [currentTab, setCurrentTab] = useState('identitas'); // 'identitas' | 'legalitas_lembaga' | 'legalitas_yayasan'
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -471,94 +473,106 @@ export default function DataLembaga() {
   };
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-16">
-      {/* Top Header & Action */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-primary flex items-center gap-2.5">
-            <Building2 className="text-primary" /> Identitas & Legalitas Lembaga
-          </h2>
-          <p className="text-gray-500 text-sm mt-1">
-            Kelola profil lengkap sekolah, perizinan institusi, dan legalitas badan yayasan penyelenggara.
-          </p>
-        </div>
+    <div className="space-y-[26px] pb-16">
+      {/* Sticky Page Header */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Building2 size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight">
+                Identitas &amp; Legalitas Lembaga
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+                Kelola profil lengkap sekolah, perizinan institusi, dan legalitas badan yayasan penyelenggara.
+              </p>
+            </div>
+          </div>
 
-        {/* Tab Switcher - Styled exactly like Presensi Siswa */}
-        <div className="flex flex-wrap bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={fetchData}
+              disabled={isLoading || isSaving}
+              className="bg-white border border-gray-200 text-gray-700 px-4 py-2.5 rounded-[10px] font-bold hover:bg-gray-50 transition flex items-center gap-1.5 text-xs disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} />
+              <span>Segarkan</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={isSaving || isLoading}
+              className="bg-primary hover:bg-primary/90 text-white px-4 py-2.5 rounded-[10px] font-bold shadow-sm transition flex items-center gap-1.5 text-xs disabled:opacity-50"
+            >
+              {isSaving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+              <span>{isSaving ? 'Menyimpan...' : 'Simpan Perubahan'}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Tab Switcher Card */}
+      <div className="bg-white p-[16px] rounded-2xl shadow-sm border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-[16px]">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setCurrentTab('identitas')}
-            className={`px-4 md:px-5 py-2.5 text-sm font-bold flex items-center gap-2 transition-colors ${
-              currentTab === 'identitas' ? 'bg-primary text-white' : 'text-gray-600 hover:bg-gray-50'
+            className={`px-4 py-2.5 rounded-[10px] text-xs font-bold flex items-center gap-1.5 transition-colors ${
+              currentTab === 'identitas'
+                ? 'bg-primary text-white shadow-sm'
+                : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'
             }`}
           >
-            <Building2 size={16} /> Identitas Sekolah
+            <Building2 size={14} /> Identitas Sekolah
           </button>
           <button
             type="button"
             onClick={() => setCurrentTab('legalitas_lembaga')}
-            className={`px-4 md:px-5 py-2.5 text-sm font-bold flex items-center gap-2 transition-colors border-l border-gray-100 ${
-              currentTab === 'legalitas_lembaga' ? 'bg-primary text-white' : 'text-gray-600 hover:bg-gray-50'
+            className={`px-4 py-2.5 rounded-[10px] text-xs font-bold flex items-center gap-1.5 transition-colors ${
+              currentTab === 'legalitas_lembaga'
+                ? 'bg-primary text-white shadow-sm'
+                : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'
             }`}
           >
-            <ShieldCheck size={16} /> Legalitas Lembaga
+            <ShieldCheck size={14} /> Legalitas Lembaga
           </button>
           <button
             type="button"
             onClick={() => setCurrentTab('legalitas_yayasan')}
-            className={`px-4 md:px-5 py-2.5 text-sm font-bold flex items-center gap-2 transition-colors border-l border-gray-100 ${
-              currentTab === 'legalitas_yayasan' ? 'bg-primary text-white' : 'text-gray-600 hover:bg-gray-50'
+            className={`px-4 py-2.5 rounded-[10px] text-xs font-bold flex items-center gap-1.5 transition-colors ${
+              currentTab === 'legalitas_yayasan'
+                ? 'bg-primary text-white shadow-sm'
+                : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'
             }`}
           >
-            <Landmark size={16} /> Legalitas Yayasan
+            <Landmark size={14} /> Legalitas Yayasan
           </button>
-        </div>
-      </div>
-
-      {/* Floating / Sticky Save Bar Header */}
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-primary font-black">
-            {currentTab === 'identitas' ? '1' : currentTab === 'legalitas_lembaga' ? '2' : '3'}
-          </div>
-          <div>
-            <h4 className="text-sm font-black text-gray-800">
-              {currentTab === 'identitas' && 'Tab 1: Profil Pokok, Kontak & Alamat Sekolah'}
-              {currentTab === 'legalitas_lembaga' && 'Tab 2: Dokumen Legalitas & Perizinan Sekolah'}
-              {currentTab === 'legalitas_yayasan' && 'Tab 3: Akta & Dokumen Legalitas Yayasan'}
-            </h4>
-            <p className="text-xs text-gray-400">
-              Perubahan pada tab ini disimpan secara menyeluruh ke basis data.
-            </p>
-          </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <button 
-            type="button"
-            onClick={fetchData} 
-            disabled={isLoading}
-            className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-xl font-semibold shadow-xs hover:bg-gray-50 transition flex items-center gap-2 text-sm disabled:opacity-50"
-          >
-            <RefreshCw size={15} className={isLoading ? "animate-spin text-primary" : ""} /> 
-            <span>Segarkan</span>
-          </button>
-          <button 
-            type="button"
-            onClick={handleSave}
-            disabled={isSaving || isLoading}
-            className="bg-primary hover:bg-blue-900 text-white px-6 py-2 rounded-xl font-bold shadow-sm transition flex items-center gap-2 text-sm disabled:opacity-50"
-          >
-            {isSaving ? <RefreshCw size={16} className="animate-spin" /> : <Save size={16} />}
-            <span>{isSaving ? 'Menyimpan...' : 'Simpan Semua Perubahan'}</span>
-          </button>
-        </div>
+        <span className="text-xs text-gray-500 font-medium">
+          {currentTab === 'identitas' && 'Profil Pokok, Kontak & Alamat Sekolah'}
+          {currentTab === 'legalitas_lembaga' && 'Dokumen Legalitas & Perizinan Sekolah'}
+          {currentTab === 'legalitas_yayasan' && 'Akta & Dokumen Legalitas Yayasan'}
+        </span>
       </div>
 
       {isLoading ? (
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-16 text-center text-gray-400 flex flex-col items-center justify-center gap-3">
-          <RefreshCw size={32} className="animate-spin text-primary" />
-          <p className="text-sm font-bold text-gray-600">Memuat Data Lembaga...</p>
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-[26px] space-y-4">
+          <div className="h-5 w-48 bg-gray-200 rounded animate-pulse" />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="space-y-2">
+                <div className="h-3 w-28 bg-gray-200 rounded animate-pulse" />
+                <div className="h-10 w-full bg-gray-200 rounded-xl animate-pulse" />
+              </div>
+            ))}
+          </div>
         </div>
       ) : (
         <div>

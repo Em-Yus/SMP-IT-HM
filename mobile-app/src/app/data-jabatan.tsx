@@ -60,7 +60,6 @@ export const menusConfig = [
       { to: "/prestasi", label: "Prestasi Siswa" },
       { to: "/ekstrakurikuler", label: "Ekstrakurikuler" },
       { to: "/kokurikuler", label: "Kokurikuler" },
-      { to: "/admin/pendaftaran-spmb", label: "Pendaftaran SPMB" },
       { to: "/verifikasi-ppdb", label: "Verifikasi PPDB" }
     ]
   },

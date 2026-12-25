@@ -247,6 +247,8 @@ export default function PresensiSiswa() {
   });
   const [selectedViolator, setSelectedViolator] = useState(null);
   const [suratPeringatanModal, setSuratPeringatanModal] = useState(null);
+  const [dataGuruBk, setDataGuruBk] = useState({ nama: '', nipLabel: '' });
+  const [waliKelasMap, setWaliKelasMap] = useState({});
   const [isSendingWa, setIsSendingWa] = useState(false);
 
   const [dataLembaga, setDataLembaga] = useState({
@@ -374,6 +376,78 @@ export default function PresensiSiswa() {
           niy: '',
           nipLabel: hasNip ? `NIP. ${lemb.nip_kepsek}` : '',
         });
+      }
+
+      // Ambil Guru BK & Wali Kelas otomatis dari jabatan_guru & data_kelas
+      try {
+        const formatNipLabel = (g) => {
+          if (!g) return '';
+          if (g.nip && g.nip !== '-') return `NIP. ${g.nip}`;
+          if (g.niy && g.niy !== '-') return `NIY. ${g.niy}`;
+          if (g.nuptk && g.nuptk !== '-') return `NUPTK. ${g.nuptk}`;
+          return '';
+        };
+
+        const [{ data: allJabatan }, { data: allKelas }] = await Promise.all([
+          supabase
+            .from('jabatan_guru')
+            .select('guru_id, jabatan_utama, jabatan_lain_1, jabatan_lain_2, jabatan_lain_3, data_guru(id, nama, nip, niy, nuptk, tanggal_keluar)'),
+          supabase.from('data_kelas').select('nama_kelas, wali_kelas_nama, wali_kelas_id'),
+        ]);
+
+        const activeJabatan = (allJabatan || []).filter((j) => j.data_guru && !j.data_guru.tanggal_keluar);
+
+        const bkRow = activeJabatan.find((j) => {
+          const roles = [j.jabatan_utama, j.jabatan_lain_1, j.jabatan_lain_2, j.jabatan_lain_3]
+            .filter(Boolean)
+            .map((r) => String(r).toLowerCase());
+          return roles.some((r) => r.includes('guru bk') || r.includes('bimbingan konseling') || /\bbk\b/.test(r));
+        });
+        if (bkRow?.data_guru) {
+          setDataGuruBk({
+            nama: bkRow.data_guru.nama || '',
+            nipLabel: formatNipLabel(bkRow.data_guru),
+          });
+        }
+
+        const guruById = {};
+        activeJabatan.forEach((j) => {
+          if (j.data_guru?.id) guruById[j.data_guru.id] = j.data_guru;
+        });
+
+        const nextWaliMap = {};
+        (allKelas || []).forEach((k) => {
+          if (!k.nama_kelas) return;
+          const matchedGuru = k.wali_kelas_id ? guruById[k.wali_kelas_id] : null;
+          if (k.wali_kelas_nama || matchedGuru?.nama) {
+            nextWaliMap[k.nama_kelas] = {
+              nama: k.wali_kelas_nama || matchedGuru?.nama || '',
+              nipLabel: formatNipLabel(matchedGuru),
+            };
+          }
+        });
+
+        activeJabatan.forEach((j) => {
+          const roles = [j.jabatan_utama, j.jabatan_lain_1, j.jabatan_lain_2, j.jabatan_lain_3]
+            .filter(Boolean)
+            .map((r) => String(r));
+          roles.forEach((r) => {
+            const match = r.match(/wali\s*kelas\s+(.+)/i);
+            if (match && match[1]) {
+              const kelasKey = match[1].trim();
+              if (!nextWaliMap[kelasKey]) {
+                nextWaliMap[kelasKey] = {
+                  nama: j.data_guru.nama || '',
+                  nipLabel: formatNipLabel(j.data_guru),
+                };
+              }
+            }
+          });
+        });
+
+        setWaliKelasMap(nextWaliMap);
+      } catch (e) {
+        console.warn('Gagal fetch Guru BK / Wali Kelas:', e);
       }
     } catch (err) {
       console.error('Error fetching data lembaga/kepsek:', err);
@@ -911,57 +985,27 @@ export default function PresensiSiswa() {
     peringatanSearch,
   ]);
 
-  const handleSendWaPeringatan = async (item) => {
-    if (!item.wa_ortu) {
+  const getValidWaNumber = (raw) => {
+    let digits = String(raw || '').replace(/\D/g, '');
+    if (digits.startsWith('0')) digits = '62' + digits.substring(1);
+    return digits.length >= 10 ? digits : '';
+  };
+
+  const handleSendWaPeringatan = (item) => {
+    const noWa = getValidWaNumber(item?.wa_ortu);
+    if (!noWa) {
       Swal.fire(
         'Informasi',
-        `Nomor WhatsApp orang tua ${item.nama} belum terdaftar di Data Siswa.`,
+        `Nomor WhatsApp orang tua ${item.nama} belum terdaftar atau tidak valid di Data Siswa.`,
         'info'
       );
       return;
     }
 
-    const confirm = await Swal.fire({
-      title: 'Kirim Peringatan WA?',
-      html: `Kirim notifikasi peringatan pelanggaran presensi ke orang tua <b>${item.nama}</b> (${item.wa_ortu})?`,
-      icon: 'question',
-      showCancelButton: true,
-      confirmButtonText: 'Kirim Sekarang',
-      cancelButtonText: 'Batal',
-      confirmButtonColor: '#1E257F',
-    });
-    if (!confirm.isConfirmed) return;
+    const namaSekolah = (dataLembaga.nama_lembaga || 'SMP IT HIDAYATUL MUBTADI-IEN').toUpperCase();
+    const pesan = `*SURAT PERINGATAN KEDISIPLINAN SISWA*\n*${namaSekolah}*\n\nYth. Bapak/Ibu Wali Murid dari:\nNama: *${item.nama}*\nKelas: *${item.kelas}*\n\nDengan ini kami memberitahukan bahwa ananda telah tercatat melanggar kedisiplinan presensi sekolah sebanyak *${item.totalPelanggaran} kali*:\n- Terlambat: ${item.jmlTerlambat}x\n- Bolos: ${item.jmlBolos}x\n- Alfa: ${item.jmlAlfa}x\n\nKategori Peringatan: *${item.levelPeringatan}*\n\nMohon kerja sama Bapak/Ibu untuk membimbing dan mengingatkan ananda agar dapat hadir tertib dan tepat waktu di sekolah.\n\nTerima kasih.`;
 
-    setIsSendingWa(true);
-    try {
-      const uniqueId = Math.random().toString(36).substring(2, 8).toUpperCase();
-      const namaSekolah = (dataLembaga.nama_lembaga || 'SMP IT HIDAYATUL MUBTADI-IEN').toUpperCase();
-      const pesan = `*SURAT PERINGATAN KEDISIPLINAN SISWA*\n*${namaSekolah}*\n\nYth. Bapak/Ibu Wali Murid dari:\nNama: *${item.nama}*\nKelas: *${item.kelas}*\n\nDengan ini kami memberitahukan bahwa ananda telah tercatat melanggar kedisiplinan presensi sekolah sebanyak *${item.totalPelanggaran} kali*:\n- Terlambat: ${item.jmlTerlambat}x\n- Bolos: ${item.jmlBolos}x\n- Alfa: ${item.jmlAlfa}x\n\nKategori Peringatan: *${item.levelPeringatan}*\n\nMohon kerja sama Bapak/Ibu untuk membimbing dan mengingatkan ananda agar dapat hadir tertib dan tepat waktu di sekolah.\n\nTerima kasih.\n_Ref: ${uniqueId}_`;
-
-      const token = import.meta.env.VITE_FONNTE_TOKEN;
-      if (token) {
-        let noWa = (item.wa_ortu || '').toString().replace(/\D/g, '');
-        if (noWa.startsWith('0')) noWa = '62' + noWa.substring(1);
-        const data = new URLSearchParams();
-        data.append('target', noWa);
-        data.append('message', pesan);
-        await fetch('/api/fonnte/send', {
-          method: 'POST',
-          headers: { Authorization: token },
-          body: data,
-        });
-      }
-      Swal.fire(
-        'Terkirim!',
-        `Pesan peringatan berhasil dikirimkan ke orang tua ${item.nama}.`,
-        'success'
-      );
-    } catch (err) {
-      console.error(err);
-      Swal.fire('Error', 'Gagal mengirim pesan WhatsApp.', 'error');
-    } finally {
-      setIsSendingWa(false);
-    }
+    window.open(`https://wa.me/${noWa}?text=${encodeURIComponent(pesan)}`, '_blank', 'noopener,noreferrer');
   };
 
   const fetchSiswaData = async () => {
@@ -3022,19 +3066,14 @@ export default function PresensiSiswa() {
                                 <span>Surat</span>
                               </button>
 
-                              {item.wa_ortu && (
+                              {getValidWaNumber(item.wa_ortu) && (
                                 <button
                                   type="button"
                                   onClick={() => handleSendWaPeringatan(item)}
-                                  disabled={isSendingWa}
                                   aria-label={`Kirim peringatan WhatsApp ke orang tua ${item.nama}`}
-                                  className="inline-flex items-center gap-[4px] min-h-[38px] px-[10px] py-[6px] rounded-[10px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[13px] transition disabled:opacity-60"
+                                  className="inline-flex items-center gap-[4px] min-h-[38px] px-[10px] py-[6px] rounded-[10px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[13px] transition"
                                 >
-                                  {isSendingWa ? (
-                                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                                  ) : (
-                                    <Send size={14} aria-hidden="true" />
-                                  )}
+                                  <Send size={14} aria-hidden="true" />
                                   <span>WA</span>
                                 </button>
                               )}
@@ -3382,14 +3421,22 @@ export default function PresensiSiswa() {
                 <div>
                   <p className="text-gray-500 mb-16">Wali Kelas {suratPeringatanModal.kelas},</p>
                   <p className="font-bold border-t border-gray-300 pt-1 inline-block min-w-[120px]">
-                    ( ................................ )
+                    {waliKelasMap[suratPeringatanModal.kelas]?.nama || '( ................................ )'}
                   </p>
+                  {waliKelasMap[suratPeringatanModal.kelas]?.nipLabel ? (
+                    <p className="text-[11px] text-gray-600 mt-0.5">
+                      {waliKelasMap[suratPeringatanModal.kelas].nipLabel}
+                    </p>
+                  ) : null}
                 </div>
                 <div>
                   <p className="text-gray-500 mb-16">Guru BK,</p>
                   <p className="font-bold border-t border-gray-300 pt-1 inline-block min-w-[120px]">
-                    ( ................................ )
+                    {dataGuruBk.nama || '( ................................ )'}
                   </p>
+                  {dataGuruBk.nipLabel ? (
+                    <p className="text-[11px] text-gray-600 mt-0.5">{dataGuruBk.nipLabel}</p>
+                  ) : null}
                 </div>
                 <div>
                   <p className="text-gray-500 mb-16">Kepala Sekolah,</p>

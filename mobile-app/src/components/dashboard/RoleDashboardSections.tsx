@@ -1205,7 +1205,6 @@ export default function RoleDashboardSections({
             allowedPermissions={allowedPermissions}
             onNavigate={onNavigate}
             shortcuts={[
-              { label: 'Pendaftaran', to: '/admin/pendaftaran-spmb' },
               { label: 'Verifikasi', to: '/verifikasi-ppdb' },
             ]}
           >
@@ -1217,7 +1216,7 @@ export default function RoleDashboardSections({
                 bg="#eff6ff"
                 border="#bfdbfe"
                 textColor="#1d4ed8"
-                onPress={pressIfAllowed('/admin/pendaftaran-spmb')}
+                onPress={pressIfAllowed('/verifikasi-ppdb')}
               />
               <MetricBox
                 label="Menunggu"

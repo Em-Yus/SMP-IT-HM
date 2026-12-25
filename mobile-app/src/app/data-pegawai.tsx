@@ -506,7 +506,7 @@ export default function DataPegawai() {
       )}
 
       {/* FAB Add Button */}
-      <TouchableOpacity style={[styles.fab, { bottom: 128, backgroundColor: '#2a2c87' }]} onPress={() => setExportModalVisible(true)}>
+      <TouchableOpacity style={[styles.fab, { bottom: 128, backgroundColor: '#1E257F' }]} onPress={() => setExportModalVisible(true)}>
         <Save color="#fff" size={24} />
       </TouchableOpacity>
       <TouchableOpacity style={styles.fab} onPress={openAddForm}>
@@ -901,13 +901,13 @@ export default function DataPegawai() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f3f4f6' },
   header: {
-    backgroundColor: '#2a2c87', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 16,
+    backgroundColor: '#1E257F', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 16,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'
   },
   backButton: { padding: 8 },
   headerTitle: { color: '#fff', fontSize: 20, fontWeight: 'bold' },
   searchContainer: {
-    backgroundColor: '#2a2c87', paddingHorizontal: 16, paddingBottom: 20,
+    backgroundColor: '#1E257F', paddingHorizontal: 16, paddingBottom: 20,
     borderBottomLeftRadius: 24, borderBottomRightRadius: 24
   },
   searchBox: {
@@ -967,7 +967,7 @@ const styles = StyleSheet.create({
   inputLabel: { fontSize: 14, fontWeight: '600', color: '#4b5563', marginBottom: 6, marginTop: 12 },
   inputField: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, padding: 12, fontSize: 16, backgroundColor: '#f9fafb', color: '#1f2937' },
   pickerContainer: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, backgroundColor: '#f9fafb', overflow: 'hidden' },
-  saveButton: { backgroundColor: '#2a2c87', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 16, borderRadius: 12, marginTop: 32, marginBottom: 40 },
+  saveButton: { backgroundColor: '#1E257F', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 16, borderRadius: 12, marginTop: 32, marginBottom: 40 },
   saveButtonText: { color: '#fff', fontWeight: 'bold', fontSize: 16, marginLeft: 8 },
   kelasCard: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, marginBottom: 12, overflow: 'hidden' },
   kelasHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#e5e7eb' },

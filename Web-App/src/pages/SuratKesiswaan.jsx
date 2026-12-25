@@ -5,8 +5,10 @@ import Swal from 'sweetalert2';
 import { useLocation, useNavigate } from 'react-router-dom';
 import KopSurat from '../components/KopSurat';
 import { getSapaanPegawai } from '../utils/sapaanHelper';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
 export default function SuratKesiswaan() {
+  const stickyHeaderRef = useStickyPageHeader();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -285,7 +287,7 @@ export default function SuratKesiswaan() {
       showCancelButton: true,
       confirmButtonText: 'Ya, Luluskan!',
       cancelButtonText: 'Batal',
-      confirmButtonColor: '#2a2c87'
+      confirmButtonColor: '#1E257F'
     }).then(async (result) => {
       if (result.isConfirmed) {
         try {
@@ -619,85 +621,118 @@ export default function SuratKesiswaan() {
   // ==== TAMPILAN TABLE (ARCHIVE) ====
   if (!isCreating) {
     return (
-      <div>
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
-          <div>
-            <h2 className="text-2xl font-bold text-primary flex items-center gap-2">
-              <Mail className="text-primary" /> Surat Kesiswaan
-            </h2>
-            <p className="text-gray-500 text-sm mt-1">Surat Panggilan Orang Tua, Surat Peringatan, Mutasi, dll.</p>
-          </div>
-          <div className="flex gap-2">
-            <button
-              onClick={() => {
-                setEditingId(null);
-                setIsCreating(true);
-                generateNomorSurat(currentTab);
-              }}
-              className="bg-primary hover:bg-blue-900 text-white px-4 py-2 rounded-lg font-semibold shadow-sm transition flex items-center gap-2 text-sm"
-            >
-              <Plus size={16} /> Buat Surat
-            </button>
-            <button onClick={fetchTableData} className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-semibold shadow-sm hover:bg-gray-50 transition flex items-center gap-2 text-sm">
-              <RefreshCw size={16} className={isLoading ? "animate-spin" : ""} /> Refresh
-            </button>
-          </div>
-        </div>
+      <div className="space-y-[26px]">
+        {/* Sticky Page Header */}
+        <header
+          ref={stickyHeaderRef}
+          className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+        >
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-[16px]">
+            <div className="flex items-center gap-[10px] min-w-0">
+              <div className="w-10 h-10 rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                <Mail size={20} />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight">
+                  Surat Kesiswaan
+                </h2>
+                <p className="text-[13px] text-gray-500 mt-0.5">
+                  Kelola &amp; cetak surat penerimaan, mutasi/pindah, dan kelulusan siswa ({dataSurat.length} arsip).
+                </p>
+              </div>
+            </div>
 
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse whitespace-nowrap">
-              <thead className="bg-gray-50 text-gray-600 uppercase text-xs font-bold border-b border-gray-100">
+            <div className="flex flex-wrap items-center gap-[10px]">
+              <button
+                onClick={fetchTableData}
+                disabled={isLoading}
+                className="bg-white border border-gray-200 text-gray-700 px-[16px] py-[10px] rounded-[10px] font-bold hover:bg-gray-50 transition flex items-center gap-[6px] text-xs disabled:opacity-50"
+              >
+                <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} /> Refresh
+              </button>
+              <button
+                onClick={() => {
+                  setEditingId(null);
+                  setIsCreating(true);
+                  generateNomorSurat(currentTab);
+                }}
+                className="bg-primary hover:bg-primary/90 text-white px-[16px] py-[10px] rounded-[10px] font-bold shadow-sm transition flex items-center gap-[6px] text-xs"
+              >
+                <Plus size={15} /> Buat Surat
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Main Table (Pola 1 Sticky Header) */}
+        <div className="bg-white rounded-[16px] shadow-sm border border-gray-200 overflow-clip">
+          <table className="w-full border-separate border-spacing-0 text-xs">
+            <thead className="sticky-page-thead bg-primary text-white">
+              <tr>
+                <th className="px-[16px] py-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Nomor Surat</th>
+                <th className="px-[16px] py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">Tipe Surat</th>
+                <th className="px-[16px] py-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Nama Siswa</th>
+                <th className="px-[16px] py-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Tanggal</th>
+                <th className="px-[16px] py-3 text-center w-44 font-bold uppercase tracking-wider border-b border-indigo-900/40">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100 text-[13px]">
+              {isLoading ? (
+                Array.from({ length: 5 }).map((_, i) => (
+                  <tr key={i}>
+                    <td className="px-[16px] py-3.5"><div className="h-4 w-44 bg-gray-200 rounded animate-pulse" /></td>
+                    <td className="px-[16px] py-3.5 text-center"><div className="h-5 w-28 bg-gray-200 rounded-full animate-pulse mx-auto" /></td>
+                    <td className="px-[16px] py-3.5"><div className="h-4 w-40 bg-gray-200 rounded animate-pulse" /></td>
+                    <td className="px-[16px] py-3.5"><div className="h-4 w-24 bg-gray-200 rounded animate-pulse" /></td>
+                    <td className="px-[16px] py-3.5 text-center"><div className="h-7 w-32 bg-gray-200 rounded-[10px] animate-pulse mx-auto" /></td>
+                  </tr>
+                ))
+              ) : dataSurat.length === 0 ? (
                 <tr>
-                  <th className="px-6 py-4">Nomor Surat</th>
-                  <th className="px-6 py-4">Tipe Surat</th>
-                  <th className="px-6 py-4">Nama Siswa</th>
-                  <th className="px-6 py-4">Tanggal</th>
-                  <th className="px-6 py-4 text-center">Aksi</th>
+                  <td colSpan="5" className="px-6 py-12 text-center text-gray-500 font-medium">
+                    Belum ada arsip surat kesiswaan.
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 text-sm">
-                {isLoading ? (
-                  <tr>
-                    <td colSpan="5" className="px-6 py-10 text-center text-gray-400">
-                      Memuat data...
+              ) : (
+                dataSurat.map((item, idx) => (
+                  <tr key={item.id || idx} className="hover:bg-slate-50 transition-colors">
+                    <td className="px-[16px] py-3 font-bold text-gray-800 font-mono text-xs">{item.meta_data?.no_surat || '-'}</td>
+                    <td className="px-[16px] py-3 text-center">
+                      <span className={`inline-flex px-[10px] py-[4px] rounded-full text-[11px] font-bold border ${
+                        item.jenis_surat === 'KELULUSAN'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : item.jenis_surat === 'PINDAH'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : 'bg-primaryContainer text-primary border-indigo-200'
+                      }`}>
+                        {item.jenis_surat === 'PENERIMAAN' ? 'Surat Penerimaan' : item.jenis_surat === 'KELULUSAN' ? 'Surat Kelulusan' : 'Surat Pindah'}
+                      </span>
                     </td>
-                  </tr>
-                ) : dataSurat.length === 0 ? (
-                  <tr>
-                    <td colSpan="5" className="px-6 py-10 text-center text-gray-400">
-                      Belum ada arsip surat kesiswaan.
-                    </td>
-                  </tr>
-                ) : (
-                  dataSurat.map((item, idx) => (
-                    <tr key={idx} className="hover:bg-gray-50 transition">
-                      <td className="px-6 py-4 font-semibold text-gray-800">{item.meta_data?.no_surat || '-'}</td>
-                      <td className="px-6 py-4 font-bold text-primary">{item.jenis_surat === 'PENERIMAAN' ? 'Surat Penerimaan' : item.jenis_surat === 'KELULUSAN' ? 'Surat Kelulusan' : 'Surat Pindah'}</td>
-                      <td className="px-6 py-4 text-gray-600">{item.nama_siswa}</td>
-                      <td className="px-6 py-4 text-gray-600">{item.meta_data?.tgl_surat || '-'}</td>
-                      <td className="px-6 py-4 flex items-center justify-center gap-2">
-                        <button 
+                    <td className="px-[16px] py-3 text-gray-700 font-medium">{item.nama_siswa}</td>
+                    <td className="px-[16px] py-3 text-gray-600">{item.meta_data?.tgl_surat || '-'}</td>
+                    <td className="px-[16px] py-3 text-center">
+                      <div className="inline-flex items-center justify-center gap-[6px]">
+                        <button
                           onClick={() => handleEditCetak(item)}
-                          className="text-blue-500 hover:text-blue-700 bg-blue-50 px-3 py-1.5 rounded font-medium flex items-center gap-1"
+                          className="text-primary hover:text-white hover:bg-primary font-bold bg-primaryContainer px-[10px] py-[6px] rounded-[10px] transition inline-flex items-center gap-[4px] text-xs border border-indigo-200 hover:border-transparent"
                           title="Edit & Cetak"
                         >
-                          <Edit size={14} /> Edit
+                          <Edit size={13} /> Edit
                         </button>
-                        <button 
+                        <button
                           onClick={() => handleDelete(item.id)}
-                          className="text-red-500 hover:text-red-700 bg-red-50 px-3 py-1.5 rounded font-medium flex items-center gap-1"
+                          className="text-red-700 hover:text-white hover:bg-red-600 font-bold bg-red-50 px-[10px] py-[6px] rounded-[10px] transition inline-flex items-center gap-[4px] text-xs border border-red-200 hover:border-transparent"
                           title="Hapus"
                         >
-                          <Trash2 size={14} /> Hapus
+                          <Trash2 size={13} /> Hapus
                         </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
     );
@@ -705,60 +740,87 @@ export default function SuratKesiswaan() {
 
   // ==== TAMPILAN FORM (BUAT SURAT) ====
   return (
-    <div className="flex flex-col h-full">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4 print:hidden">
-        <div>
-          <button onClick={() => { setIsCreating(false); setEditingId(null); }} className="text-gray-500 hover:text-primary flex items-center gap-1 text-sm font-semibold mb-2">
-            <ArrowLeft size={16} /> Kembali ke Arsip
-          </button>
-          <h2 className="text-2xl font-bold text-primary flex items-center gap-2">
-            <FileSignature className="text-primary" /> {editingId ? 'Cetak Ulang Surat Kesiswaan' : 'Buat Surat Kesiswaan'}
-          </h2>
-          <p className="text-gray-500 text-sm mt-1">Cetak Surat Penerimaan dan Surat Pindah.</p>
-        </div>
-        <div className="flex items-center gap-2 md:gap-4 flex-wrap justify-end">
-          {currentTab === 'lulus' && !editingId ? (
-            <button onClick={prosesKelulusanMasal} className="bg-green-600 hover:bg-green-700 text-white px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all shadow-md">
-              <GraduationCap size={18} /> Proses Kelulusan Masal
+    <div className="space-y-[26px]">
+      {/* Sticky Page Header */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-[16px]">
+          <div className="flex items-center gap-[10px] min-w-0">
+            <button
+              onClick={() => { setIsCreating(false); setEditingId(null); }}
+              className="w-9 h-9 rounded-[10px] border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 flex items-center justify-center shrink-0 transition"
+              title="Kembali ke Arsip"
+            >
+              <ArrowLeft size={18} />
             </button>
-          ) : (
-            <>
-              <button onClick={simpanSaja} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all shadow-md">
-                <Save size={18} /> Simpan Saja
+            <div className="w-10 h-10 rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <FileSignature size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight">
+                {editingId ? 'Cetak Ulang Surat Kesiswaan' : 'Buat Surat Kesiswaan'}
+              </h2>
+              <p className="text-[13px] text-gray-500 mt-0.5">
+                Cetak Surat Penerimaan, Surat Pindah, dan Surat Kelulusan (SKL).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-[10px] flex-wrap justify-end">
+            {currentTab === 'lulus' && !editingId ? (
+              <button
+                onClick={prosesKelulusanMasal}
+                className="bg-primary hover:bg-primary/90 text-white px-[16px] py-[10px] rounded-[10px] text-xs font-bold flex items-center gap-[6px] transition shadow-sm"
+              >
+                <GraduationCap size={15} /> Proses Kelulusan Massal
               </button>
-              <button onClick={simpanDanCetak} className="bg-primary hover:bg-blue-900 text-white px-4 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all shadow-md">
-                <Printer size={18} /> {editingId ? 'Simpan & Cetak' : 'Simpan & Cetak'}
-              </button>
-            </>
-          )}
+            ) : (
+              <>
+                <button
+                  onClick={simpanSaja}
+                  className="bg-primaryContainer hover:bg-indigo-100 text-primary border border-indigo-200 px-[16px] py-[10px] rounded-[10px] text-xs font-bold flex items-center gap-[6px] transition"
+                >
+                  <Save size={14} /> Simpan Saja
+                </button>
+                <button
+                  onClick={simpanDanCetak}
+                  className="bg-primary hover:bg-primary/90 text-white px-[16px] py-[10px] rounded-[10px] text-xs font-bold flex items-center gap-[6px] transition shadow-sm"
+                >
+                  <Printer size={14} /> Simpan &amp; Cetak
+                </button>
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      </header>
 
       {/* Tabs */}
-      <div className="flex border-b border-gray-200 mb-6 print:hidden overflow-x-auto">
+      <div className="bg-white p-[16px] rounded-[16px] border border-gray-200 shadow-sm flex flex-wrap gap-[10px] print:hidden">
         <button
           onClick={() => handleTabSwitch('penerimaan')}
-          className={`py-3 px-6 text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap ${currentTab === 'penerimaan' ? 'border-primary text-primary' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+          className={`px-[16px] py-[10px] rounded-[10px] text-xs font-bold flex items-center gap-[6px] transition-colors ${currentTab === 'penerimaan' ? 'bg-primary text-white shadow-sm' : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'}`}
         >
-          <UserCheck size={18} /> Surat Penerimaan
+          <UserCheck size={14} /> Surat Penerimaan
         </button>
         <button
           onClick={() => handleTabSwitch('pindah')}
-          className={`py-3 px-6 text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap ${currentTab === 'pindah' ? 'border-primary text-primary' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+          className={`px-[16px] py-[10px] rounded-[10px] text-xs font-bold flex items-center gap-[6px] transition-colors ${currentTab === 'pindah' ? 'bg-primary text-white shadow-sm' : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'}`}
         >
-          <ArrowRightLeft size={18} /> Surat Pindah
+          <ArrowRightLeft size={14} /> Surat Pindah
         </button>
         <button
           onClick={() => handleTabSwitch('lulus')}
-          className={`py-3 px-6 text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap ${currentTab === 'lulus' ? 'border-primary text-primary' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+          className={`px-[16px] py-[10px] rounded-[10px] text-xs font-bold flex items-center gap-[6px] transition-colors ${currentTab === 'lulus' ? 'bg-primary text-white shadow-sm' : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'}`}
         >
-          <GraduationCap size={18} /> Surat Kelulusan (SKL)
+          <GraduationCap size={14} /> Surat Kelulusan (SKL)
         </button>
       </div>
 
-      <div className="flex flex-col lg:flex-row gap-8 flex-1 pb-10 overflow-hidden print:overflow-visible">
-        {/* Left Control Panel */}
-        <div className="w-full lg:w-1/3 flex flex-col gap-6 print:hidden overflow-y-auto pr-2">
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_1.618fr] gap-[26px] items-start pb-10 print:block">
+        {/* Left Control Panel (38.2%) */}
+        <div className="min-w-0 flex flex-col gap-[16px] print:hidden">
           {/* Data Siswa */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
             <h3 className="font-bold text-gray-700 mb-4 flex items-center gap-2">

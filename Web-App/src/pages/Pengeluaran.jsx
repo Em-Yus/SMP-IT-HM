@@ -20,6 +20,7 @@ import {
   Sparkles,
   AlertCircle,
 } from 'lucide-react';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
 const KATEGORI_OPTIONS = [
   'Operasional & Utilitas',
@@ -110,6 +111,7 @@ function getKategoriBadgeColor(kat) {
 }
 
 export default function Pengeluaran() {
+  const stickyHeaderRef = useStickyPageHeader();
   const today = new Date();
   const currentYear = today.getFullYear();
   const currentMonth = today.getMonth() + 1;
@@ -291,7 +293,13 @@ export default function Pengeluaran() {
             [j.jabatan_utama, j.jabatan_lain_1, j.jabatan_lain_2, j.jabatan_lain_3]
               .filter(Boolean)
               .map((r) => String(r).toLowerCase())
-              .some((r) => r.includes('bendahara') && !r.includes('panitia'))
+              .some((r) => r.includes('bendahara sekolah'))
+          ) ||
+          activeJab.find((j) =>
+            [j.jabatan_utama, j.jabatan_lain_1, j.jabatan_lain_2, j.jabatan_lain_3]
+              .filter(Boolean)
+              .map((r) => String(r).toLowerCase())
+              .some((r) => r.includes('bendahara') && !r.includes('bos') && !r.includes('panitia'))
           ) ||
           activeJab.find((j) =>
             [j.jabatan_utama, j.jabatan_lain_1, j.jabatan_lain_2, j.jabatan_lain_3]
@@ -598,53 +606,62 @@ export default function Pengeluaran() {
     dataLembaga?.alamat || 'Dusun Sukaseneng RT 025 RW 010 Desa Compreng Kec. Compreng Kab. Subang';
 
   return (
-    <div className="flex flex-col h-full bg-slate-50/60 text-gray-800 font-sans min-h-screen pb-12 print:bg-white print:p-0">
-      {/* HEADER & NON-PRINTABLE CONTENT */}
-      <div className="print:hidden space-y-5">
-        {/* Header Bar */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div>
-            <h2 className="text-2xl font-black text-primary flex items-center gap-2.5">
-              <div className="p-2 bg-rose-50 text-rose-600 rounded-xl">
-                <CreditCard size={22} />
-              </div>
-              <span>Pengeluaran Sekolah</span>
-            </h2>
-            <p className="text-gray-500 text-xs sm:text-sm mt-1">
-              Kelola seluruh pos belanja &amp; pengeluaran kas sekolah (Operasional, Honor, Sarana, Kegiatan, dll).
-            </p>
+    <div className="space-y-[26px] print:bg-white print:p-0">
+      {/* Sticky Page Header */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <CreditCard size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight">
+                Pengeluaran Sekolah
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+                Kelola seluruh pos belanja &amp; pengeluaran kas sekolah (Operasional, Honor, Sarana, Kegiatan, dll).
+              </p>
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {canCrud && (
-              <button
-                onClick={handleOpenAddModal}
-                className="bg-primary hover:bg-blue-900 text-white px-4 py-2 rounded-xl font-bold shadow-xs transition flex items-center gap-2 text-xs cursor-pointer"
-              >
-                <Plus size={16} /> Catat Pengeluaran
-              </button>
-            )}
+            <button
+              onClick={fetchData}
+              disabled={isLoading}
+              className="bg-white border border-gray-200 text-gray-700 px-3.5 py-2 rounded-xl font-bold shadow-xs hover:bg-gray-50 transition flex items-center gap-1.5 text-xs disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} /> Refresh
+            </button>
             <button
               onClick={handleExportExcel}
               disabled={isLoading || filteredPengeluaran.length === 0}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl font-bold shadow-xs transition flex items-center gap-1.5 text-xs cursor-pointer disabled:opacity-50"
+              className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-4 py-2.5 rounded-[10px] font-bold transition flex items-center gap-1.5 text-xs disabled:opacity-50"
             >
-              <Download size={15} /> Ekspor Excel
+              <Download size={14} /> Ekspor Excel
             </button>
             <button
               onClick={handlePrint}
               disabled={isLoading}
-              className="bg-slate-800 hover:bg-slate-900 text-white px-3.5 py-2 rounded-xl font-bold shadow-xs transition flex items-center gap-1.5 text-xs cursor-pointer disabled:opacity-50"
+              className="bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 px-4 py-2.5 rounded-[10px] font-bold transition flex items-center gap-1.5 text-xs disabled:opacity-50"
             >
-              <Printer size={15} /> Cetak Laporan
+              <Printer size={14} /> Cetak Laporan
             </button>
-            <button
-              onClick={fetchData}
-              className="bg-white border border-gray-200 text-gray-700 px-3 py-2 rounded-xl font-bold shadow-xs hover:bg-gray-50 transition flex items-center gap-1.5 text-xs cursor-pointer"
-            >
-              <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} /> Refresh
-            </button>
+            {canCrud && (
+              <button
+                onClick={handleOpenAddModal}
+                className="bg-primary hover:bg-primary/90 text-white px-4 py-2.5 rounded-[10px] font-bold shadow-sm transition flex items-center gap-1.5 text-xs"
+              >
+                <Plus size={15} /> Catat Pengeluaran
+              </button>
+            )}
           </div>
         </div>
+      </header>
+
+      {/* NON-PRINTABLE CONTENT */}
+      <div className="print:hidden space-y-5">
 
         {/* Peringatan jika tabel tb_pengeluaran belum dibuat di Supabase */}
         {tableNotExists && (
@@ -662,19 +679,19 @@ export default function Pengeluaran() {
           </div>
         )}
 
-        {/* 3 KPI Summary Cards */}
+        {/* 3 KPI Summary Cards (Seragam Putih Bersih) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-white p-4 rounded-2xl border border-rose-100 shadow-xs">
-            <div className="flex items-start justify-between">
+          <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
+            <div className="flex items-start justify-between gap-3">
               <div>
-                <span className="text-[11px] font-bold text-rose-700 uppercase tracking-wider block">
+                <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider block">
                   Total Pengeluaran
                 </span>
-                <span className="text-xl font-black text-rose-600 mt-1 block">
+                <span className="text-xl font-extrabold text-red-700 tabular-nums mt-1 block">
                   Rp {totalNominal.toLocaleString('id-ID')}
                 </span>
               </div>
-              <div className="w-10 h-10 bg-rose-50 text-rose-600 rounded-xl flex items-center justify-center">
+              <div className="w-10 h-10 bg-primary/10 text-primary rounded-xl flex items-center justify-center shrink-0">
                 <ArrowUpRight size={20} />
               </div>
             </div>
@@ -683,17 +700,17 @@ export default function Pengeluaran() {
             </p>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-blue-100 shadow-xs">
-            <div className="flex items-start justify-between">
+          <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
+            <div className="flex items-start justify-between gap-3">
               <div>
-                <span className="text-[11px] font-bold text-primary uppercase tracking-wider block">
+                <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider block">
                   Jumlah Transaksi
                 </span>
-                <span className="text-xl font-black text-primary mt-1 block">
+                <span className="text-xl font-extrabold text-primary tabular-nums mt-1 block">
                   {filteredPengeluaran.length} Transaksi
                 </span>
               </div>
-              <div className="w-10 h-10 bg-blue-50 text-primary rounded-xl flex items-center justify-center">
+              <div className="w-10 h-10 bg-primary/10 text-primary rounded-xl flex items-center justify-center shrink-0">
                 <Layers size={20} />
               </div>
             </div>
@@ -702,17 +719,17 @@ export default function Pengeluaran() {
             </p>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-amber-100 shadow-xs">
-            <div className="flex items-start justify-between">
+          <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
+            <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 pr-2">
-                <span className="text-[11px] font-bold text-amber-700 uppercase tracking-wider block">
+                <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider block">
                   Pos Pengeluaran Terbesar
                 </span>
-                <span className="text-lg font-black text-gray-900 mt-1 block truncate">
+                <span className="text-lg font-extrabold text-gray-900 mt-1 block truncate">
                   {topKategori ? topKategori[0] : '-'}
                 </span>
               </div>
-              <div className="w-10 h-10 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 bg-primary/10 text-primary rounded-xl flex items-center justify-center shrink-0">
                 <Award size={20} />
               </div>
             </div>
@@ -847,103 +864,105 @@ export default function Pengeluaran() {
           </div>
         </div>
 
-        {/* Tabel Riwayat Pengeluaran */}
-        <div className="bg-white rounded-2xl shadow-xs border border-gray-200 overflow-hidden">
-          {isLoading ? (
-            <div className="h-48 flex flex-col items-center justify-center gap-2 text-gray-400">
-              <RefreshCw size={28} className="animate-spin text-primary" />
-              <span className="text-xs font-semibold">Memuat data pengeluaran...</span>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-gray-50 text-gray-600 uppercase font-bold border-b border-gray-200">
-                  <tr>
-                    <th className="px-4 py-3 text-center w-12">No</th>
-                    <th className="px-4 py-3 w-32">Tanggal</th>
-                    <th className="px-4 py-3 w-48">Kategori Pos</th>
-                    <th className="px-4 py-3">Penerima &amp; Uraian</th>
-                    <th className="px-4 py-3 text-right w-40">Nominal</th>
-                    {canCrud && <th className="px-4 py-3 text-center w-24">Aksi</th>}
+        {/* Tabel Riwayat Pengeluaran (Pola 1 Sticky Header) */}
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-clip">
+          <table className="w-full border-separate border-spacing-0 text-xs">
+            <thead className="sticky-page-thead bg-primary text-white">
+              <tr>
+                <th className="px-3 py-3 text-center w-12 font-bold uppercase tracking-wider border-b border-indigo-900/40">No</th>
+                <th className="px-3 py-3 text-left w-32 font-bold uppercase tracking-wider border-b border-indigo-900/40">Tanggal</th>
+                <th className="px-3 py-3 text-left w-44 font-bold uppercase tracking-wider border-b border-indigo-900/40">Kategori Pos</th>
+                <th className="px-3 py-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Penerima &amp; Uraian</th>
+                <th className="px-3 py-3 text-right w-40 font-bold uppercase tracking-wider border-b border-indigo-900/40">Nominal</th>
+                {canCrud && <th className="px-3 py-3 text-center w-36 font-bold uppercase tracking-wider border-b border-indigo-900/40">Aksi</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {isLoading ? (
+                Array.from({ length: 5 }).map((_, i) => (
+                  <tr key={i}>
+                    <td className="px-3 py-3 text-center"><div className="h-4 w-5 bg-gray-200 rounded animate-pulse mx-auto" /></td>
+                    <td className="px-3 py-3"><div className="h-4 w-24 bg-gray-200 rounded animate-pulse" /></td>
+                    <td className="px-3 py-3"><div className="h-5 w-28 bg-gray-200 rounded-full animate-pulse" /></td>
+                    <td className="px-3 py-3"><div className="h-4 w-48 bg-gray-200 rounded animate-pulse" /></td>
+                    <td className="px-3 py-3"><div className="h-4 w-28 bg-gray-200 rounded animate-pulse ml-auto" /></td>
+                    {canCrud && <td className="px-3 py-3 text-center"><div className="h-7 w-28 bg-gray-200 rounded-lg animate-pulse mx-auto" /></td>}
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {filteredPengeluaran.length === 0 ? (
-                    <tr>
-                      <td colSpan={canCrud ? 6 : 5} className="px-6 py-12 text-center text-gray-400">
-                        <p className="font-bold text-gray-600 text-sm">Belum ada data pengeluaran</p>
-                        <p className="text-xs mt-1">
-                          Tidak ditemukan transaksi pada periode {resolvedPeriod.label}.
-                        </p>
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredPengeluaran.map((item, idx) => (
-                      <tr key={item.id} className="hover:bg-gray-50/80 transition">
-                        <td className="px-4 py-3 text-center font-bold text-gray-400">{idx + 1}</td>
-                        <td className="px-4 py-3 font-medium text-gray-700 whitespace-nowrap">
-                          {formatIdDate(item.tanggal, true)}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center px-2.5 py-1 rounded-lg border font-bold text-[11px] ${getKategoriBadgeColor(
-                              item.kategori
-                            )}`}
+                ))
+              ) : filteredPengeluaran.length === 0 ? (
+                <tr>
+                  <td colSpan={canCrud ? 6 : 5} className="px-6 py-12 text-center text-gray-500">
+                    <p className="font-bold text-gray-700 text-sm">Belum ada data pengeluaran</p>
+                    <p className="text-xs mt-1">
+                      Tidak ditemukan transaksi pada periode {resolvedPeriod.label}.
+                    </p>
+                  </td>
+                </tr>
+              ) : (
+                filteredPengeluaran.map((item, idx) => (
+                  <tr key={item.id} className="hover:bg-slate-50 transition-colors">
+                    <td className="px-3 py-3 text-center font-medium text-gray-500">{idx + 1}</td>
+                    <td className="px-3 py-3 font-medium text-gray-700 whitespace-nowrap">
+                      {formatIdDate(item.tanggal, true)}
+                    </td>
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      <span
+                        className={`inline-flex items-center px-2.5 py-1 rounded-full border font-bold text-[11px] ${getKategoriBadgeColor(
+                          item.kategori
+                        )}`}
+                      >
+                        {item.kategori}
+                      </span>
+                    </td>
+                    <td className="px-3 py-3 text-gray-700">
+                      {item.penerima && (
+                        <span className="font-bold text-gray-900 block text-xs">{item.penerima}</span>
+                      )}
+                      <span className="text-gray-600">
+                        {item.keterangan || <span className="text-gray-400 italic">-</span>}
+                      </span>
+                    </td>
+                    <td className="px-3 py-3 text-right font-extrabold text-red-700 whitespace-nowrap tabular-nums text-sm">
+                      - Rp {(Number(item.nominal) || 0).toLocaleString('id-ID')}
+                    </td>
+                    {canCrud && (
+                      <td className="px-3 py-3 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            onClick={() => handleOpenEditModal(item)}
+                            className="text-amber-800 hover:text-white hover:bg-amber-600 font-bold bg-amber-50 px-2.5 py-1.5 rounded-lg transition inline-flex items-center gap-1 text-xs border border-amber-200 hover:border-transparent"
+                            title="Edit Transaksi"
                           >
-                            {item.kategori}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-gray-700">
-                          {item.penerima && (
-                            <span className="font-bold text-gray-900 block text-xs">{item.penerima}</span>
-                          )}
-                          <span className="text-gray-600">
-                            {item.keterangan || <span className="text-gray-400 italic">-</span>}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-right font-black text-rose-600 whitespace-nowrap font-mono text-sm">
-                          - Rp {(Number(item.nominal) || 0).toLocaleString('id-ID')}
-                        </td>
-                        {canCrud && (
-                          <td className="px-4 py-3 text-center whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                onClick={() => handleOpenEditModal(item)}
-                                className="p-1.5 text-primary bg-blue-50 hover:bg-blue-100 rounded-lg transition cursor-pointer"
-                                title="Edit Transaksi"
-                              >
-                                <Edit3 size={14} />
-                              </button>
-                              <button
-                                onClick={() => handleDelete(item)}
-                                className="p-1.5 text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg transition cursor-pointer"
-                                title="Hapus Transaksi"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </div>
-                          </td>
-                        )}
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-                {filteredPengeluaran.length > 0 && (
-                  <tfoot className="bg-primary text-white font-bold">
-                    <tr>
-                      <td colSpan={4} className="px-4 py-3 text-right uppercase tracking-wider">
-                        TOTAL PENGELUARAN ({filteredPengeluaran.length} TRANSAKSI)
+                            <Edit3 size={13} /> Edit
+                          </button>
+                          <button
+                            onClick={() => handleDelete(item)}
+                            className="text-red-700 hover:text-white hover:bg-red-600 font-bold bg-red-50 px-2.5 py-1.5 rounded-lg transition inline-flex items-center gap-1 text-xs border border-red-200 hover:border-transparent"
+                            title="Hapus Transaksi"
+                          >
+                            <Trash2 size={13} /> Hapus
+                          </button>
+                        </div>
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-sm whitespace-nowrap">
-                        Rp {totalNominal.toLocaleString('id-ID')}
-                      </td>
-                      {canCrud && <td />}
-                    </tr>
-                  </tfoot>
-                )}
-              </table>
-            </div>
-          )}
+                    )}
+                  </tr>
+                ))
+              )}
+            </tbody>
+            {filteredPengeluaran.length > 0 && (
+              <tfoot className="bg-primary text-white font-bold">
+                <tr>
+                  <td colSpan={4} className="px-4 py-3 text-right uppercase tracking-wider">
+                    TOTAL PENGELUARAN ({filteredPengeluaran.length} TRANSAKSI)
+                  </td>
+                  <td className="px-4 py-3 text-right font-mono text-sm whitespace-nowrap">
+                    Rp {totalNominal.toLocaleString('id-ID')}
+                  </td>
+                  {canCrud && <td />}
+                </tr>
+              </tfoot>
+            )}
+          </table>
         </div>
       </div>
 

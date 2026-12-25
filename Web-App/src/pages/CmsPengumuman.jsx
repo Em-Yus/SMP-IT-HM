@@ -8,8 +8,10 @@ import {
   buildTargetSiswaString,
   parseTargetSiswaEntries,
 } from '../utils/pengumumanHelper';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
 export default function CmsPengumuman() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [dataPengumuman, setDataPengumuman] = useState([]);
   const [kelasList, setKelasList] = useState([]);
   const [siswaList, setSiswaList] = useState([]);
@@ -301,163 +303,187 @@ export default function CmsPengumuman() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-[#2a2c87] flex items-center gap-2">
-            <Megaphone className="text-[#85c226]" /> Kelola Pengumuman
-          </h2>
-          <p className="text-gray-500 text-sm mt-1">Buat pengumuman khusus untuk Siswa, Guru, atau Publik secara langsung.</p>
-        </div>
-        <div className="w-full md:w-auto flex gap-2 mt-4 sm:mt-0">
-          <button
-            onClick={async () => {
-              Swal.fire({ title: 'Mengirim notifikasi uji coba...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
-              const result = await sendAnnouncementPushNotification({
-                judul: 'Uji Coba Web CMS',
-                isi: 'Ini pesan uji coba pengumuman dari Web CMS SMP IT HM.',
-                target: 'Semua',
-              });
-              if (result.success && result.sentCount > 0) {
-                let msg = `Notifikasi berhasil terkirim ke <b>${result.sentCount}</b> perangkat!`;
-                if (result.failedCount > 0) {
-                  msg += `<br><br><span class="text-sm text-gray-500">Catatan: <b>${result.failedCount}</b> perangkat belum terkirim karena perbedaan project / FCM belum terhubung:<br><span class="text-xs text-red-500">${result.errors?.[0] || ''}</span></span>`;
-                }
-                Swal.fire({
-                  title: 'Hasil Pengiriman',
-                  html: msg,
-                  icon: result.failedCount > 0 ? 'info' : 'success',
-                });
-              } else if (result.failedCount > 0) {
-                Swal.fire({
-                  title: 'Pengiriman Gagal',
-                  html: `Gagal mengirim ke ${result.failedCount} perangkat.<br><span class="text-xs text-red-500">${result.errors?.[0] || result.error || ''}</span>`,
-                  icon: 'error',
-                });
-              } else {
-                Swal.fire('Info', 'Tidak ada perangkat terdaftar yang aktif.', 'info');
-              }
-            }}
-            className="flex items-center gap-2 px-4 py-2 bg-yellow-500 text-white rounded-xl hover:bg-yellow-600 transition shadow-lg shadow-yellow-500/30"
-          >
-            <Megaphone size={18} />
-            <span className="hidden sm:inline">Test Notif</span>
-          </button>
-          <button
-            onClick={() => openModal()}
-            className="flex items-center gap-2 px-4 py-2 bg-[#85c226] text-white rounded-xl hover:bg-[#73a81f] transition shadow-lg shadow-[#85c226]/30"
-          >
-            <Plus size={18} />
-            <span className="hidden sm:inline">Pengumuman Baru</span>
-          </button>
-        </div>
-      </div>
+    <div className="space-y-[26px]">
+      {/* Sticky Page Header */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-[16px]">
+          <div className="flex items-center gap-[10px] min-w-0">
+            <div className="w-10 h-10 rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Megaphone size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight">
+                Kelola Pengumuman
+              </h2>
+              <p className="text-[13px] text-gray-500 mt-0.5">
+                Buat dan kirim pengumuman untuk Siswa, Guru, atau Publik ({dataPengumuman.length} pengumuman).
+              </p>
+            </div>
+          </div>
 
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="overflow-x-auto custom-scrollbar w-full">
-          <table className="w-full min-w-max text-left border-collapse whitespace-nowrap">
-            <thead className="bg-gray-50 text-gray-600 uppercase text-xs font-bold border-b border-gray-100">
-              <tr>
-                <th className="px-6 py-4">Judul Pengumuman</th>
-                <th className="px-6 py-4">Target Pembaca</th>
-                <th className="px-6 py-4">Waktu Dibuat</th>
-                <th className="px-6 py-4">Status</th>
-                <th className="px-6 py-4 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 text-sm">
-              {isLoading ? (
-                <tr>
-                  <td colSpan="5" className="px-6 py-12 text-center text-gray-400">
-                    <div className="flex justify-center mb-2"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#85c226]"></div></div>
-                    Memuat data pengumuman...
-                  </td>
-                </tr>
-              ) : dataPengumuman.length === 0 ? (
-                <tr>
-                  <td colSpan="5" className="px-6 py-16 text-center text-gray-400">
-                    <Megaphone size={48} className="mx-auto mb-3 opacity-20" />
-                    <p className="text-lg font-bold text-gray-600">Belum ada pengumuman.</p>
-                    <p className="text-sm mt-1">Gunakan tombol "Buat Pengumuman Baru" untuk memulai.</p>
-                  </td>
-                </tr>
-              ) : (
-                dataPengumuman.map((item) => (
-                  <tr key={item.id} className="hover:bg-blue-50/50 transition">
-                    <td className="px-6 py-4">
-                      <p className="font-bold text-gray-800">{item.judul}</p>
-                      <p className="text-xs text-gray-500 truncate max-w-xs" title={item.isi}>{item.isi}</p>
-                    </td>
-                    <td className="px-6 py-4">
-                      {(() => {
-                        const badge = formatTargetBadge(item.target);
-                        const previewNames = badge.recipients?.length > 1
-                          ? `${badge.recipients.slice(0, 2).join(', ')}${badge.recipients.length > 2 ? `, +${badge.recipients.length - 2} lainnya` : ''}`
-                          : '';
-                        return (
-                          <div className="flex flex-col items-start gap-1">
-                            <span
-                              title={badge.recipients?.length > 1 ? badge.recipients.join(', ') : badge.label}
-                              className={`px-2.5 py-1 rounded-full text-xs font-bold border inline-flex items-center gap-1 ${badge.color}`}
-                            >
-                              {badge.label}
-                            </span>
-                            {previewNames && (
-                              <span
-                                title={badge.recipients.join(', ')}
-                                className="text-[11px] text-gray-500 max-w-[260px] truncate"
-                              >
-                                {previewNames}
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })()}
-                    </td>
-                    <td className="px-6 py-4 text-gray-600 font-medium text-xs">
-                      {formatDate(item.created_at)}
-                    </td>
-                    <td className="px-6 py-4">
-                      <button
-                        onClick={() => handleToggleStatus(item)}
-                        className={`px-3 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 border transition ${item.status === 'Aktif'
-                            ? 'bg-green-50 text-green-700 border-green-200 hover:bg-green-100'
-                            : 'bg-gray-100 text-gray-500 border-gray-200 hover:bg-gray-200'
-                          }`}
-                        title="Klik untuk mengubah status"
-                      >
-                        {item.status === 'Aktif' ? <Eye size={12} /> : <EyeOff size={12} />}
-                        {item.status}
-                      </button>
-                    </td>
-                    <td className="px-6 py-4 text-center">
-                      <div className="flex items-center justify-center gap-2">
-                        <button onClick={() => openModal(item)} className="text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 p-2 rounded-lg transition" title="Edit">
-                          <Edit size={16} />
-                        </button>
-                        <button onClick={() => handleDelete(item.id)} className="text-red-600 hover:text-red-800 bg-red-50 hover:bg-red-100 p-2 rounded-lg transition" title="Hapus">
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+          <div className="flex flex-wrap items-center gap-[10px]">
+            <button
+              onClick={async () => {
+                Swal.fire({ title: 'Mengirim notifikasi uji coba...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+                const result = await sendAnnouncementPushNotification({
+                  judul: 'Uji Coba Web CMS',
+                  isi: 'Ini pesan uji coba pengumuman dari Web CMS SMP IT HM.',
+                  target: 'Semua',
+                });
+                if (result.success && result.sentCount > 0) {
+                  let msg = `Notifikasi berhasil terkirim ke <b>${result.sentCount}</b> perangkat!`;
+                  if (result.failedCount > 0) {
+                    msg += `<br><br><span class="text-sm text-gray-500">Catatan: <b>${result.failedCount}</b> perangkat belum terkirim karena perbedaan project / FCM belum terhubung:<br><span class="text-xs text-red-500">${result.errors?.[0] || ''}</span></span>`;
+                  }
+                  Swal.fire({
+                    title: 'Hasil Pengiriman',
+                    html: msg,
+                    icon: result.failedCount > 0 ? 'info' : 'success',
+                  });
+                } else if (result.failedCount > 0) {
+                  Swal.fire({
+                    title: 'Pengiriman Gagal',
+                    html: `Gagal mengirim ke ${result.failedCount} perangkat.<br><span class="text-xs text-red-500">${result.errors?.[0] || result.error || ''}</span>`,
+                    icon: 'error',
+                  });
+                } else {
+                  Swal.fire('Info', 'Tidak ada perangkat terdaftar yang aktif.', 'info');
+                }
+              }}
+              className="flex items-center gap-[6px] px-[16px] py-[10px] bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-[10px] font-bold text-xs transition"
+            >
+              <Megaphone size={14} />
+              <span>Test Notif</span>
+            </button>
+            <button
+              onClick={() => openModal()}
+              className="flex items-center gap-[6px] px-[16px] py-[10px] bg-primary hover:bg-primary/90 text-white rounded-[10px] font-bold text-xs shadow-sm transition"
+            >
+              <Plus size={15} />
+              <span>Pengumuman Baru</span>
+            </button>
+          </div>
         </div>
+      </header>
+
+      {/* Main Table (Pola 1 Sticky Header) */}
+      <div className="bg-white rounded-[16px] shadow-sm border border-gray-200 overflow-clip">
+        <table className="w-full border-separate border-spacing-0 text-xs">
+          <thead className="sticky-page-thead bg-primary text-white">
+            <tr>
+              <th className="px-[16px] py-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Judul Pengumuman</th>
+              <th className="px-[16px] py-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Target Pembaca</th>
+              <th className="px-[16px] py-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Waktu Dibuat</th>
+              <th className="px-[16px] py-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">Status</th>
+              <th className="px-[16px] py-3 text-center w-44 font-bold uppercase tracking-wider border-b border-indigo-900/40">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100 text-[13px]">
+            {isLoading ? (
+              Array.from({ length: 5 }).map((_, i) => (
+                <tr key={i}>
+                  <td className="px-[16px] py-3.5"><div className="h-4 w-52 bg-gray-200 rounded animate-pulse" /></td>
+                  <td className="px-[16px] py-3.5"><div className="h-5 w-24 bg-gray-200 rounded-full animate-pulse" /></td>
+                  <td className="px-[16px] py-3.5"><div className="h-4 w-32 bg-gray-200 rounded animate-pulse" /></td>
+                  <td className="px-[16px] py-3.5 text-center"><div className="h-5 w-16 bg-gray-200 rounded-full animate-pulse mx-auto" /></td>
+                  <td className="px-[16px] py-3.5 text-center"><div className="h-7 w-32 bg-gray-200 rounded-[10px] animate-pulse mx-auto" /></td>
+                </tr>
+              ))
+            ) : dataPengumuman.length === 0 ? (
+              <tr>
+                <td colSpan="5" className="px-6 py-16 text-center text-gray-500">
+                  <Megaphone size={44} className="mx-auto mb-3 text-gray-300" />
+                  <p className="text-base font-bold text-gray-700">Belum ada pengumuman.</p>
+                  <p className="text-xs mt-1">Gunakan tombol "Pengumuman Baru" untuk memulai.</p>
+                </td>
+              </tr>
+            ) : (
+              dataPengumuman.map((item) => (
+                <tr key={item.id} className="hover:bg-slate-50 transition-colors">
+                  <td className="px-[16px] py-3">
+                    <p className="font-bold text-gray-800">{item.judul}</p>
+                    <p className="text-xs text-gray-500 truncate max-w-xs mt-0.5" title={item.isi}>{item.isi}</p>
+                  </td>
+                  <td className="px-[16px] py-3">
+                    {(() => {
+                      const badge = formatTargetBadge(item.target);
+                      const previewNames = badge.recipients?.length > 1
+                        ? `${badge.recipients.slice(0, 2).join(', ')}${badge.recipients.length > 2 ? `, +${badge.recipients.length - 2} lainnya` : ''}`
+                        : '';
+                      return (
+                        <div className="flex flex-col items-start gap-1">
+                          <span
+                            title={badge.recipients?.length > 1 ? badge.recipients.join(', ') : badge.label}
+                            className={`px-[10px] py-[4px] rounded-full text-[11px] font-bold border inline-flex items-center gap-1 ${badge.color}`}
+                          >
+                            {badge.label}
+                          </span>
+                          {previewNames && (
+                            <span
+                              title={badge.recipients.join(', ')}
+                              className="text-[11px] text-gray-500 max-w-[260px] truncate"
+                            >
+                              {previewNames}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </td>
+                  <td className="px-[16px] py-3 text-gray-600 font-medium text-xs whitespace-nowrap">
+                    {formatDate(item.created_at)}
+                  </td>
+                  <td className="px-[16px] py-3 text-center">
+                    <button
+                      onClick={() => handleToggleStatus(item)}
+                      className={`px-[10px] py-[4px] rounded-full text-xs font-bold inline-flex items-center gap-1.5 border transition ${item.status === 'Aktif'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                          : 'bg-gray-100 text-gray-600 border-gray-200 hover:bg-gray-200'
+                        }`}
+                      title="Klik untuk mengubah status"
+                    >
+                      {item.status === 'Aktif' ? <Eye size={12} /> : <EyeOff size={12} />}
+                      {item.status}
+                    </button>
+                  </td>
+                  <td className="px-[16px] py-3 text-center">
+                    <div className="inline-flex items-center justify-center gap-[6px]">
+                      <button
+                        onClick={() => openModal(item)}
+                        className="text-amber-800 hover:text-white hover:bg-amber-600 bg-amber-50 border border-amber-200 hover:border-transparent px-[10px] py-[6px] rounded-[10px] transition inline-flex items-center gap-[4px] text-xs font-bold"
+                        title="Edit"
+                      >
+                        <Edit size={13} /> Edit
+                      </button>
+                      <button
+                        onClick={() => handleDelete(item.id)}
+                        className="text-red-700 hover:text-white hover:bg-red-600 bg-red-50 border border-red-200 hover:border-transparent px-[10px] py-[6px] rounded-[10px] transition inline-flex items-center gap-[4px] text-xs font-bold"
+                        title="Hapus"
+                      >
+                        <Trash2 size={13} /> Hapus
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
       </div>
 
       {/* Modal Form */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden transform transition-all">
-            <div className="bg-[#2a2c87] px-6 py-4 flex justify-between items-center text-white shrink-0">
-              <h3 className="font-bold text-lg flex items-center gap-2">
-                <Megaphone size={20} className="text-[#85c226]" /> {isEditing ? 'Edit Pengumuman' : 'Buat Pengumuman Baru'}
+          <div className="bg-white rounded-[16px] shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden transform transition-all">
+            <div className="bg-primary px-6 py-4 flex justify-between items-center text-white shrink-0">
+              <h3 className="font-bold text-base flex items-center gap-2">
+                <Megaphone size={18} /> {isEditing ? 'Edit Pengumuman' : 'Buat Pengumuman Baru'}
               </h3>
-              <button onClick={closeModal} className="text-white/70 hover:text-white transition">
-                <X size={24} />
+              <button onClick={closeModal} className="text-white/75 hover:text-white transition">
+                <X size={22} />
               </button>
             </div>
 

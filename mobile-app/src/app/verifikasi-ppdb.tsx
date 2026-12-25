@@ -255,7 +255,7 @@ export default function VerifikasiPPDB() {
 
       <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content} keyboardShouldPersistTaps="handled">
         {isLoading ? (
-          <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
+          <ActivityIndicator size="large" color="#1E257F" style={{ marginTop: 40 }} />
         ) : filteredData.length === 0 ? (
           <Text style={styles.emptyText}>Tidak ada pendaftar ditemukan.</Text>
         ) : (
@@ -282,7 +282,7 @@ export default function VerifikasiPPDB() {
                   <Trash2 size={18} color="#ef4444" />
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.actionBtn, styles.btnVerif]} onPress={() => openVerifikasiModal(item)}>
-                  <CheckSquare size={18} color="#2a2c87" />
+                  <CheckSquare size={18} color="#1E257F" />
                   <Text style={styles.btnVerifText}>Verifikasi</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.actionBtn, styles.btnTerima]} onPress={() => openTerimaModal(item)}>
@@ -369,7 +369,7 @@ export default function VerifikasiPPDB() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f3f4f6' },
-  header: { backgroundColor: '#2a2c87', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
+  header: { backgroundColor: '#1E257F', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
   headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
   backBtn: { marginRight: 16 },
   headerTitle: { fontSize: 22, fontWeight: 'bold', color: '#fff' },
@@ -405,7 +405,7 @@ const styles = StyleSheet.create({
   actionBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10, borderRadius: 8, gap: 6 },
   btnTrash: { backgroundColor: '#fef2f2', width: 44 },
   btnVerif: { flex: 1, backgroundColor: '#eef2ff' },
-  btnVerifText: { color: '#2a2c87', fontSize: 13, fontWeight: 'bold' },
+  btnVerifText: { color: '#1E257F', fontSize: 13, fontWeight: 'bold' },
   btnTerima: { flex: 1, backgroundColor: '#10b981' },
   btnTerimaText: { color: '#fff', fontSize: 13, fontWeight: 'bold' },
 
@@ -425,6 +425,6 @@ const styles = StyleSheet.create({
   pickerWrapperModal: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, overflow: 'hidden' },
 
   modalFooter: { padding: 20, borderTopWidth: 1, borderTopColor: '#f3f4f6' },
-  btnSaveModal: { backgroundColor: '#2a2c87', paddingVertical: 16, borderRadius: 12, alignItems: 'center' },
+  btnSaveModal: { backgroundColor: '#1E257F', paddingVertical: 16, borderRadius: 12, alignItems: 'center' },
   btnSaveModalText: { color: '#fff', fontSize: 16, fontWeight: 'bold' }
 });

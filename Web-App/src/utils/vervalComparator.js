@@ -1,38 +1,51 @@
 import * as XLSX from 'xlsx';
+import XLSXStyle from 'xlsx-js-style';
 
 /**
- * Daftar konfigurasi field yang dapat diverifikasi dan divalidasi.
- * Field esensial menentukan status validitas utama siswa.
+ * Daftar konfigurasi field yang diverifikasi dan divalidasi (8 field wajib).
  */
 export const FIELD_DEFINITIONS = [
   {
-    key: 'nisn',
-    label: 'NISN',
-    isEssential: true,
-    type: 'digits',
-    aliases: ['nisn', 'nomor induk siswa nasional', 'no nisn', 'no. nisn', 'nisn siswa'],
-    placeholder: 'Contoh: 0131059178'
-  },
-  {
-    key: 'nik',
-    label: 'NIK / No. KK',
-    isEssential: true,
-    type: 'digits',
-    aliases: ['nik', 'nomor induk kependudukan', 'no nik', 'no. nik', 'no kk/nik', 'no. kk', 'no ktp', 'nik peserta didik'],
-    placeholder: 'Contoh: 3213152005110003'
-  },
-  {
     key: 'nama',
-    label: 'Nama Lengkap',
+    label: 'Nama',
     isEssential: true,
+    winner: 'dapodik',
     type: 'text',
     aliases: ['nama', 'nama lengkap', 'nama peserta didik', 'nama siswa', 'nama murid', 'student name', 'peserta didik'],
     placeholder: 'Contoh: AHMAD FAUZI'
   },
   {
+    key: 'nik',
+    label: 'NIK',
+    isEssential: true,
+    winner: 'dapodik',
+    type: 'digits',
+    aliases: ['nik', 'nomor induk kependudukan', 'no nik', 'no. nik', 'no kk/nik', 'no. kk', 'no ktp', 'nik peserta didik'],
+    placeholder: 'Contoh: 3213152005110003'
+  },
+  {
+    key: 'nisn',
+    label: 'NISN',
+    isEssential: true,
+    winner: 'dapodik',
+    type: 'digits',
+    aliases: ['nisn', 'nomor induk siswa nasional', 'no nisn', 'no. nisn', 'nisn siswa'],
+    placeholder: 'Contoh: 0131059178'
+  },
+  {
+    key: 'nipd',
+    label: 'NIPD',
+    isEssential: true,
+    winner: 'siakad',
+    type: 'digits',
+    aliases: ['nipd', 'no induk', 'nomor induk', 'nis', 'no. induk pd', 'nipd / no. induk'],
+    placeholder: 'Contoh: 232407001'
+  },
+  {
     key: 'tempat_lahir',
     label: 'Tempat Lahir',
     isEssential: true,
+    winner: 'dapodik',
     type: 'text',
     aliases: ['tempat lahir', 'tempat_lahir', 'tmp lahir', 'tmpt lahir', 'tempat'],
     placeholder: 'Contoh: Subang'
@@ -41,105 +54,28 @@ export const FIELD_DEFINITIONS = [
     key: 'tanggal_lahir',
     label: 'Tanggal Lahir',
     isEssential: true,
+    winner: 'dapodik',
     type: 'date',
     aliases: ['tanggal lahir', 'tanggal_lahir', 'tgl lahir', 'tgl_lahir', 'birth date', 'tgl lahir peserta didik'],
     placeholder: 'YYYY-MM-DD'
   },
   {
-    key: 'jenis_kelamin',
-    label: 'Jenis Kelamin',
-    isEssential: true,
-    type: 'gender',
-    aliases: ['jenis kelamin', 'jenis_kelamin', 'jk', 'gender', 'sex', 'l/p'],
-    placeholder: 'L atau P'
-  },
-  {
-    key: 'nama_ibu',
-    label: 'Nama Ibu Kandung',
-    isEssential: true,
-    type: 'text',
-    aliases: ['nama ibu kandung', 'nama ibu', 'ibu kandung', 'nama_ibu', 'ibu', 'ibu kandung peserta didik'],
-    placeholder: 'Contoh: Siti Aminah'
-  },
-  {
-    key: 'kelas',
-    label: 'Rombel / Kelas',
-    isEssential: true,
-    type: 'class',
-    aliases: ['rombel', 'rombongan belajar', 'kelas', 'tingkat', 'rombel saat ini', 'nama rombel'],
-    placeholder: 'Contoh: VII-A'
-  },
-  {
-    key: 'nipd',
-    label: 'NIPD / No. Induk',
-    isEssential: false,
-    type: 'digits',
-    aliases: ['nipd', 'no induk', 'nomor induk', 'nis', 'no. induk pd'],
-    placeholder: 'Contoh: 232407001'
-  },
-  {
     key: 'nama_ayah',
-    label: 'Nama Ayah Kandung',
-    isEssential: false,
+    label: 'Nama Ayah',
+    isEssential: true,
+    winner: 'dapodik',
     type: 'text',
     aliases: ['nama ayah', 'nama ayah kandung', 'ayah kandung', 'ayah', 'nama bapak', 'nama bapak kandung'],
     placeholder: 'Contoh: Abdullah'
   },
   {
-    key: 'alamat_detail',
-    label: 'Alamat Jalan',
-    isEssential: false,
+    key: 'nama_ibu',
+    label: 'Nama Ibu',
+    isEssential: true,
+    winner: 'dapodik',
     type: 'text',
-    aliases: ['alamat', 'alamat jalan', 'alamat lengkap', 'jalan', 'dusun', 'alamat peserta didik'],
-    placeholder: 'Contoh: Jl. Raya Pagaden No. 12'
-  },
-  {
-    key: 'rt',
-    label: 'RT',
-    isEssential: false,
-    type: 'digits',
-    aliases: ['rt', 'no rt'],
-    placeholder: 'Contoh: 02'
-  },
-  {
-    key: 'rw',
-    label: 'RW',
-    isEssential: false,
-    type: 'digits',
-    aliases: ['rw', 'no rw'],
-    placeholder: 'Contoh: 05'
-  },
-  {
-    key: 'desa',
-    label: 'Desa / Kelurahan',
-    isEssential: false,
-    type: 'text',
-    aliases: ['desa', 'kelurahan', 'desa/kelurahan', 'nama kelurahan/desa'],
-    placeholder: 'Contoh: Sukamulya'
-  },
-  {
-    key: 'kecamatan',
-    label: 'Kecamatan',
-    isEssential: false,
-    type: 'text',
-    aliases: ['kecamatan', 'kec', 'nama kecamatan'],
-    placeholder: 'Contoh: Pagaden'
-  },
-  {
-    key: 'kabupaten',
-    label: 'Kabupaten / Kota',
-    isEssential: false,
-    type: 'text',
-    aliases: ['kabupaten', 'kabupaten/kota', 'kota/kabupaten', 'kab', 'kab/kota'],
-    placeholder: 'Contoh: Subang'
-  },
-  {
-    key: 'provinsi',
-    label: 'Provinsi',
-    isEssential: false,
-    type: 'text',
-    aliases: ['provinsi', 'prov', 'propinsi'],
-    placeholder: 'Contoh: Jawa Barat'
+    aliases: ['nama ibu', 'nama ibu kandung', 'ibu kandung', 'nama_ibu', 'ibu', 'ibu kandung peserta didik'],
+    placeholder: 'Contoh: Siti Aminah'
   }
 ];
 
@@ -588,9 +524,16 @@ export const compareAndMergeStudentDatabases = (dataSiswa = [], dapodikRows = []
   const results = [];
   const matchedDapodikIndices = new Set();
 
-  // 1. Proses seluruh siswa dari SIAKAD
-  if (Array.isArray(dataSiswa)) {
-    dataSiswa.forEach(siswa => {
+  // Pisahkan siswa aktif vs tidak aktif di SIAKAD
+  const isSiswaAktif = (s) => {
+    const st = String(s?.status_keaktifan || 'Aktif').trim().toLowerCase();
+    return st === 'aktif' && !s?.tanggal_keluar;
+  };
+  const activeSiswaList = Array.isArray(dataSiswa) ? dataSiswa.filter(isSiswaAktif) : [];
+  const inactiveSiswaList = Array.isArray(dataSiswa) ? dataSiswa.filter((s) => !isSiswaAktif(s)) : [];
+
+  // 1. Proses seluruh siswa AKTIF dari SIAKAD
+  activeSiswaList.forEach(siswa => {
       if (!isFileLoaded) {
         // Belum ada file Dapodik diupload
         const fieldStatuses = definitions.map(def => ({
@@ -631,6 +574,28 @@ export const compareAndMergeStudentDatabases = (dataSiswa = [], dapodikRows = []
       } else {
         const valRes = validateStudent(siswa, null, mapping, definitions, null);
         results.push(valRes);
+      }
+  });
+
+  // 1b. Cek siswa TIDAK AKTIF di SIAKAD yang ternyata masih muncul di file Dapodik
+  if (isFileLoaded && inactiveSiswaList.length > 0) {
+    inactiveSiswaList.forEach((siswa) => {
+      const match = findDapodikRowWithIndex(siswa, dapodikRows, mapping, matchedDapodikIndices);
+      if (match) {
+        matchedDapodikIndices.add(match.index);
+        const valRes = validateStudent(siswa, match.row, mapping, definitions, match.matchedBy);
+        results.push({
+          ...valRes,
+          sourceType: 'inactive_siakad',
+          isInactiveInSiakad: true,
+          isMatchedInSiakad: true,
+          isMatchedInDapodik: true,
+          isValid: false,
+          mismatchedFieldNames: [
+            `Tidak Aktif di SIAKAD (${siswa.status_keaktifan || 'Nonaktif'})`,
+            ...valRes.mismatchedFieldNames,
+          ],
+        });
       }
     });
   }
@@ -685,87 +650,85 @@ export const compareAndMergeStudentDatabases = (dataSiswa = [], dapodikRows = []
  */
 export const generateTemplateWorkbook = () => {
   const sampleHeaders = [
-    'Nama Peserta Didik',
-    'NISN',
+    'Nama',
     'NIK',
+    'NISN',
+    'NIPD',
     'Tempat Lahir',
     'Tanggal Lahir',
-    'Jenis Kelamin',
-    'Nama Ibu Kandung',
-    'Rombel',
-    'NIPD',
-    'Nama Ayah Kandung',
-    'Alamat Jalan',
-    'RT',
-    'RW',
-    'Kelurahan/Desa',
-    'Kecamatan',
-    'Kabupaten/Kota',
-    'Provinsi'
+    'Nama Ayah',
+    'Nama Ibu',
   ];
 
   const sampleRows = [
-    {
-      'Nama Peserta Didik': 'AULA ULIL HIDAYAH',
-      'NISN': '3114938662',
-      'NIK': '3213152005110003',
-      'Tempat Lahir': 'Tangerang',
-      'Tanggal Lahir': '2011-05-20',
-      'Jenis Kelamin': 'L',
-      'Nama Ibu Kandung': 'Firiyah',
-      'Rombel': 'VIII-A',
-      'NIPD': '232408001',
-      'Nama Ayah Kandung': 'Hidayat',
-      'Alamat Jalan': 'Kp. Babakan No. 10',
-      'RT': '01',
-      'RW': '02',
-      'Kelurahan/Desa': 'Pagaden',
-      'Kecamatan': 'Pagaden',
-      'Kabupaten/Kota': 'Subang',
-      'Provinsi': 'Jawa Barat'
-    },
-    {
-      'Nama Peserta Didik': 'Muhamad Zaky Waliyudi',
-      'NISN': '0131059178',
-      'NIK': '3213250501130002',
-      'Tempat Lahir': 'Subang',
-      'Tanggal Lahir': '2013-01-05',
-      'Jenis Kelamin': 'L',
-      'Nama Ibu Kandung': 'Toipah',
-      'Rombel': 'VIII-A',
-      'NIPD': '232408002',
-      'Nama Ayah Kandung': 'Waliyudi',
-      'Alamat Jalan': 'Jl. Veteran No. 45',
-      'RT': '03',
-      'RW': '04',
-      'Kelurahan/Desa': 'Subang',
-      'Kecamatan': 'Subang',
-      'Kabupaten/Kota': 'Subang',
-      'Provinsi': 'Jawa Barat'
-    },
-    {
-      'Nama Peserta Didik': 'Dzikri Izzul Maula',
-      'NISN': '0125010463',
-      'NIK': '3213151101120002',
-      'Tempat Lahir': 'Subang',
-      'Tanggal Lahir': '2011-12-02',
-      'Jenis Kelamin': 'L',
-      'Nama Ibu Kandung': 'Eni Munaeni',
-      'Rombel': 'IX-A',
-      'NIPD': '222307001',
-      'Nama Ayah Kandung': 'Maula',
-      'Alamat Jalan': 'Kp. Baru RT 02 RW 01',
-      'RT': '02',
-      'RW': '01',
-      'Kelurahan/Desa': 'Sukamulya',
-      'Kecamatan': 'Pagaden Barat',
-      'Kabupaten/Kota': 'Subang',
-      'Provinsi': 'Jawa Barat'
-    }
+    ['AULA ULIL HIDAYAH', '3213152005110003', '3114938662', '232408001', 'Tangerang', '2011-05-20', 'Hidayat', 'Firiyah'],
+    ['Muhamad Zaky Waliyudi', '3213250501130002', '0131059178', '232408002', 'Subang', '2013-01-05', 'Waliyudi', 'Toipah'],
+    ['Dzikri Izzul Maula', '3213151101120002', '0125010463', '222307001', 'Subang', '2011-12-02', 'Maula', 'Eni Munaeni'],
   ];
 
-  const ws = XLSX.utils.json_to_sheet(sampleRows, { header: sampleHeaders });
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Data_Dapodik_Ekspor');
+  const aoa = [sampleHeaders, ...sampleRows];
+  const ws = XLSXStyle.utils.aoa_to_sheet(aoa);
+
+  const borderThin = {
+    top: { style: 'thin', color: { rgb: 'CBD5E1' } },
+    bottom: { style: 'thin', color: { rgb: 'CBD5E1' } },
+    left: { style: 'thin', color: { rgb: 'CBD5E1' } },
+    right: { style: 'thin', color: { rgb: 'CBD5E1' } },
+  };
+  const borderHeader = {
+    top: { style: 'thin', color: { rgb: '14195C' } },
+    bottom: { style: 'medium', color: { rgb: '14195C' } },
+    left: { style: 'thin', color: { rgb: '3740A1' } },
+    right: { style: 'thin', color: { rgb: '3740A1' } },
+  };
+
+  // Styling Header (baris 0)
+  for (let c = 0; c < sampleHeaders.length; c++) {
+    const addr = XLSXStyle.utils.encode_cell({ r: 0, c });
+    if (!ws[addr]) continue;
+    ws[addr].s = {
+      font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: 'FFFFFF' } },
+      fill: { fgColor: { rgb: '1E257F' } },
+      border: borderHeader,
+      alignment: { horizontal: c >= 1 && c <= 3 || c === 5 ? 'center' : 'left', vertical: 'center' },
+    };
+  }
+
+  // Styling Data Contoh (baris 1..3)
+  for (let r = 1; r <= sampleRows.length; r++) {
+    const isEven = r % 2 === 0;
+    for (let c = 0; c < sampleHeaders.length; c++) {
+      const addr = XLSXStyle.utils.encode_cell({ r, c });
+      if (!ws[addr]) continue;
+      ws[addr].t = 's'; // paksa teks agar nol di depan NIK/NISN/NIPD tidak hilang
+      ws[addr].s = {
+        font: { name: 'Calibri', sz: 10.5, color: { rgb: '1E293B' } },
+        fill: { fgColor: { rgb: isEven ? 'F8FAFC' : 'FFFFFF' } },
+        border: borderThin,
+        alignment: { horizontal: c >= 1 && c <= 3 || c === 5 ? 'center' : 'left', vertical: 'center' },
+        numFmt: '@',
+      };
+    }
+  }
+
+  ws['!cols'] = [
+    { wch: 28 }, // Nama
+    { wch: 20 }, // NIK
+    { wch: 15 }, // NISN
+    { wch: 14 }, // NIPD
+    { wch: 18 }, // Tempat Lahir
+    { wch: 16 }, // Tanggal Lahir
+    { wch: 24 }, // Nama Ayah
+    { wch: 24 }, // Nama Ibu
+  ];
+  ws['!rows'] = [{ hpt: 26 }, { hpt: 20 }, { hpt: 20 }, { hpt: 20 }];
+
+  const wb = XLSXStyle.utils.book_new();
+  XLSXStyle.utils.book_append_sheet(wb, ws, 'Template_VerVal_DapoSis');
   return wb;
+};
+
+export const downloadTemplateWorkbook = (filename = 'Format_Template_VerVal_DapoSis.xlsx') => {
+  const wb = generateTemplateWorkbook();
+  XLSXStyle.writeFile(wb, filename);
 };

@@ -199,7 +199,7 @@ export default function MasterJamScreen() {
       {/* Konten */}
       {loading ? (
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color="#2a2c87" />
+          <ActivityIndicator size="large" color="#1E257F" />
           <Text style={styles.loadingText}>Memuat Data...</Text>
         </View>
       ) : data.length === 0 ? (
@@ -428,7 +428,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 20,
     right: 20,
-    backgroundColor: '#2a2c87',
+    backgroundColor: '#1E257F',
     width: 56,
     height: 56,
     borderRadius: 28,
@@ -503,7 +503,7 @@ const styles = StyleSheet.create({
     color: '#4b5563',
   },
   saveButton: {
-    backgroundColor: '#2a2c87',
+    backgroundColor: '#1E257F',
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',

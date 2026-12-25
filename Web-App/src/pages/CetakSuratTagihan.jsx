@@ -11,8 +11,10 @@ import {
   MessageCircle, Copy, ShieldCheck, ShieldAlert, Save, X, UserCheck
 } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
 export default function CetakSuratTagihan() {
+  const stickyHeaderRef = useStickyPageHeader();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -567,11 +569,66 @@ _Wassalamu’alaikum Warahmatullahi Wabarakatuh._`;
   };
 
   return (
-    <div className="flex flex-col h-full bg-slate-100 text-gray-800 font-sans min-h-screen pb-12 print:bg-white print:p-0 print:m-0">
-      
-      {/* ============================================================== */}
-      {/* PRINT CSS STYLES: Strict isolation for A4 single/multi page    */}
-      {/* ============================================================== */}
+    <div className="space-y-[26px] print:bg-white print:p-0 print:m-0">
+      {/* Sticky Page Header */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={() => navigate('/tagihan-siswa')}
+              className="w-9 h-9 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 flex items-center justify-center shrink-0 transition"
+              title="Kembali ke Tagihan Siswa"
+            >
+              <ArrowLeft size={18} />
+            </button>
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <FileWarning size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight">
+                Cetak Surat Tagihan &amp; Konsekuensi Ujian
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+                Pemberitahuan tunggakan pembayaran biaya pendidikan &amp; penetapan penolakan otomatis akses ujian CBT.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={fetchData}
+              disabled={isLoading}
+              className="bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xs transition flex items-center gap-1.5 disabled:opacity-50"
+              title="Muat Ulang Data"
+            >
+              <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} /> Refresh
+            </button>
+
+            <button
+              onClick={() => setShowSettingsModal(true)}
+              className="bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xs transition flex items-center gap-1.5"
+            >
+              <Settings size={14} /> Pengaturan Surat
+            </button>
+
+            <button
+              onClick={handlePrint}
+              disabled={studentsToPrint.length === 0}
+              className="bg-primary hover:bg-primary/90 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Printer size={14} />
+              {isBatchMode 
+                ? `Cetak Massal (${studentsToPrint.length} Surat)` 
+                : `Cetak Surat (${studentsToPrint.length})`}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* PRINT CSS STYLES: Strict isolation for A4 single/multi page */}
       <style>{`
         @media print {
           @page {
@@ -583,7 +640,6 @@ _Wassalamu’alaikum Warahmatullahi Wabarakatuh._`;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
-          /* Sembunyikan semua UI non-cetak */
           nav, header, aside, .print\\:hidden, #sidebar, #topbar {
             display: none !important;
           }
@@ -623,184 +679,135 @@ _Wassalamu’alaikum Warahmatullahi Wabarakatuh._`;
       `}</style>
 
       {/* ============================================================== */}
-      {/* TOP BAR / HEADER (Non-Printable)                               */}
+      {/* MAIN CONTENT AREA: KPI + Full-Width Filter + Split Workspace   */}
       {/* ============================================================== */}
-      <div className="bg-white border-b border-gray-200 px-4 sm:px-6 py-4 shadow-sm print:hidden">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div className="flex items-center gap-3">
-            <button 
-              onClick={() => navigate('/tagihan-siswa')}
-              className="p-2 hover:bg-gray-100 rounded-lg text-gray-600 transition"
-              title="Kembali ke Buku Pembayaran"
-            >
-              <ArrowLeft size={20} />
-            </button>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-gray-900 flex items-center gap-2">
-                <FileWarning className="text-red-600 shrink-0" size={26} />
-                Pencetakan Surat Tagihan & Konsekuensi Ujian
-              </h1>
-              <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-                Pemberitahuan tunggakan pembayaran biaya pendidikan & penetapan penolakan otomatis akses ujian CBT.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-            <button
-              onClick={() => setShowSettingsModal(true)}
-              className="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 px-3.5 py-2 rounded-lg text-sm font-medium shadow-sm transition flex items-center gap-2"
-            >
-              <Settings size={16} /> Pengaturan Surat
-            </button>
-
-            <button
-              onClick={fetchData}
-              disabled={isLoading}
-              className="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 px-3 py-2 rounded-lg text-sm font-medium shadow-sm transition flex items-center gap-1.5"
-              title="Muat Ulang Data"
-            >
-              <RefreshCw size={16} className={isLoading ? 'animate-spin text-primary' : ''} />
-            </button>
-
-            <button
-              onClick={handlePrint}
-              disabled={studentsToPrint.length === 0}
-              className="bg-red-600 hover:bg-red-700 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-md hover:shadow-lg transition flex items-center gap-2 disabled:opacity-50 flex-1 md:flex-none justify-center"
-            >
-              <Printer size={18} />
-              {isBatchMode 
-                ? `Cetak Masal (${studentsToPrint.length} Surat)` 
-                : `Cetak Surat (${studentsToPrint.length})`}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* ============================================================== */}
-      {/* MAIN CONTENT AREA: Left Control Panel + Right A4 Live Preview   */}
-      {/* ============================================================== */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6 w-full flex-1">
+      <div className="w-full flex-1 space-y-5">
         
-        {/* STATS STRIP (Non-Printable) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6 print:hidden">
-          <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
-            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block">Total Siswa</span>
-            <div className="text-xl sm:text-2xl font-black text-gray-800 mt-1">{countStats.total}</div>
-            <span className="text-[11px] text-gray-400">Kelas {selectedKelas}</span>
-          </div>
+        {/* STATS STRIP (Seragam Putih Bersih — Klik untuk Filter Langsung) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 print:hidden">
+          <button
+            type="button"
+            onClick={() => setFilterStatus('semua')}
+            className={`text-left bg-white p-4 rounded-2xl border shadow-sm transition hover:border-primary/50 ${
+              filterStatus === 'semua' ? 'border-primary ring-2 ring-primary/20' : 'border-gray-200'
+            }`}
+          >
+            <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider block">Total Siswa</span>
+            <div className="text-2xl font-extrabold text-primary tabular-nums mt-1">{countStats.total}</div>
+            <span className="text-xs text-gray-500">Kelas {selectedKelas} • TP {tahunPelajaran}</span>
+          </button>
 
-          <div className="bg-red-50 p-4 rounded-xl border border-red-200 shadow-sm">
-            <span className="text-xs font-semibold text-red-700 uppercase tracking-wider block">
+          <button
+            type="button"
+            onClick={() => setFilterStatus('menunggak')}
+            className={`text-left bg-white p-4 rounded-2xl border shadow-sm transition hover:border-red-400 ${
+              filterStatus === 'menunggak' ? 'border-red-500 ring-2 ring-red-500/20' : 'border-gray-200'
+            }`}
+          >
+            <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider block">
               Menunggak ({semesterTerpilih === 1 ? '50%' : '100%'})
             </span>
-            <div className="text-xl sm:text-2xl font-black text-red-700 mt-1">{countStats.menunggakCount} Siswa</div>
-            <span className="text-[11px] text-red-500 font-medium">Akses Ujian Ditolak Sistem</span>
-          </div>
+            <div className="text-2xl font-extrabold text-red-700 tabular-nums mt-1">{countStats.menunggakCount} <span className="text-xs font-semibold text-gray-500">Siswa</span></div>
+            <span className="text-xs text-gray-500">Akses ujian ditolak sistem</span>
+          </button>
 
-          <div className="bg-amber-50 p-4 rounded-xl border border-amber-200 shadow-sm">
-            <span className="text-xs font-semibold text-amber-700 uppercase tracking-wider block">
-              Dispensasi Kepala Sekolah
+          <button
+            type="button"
+            onClick={() => setFilterStatus('dispensasi')}
+            className={`text-left bg-white p-4 rounded-2xl border shadow-sm transition hover:border-amber-400 ${
+              filterStatus === 'dispensasi' ? 'border-amber-500 ring-2 ring-amber-500/20' : 'border-gray-200'
+            }`}
+          >
+            <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider block">
+              Dispensasi Kepsek
             </span>
-            <div className="text-xl sm:text-2xl font-black text-amber-800 mt-1">{countStats.dispensasiCount} Siswa</div>
-            <span className="text-[11px] text-amber-600">Diizinkan Mengikuti Ujian</span>
-          </div>
+            <div className="text-2xl font-extrabold text-amber-800 tabular-nums mt-1">{countStats.dispensasiCount} <span className="text-xs font-semibold text-gray-500">Siswa</span></div>
+            <span className="text-xs text-gray-500">Diizinkan mengikuti ujian</span>
+          </button>
 
-          <div className="bg-emerald-50 p-4 rounded-xl border border-emerald-200 shadow-sm">
-            <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wider block">
+          <button
+            type="button"
+            onClick={() => setFilterStatus('lunas')}
+            className={`text-left bg-white p-4 rounded-2xl border shadow-sm transition hover:border-emerald-400 ${
+              filterStatus === 'lunas' ? 'border-emerald-500 ring-2 ring-emerald-500/20' : 'border-gray-200'
+            }`}
+          >
+            <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider block">
               Sudah Lunas ({selectedAgendaObj.id})
             </span>
-            <div className="text-xl sm:text-2xl font-black text-emerald-700 mt-1">{countStats.lunasCount} Siswa</div>
-            <span className="text-[11px] text-emerald-600">Akses Ujian Terbuka</span>
-          </div>
+            <div className="text-2xl font-extrabold text-emerald-700 tabular-nums mt-1">{countStats.lunasCount} <span className="text-xs font-semibold text-gray-500">Siswa</span></div>
+            <span className="text-xs text-gray-500">Akses ujian terbuka</span>
+          </button>
         </div>
 
-        {/* TWO COLUMN GRID */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* FULL-WIDTH CONTROL & FILTER BAR */}
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 space-y-3 print:hidden">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+            <div className="lg:col-span-3">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-gray-600 block mb-1">
+                Agenda Ujian
+              </label>
+              <select
+                value={selectedAgendaUjian}
+                onChange={(e) => setSelectedAgendaUjian(e.target.value)}
+                className="w-full bg-primaryContainer/50 border border-indigo-200 text-primary font-bold rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary cursor-pointer"
+              >
+                {AGENDA_UJIAN_LIST.map(a => (
+                  <option key={a.id} value={a.id}>{a.label}</option>
+                ))}
+              </select>
+            </div>
 
-          {/* ============================================================== */}
-          {/* LEFT PANEL: Student Selector & Filters (lg:col-span-5)         */}
-          {/* ============================================================== */}
-          <div className="lg:col-span-5 space-y-4 print:hidden">
+            <div className="lg:col-span-2">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-gray-600 block mb-1">Kelas</label>
+              <select
+                value={selectedKelas}
+                onChange={(e) => {
+                  setSelectedKelas(e.target.value);
+                  setSelectedSiswaIds([]);
+                }}
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary focus:bg-white cursor-pointer"
+              >
+                <option value="SEMUA">Semua Kelas</option>
+                {daftarKelas.map(k => (
+                  <option key={k.id} value={k.nama_kelas}>Kelas {k.nama_kelas}</option>
+                ))}
+              </select>
+            </div>
 
-            {/* Filter Card */}
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 space-y-3">
-              <div className="flex items-center justify-between pb-2 border-b border-gray-100">
-                <span className="text-xs font-bold uppercase text-gray-500 tracking-wider flex items-center gap-1.5">
-                  <Filter size={14} /> Filter Peserta Didik
-                </span>
-                <span className="text-xs bg-gray-100 px-2 py-0.5 rounded text-gray-600 font-mono">
-                  TP {tahunPelajaran}
-                </span>
-              </div>
+            <div className="lg:col-span-2">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-gray-600 block mb-1">Tanggal Surat</label>
+              <input
+                type="date"
+                value={tglSurat}
+                onChange={(e) => setTglSurat(e.target.value)}
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary focus:bg-white"
+              />
+            </div>
 
-              {/* Agenda Ujian Selector (Point 2: PSTS Ganjil, PSTS Genap, PSAS, PSAT, PSAJ) */}
-              <div>
-                <label className="text-xs font-bold text-gray-700 block mb-1">
-                  Pilih Agenda Ujian:
-                </label>
-                <select
-                  value={selectedAgendaUjian}
-                  onChange={(e) => setSelectedAgendaUjian(e.target.value)}
-                  className="w-full bg-blue-50/70 border border-blue-200 text-blue-950 font-bold rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                >
-                  {AGENDA_UJIAN_LIST.map(a => (
-                    <option key={a.id} value={a.id}>{a.label}</option>
-                  ))}
-                </select>
-                <p className="text-[11px] text-gray-500 mt-1">
-                  {semesterTerpilih === 1 
-                    ? '📌 Semester 1: Siswa wajib melunasi minimal 50% dari total 1 tahun untuk berhak mengikuti ujian.' 
-                    : '📌 Semester 2: Siswa wajib melunasi 100% dari total 1 tahun untuk berhak mengikuti ujian.'}
-                </p>
-              </div>
+            <div className="lg:col-span-2">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-red-700 block mb-1">Batas Pelunasan</label>
+              <input
+                type="date"
+                value={tglJatuhTempo}
+                onChange={(e) => setTglJatuhTempo(e.target.value)}
+                className="w-full bg-red-50/70 border border-red-200 rounded-xl px-3 py-2 text-xs font-bold text-red-900 focus:outline-none focus:ring-2 focus:ring-red-500 focus:bg-white"
+              />
+            </div>
 
-              {/* Kelas Filter & Status Tagihan */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                <div>
-                  <label className="text-xs font-medium text-gray-600 block mb-1">Kelas</label>
-                  <select
-                    value={selectedKelas}
-                    onChange={(e) => {
-                      setSelectedKelas(e.target.value);
-                      setSelectedSiswaIds([]);
-                    }}
-                    className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary focus:bg-white"
-                  >
-                    <option value="SEMUA">Semua Kelas</option>
-                    {daftarKelas.map(k => (
-                      <option key={k.id} value={k.nama_kelas}>Kelas {k.nama_kelas}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-xs font-medium text-gray-600 block mb-1">Status Keuangan</label>
-                  <select
-                    value={filterStatus}
-                    onChange={(e) => setFilterStatus(e.target.value)}
-                    className="w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary focus:bg-white"
-                  >
-                    <option value="menunggak">Hanya Menunggak</option>
-                    <option value="semua">Semua Status</option>
-                    <option value="dispensasi">Ada Dispensasi Kepsek</option>
-                    <option value="lunas">Sudah Lunas</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Search Bar */}
+            <div className="lg:col-span-3">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-gray-600 block mb-1">Cari Siswa</label>
               <div className="relative">
-                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari nama siswa / NIPD..."
-                  className="w-full bg-gray-50 border border-gray-200 rounded-lg pl-9 pr-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary focus:bg-white"
+                  placeholder="Nama siswa atau NIPD..."
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-9 pr-8 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary focus:bg-white"
                 />
                 {searchQuery && (
-                  <button 
+                  <button
                     onClick={() => setSearchQuery('')}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
                   >
@@ -808,67 +815,82 @@ _Wassalamu’alaikum Warahmatullahi Wabarakatuh._`;
                   </button>
                 )}
               </div>
-
-              {/* Batch Select Controls */}
-              <div className="flex items-center justify-between pt-2 border-t border-gray-100 text-xs">
-                <button
-                  type="button"
-                  onClick={handleSelectAllVisible}
-                  className="text-primary hover:underline font-semibold flex items-center gap-1.5"
-                >
-                  <CheckSquare size={14} />
-                  {filteredStudents.length > 0 && filteredStudents.every(s => selectedSiswaIds.includes(s.id))
-                    ? 'Batal Pilih Semua'
-                    : `Pilih Semua (${filteredStudents.length})`}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleSelectAllMenunggak}
-                  className="text-red-600 hover:underline font-bold flex items-center gap-1"
-                >
-                  <AlertTriangle size={13} /> Pilih Semua Penunggak
-                </button>
-              </div>
-
-              {/* Mode Toggle Indicator */}
-              <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2">
-                  <span className={`w-2.5 h-2.5 rounded-full ${isBatchMode && selectedSiswaIds.length > 0 ? 'bg-red-500' : 'bg-blue-500'}`} />
-                  <span className="font-semibold text-gray-700">
-                    {isBatchMode && selectedSiswaIds.length > 0 
-                      ? `Mode Masal: ${selectedSiswaIds.length} Siswa Terpilih` 
-                      : 'Mode Satuan (Pratinjau Siswa Aktif)'}
-                  </span>
-                </div>
-                {selectedSiswaIds.length > 0 && (
-                  <button
-                    onClick={() => setIsBatchMode(!isBatchMode)}
-                    className="px-2.5 py-1 bg-white border border-gray-300 rounded font-medium text-gray-700 hover:bg-gray-100 transition shadow-xs"
-                  >
-                    {isBatchMode ? 'Lihat Satuan' : 'Beralih ke Masal'}
-                  </button>
-                )}
-              </div>
             </div>
+          </div>
 
-            {/* Student List Container */}
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden flex flex-col max-h-[580px]">
-              <div className="bg-gray-50 px-4 py-2.5 border-b border-gray-200 flex justify-between items-center text-xs font-bold text-gray-700 uppercase tracking-wider">
-                <span>Daftar Siswa ({filteredStudents.length})</span>
-                <span className="text-[11px] text-gray-500 font-normal normal-case">
-                  Klik untuk pratinjau surat
-                </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-gray-100 text-[11px] text-gray-600">
+            <span>
+              {semesterTerpilih === 1
+                ? 'Syarat Semester 1: pelunasan minimal 50% dari total 1 tahun.'
+                : 'Syarat Semester 2: pelunasan 100% dari total 1 tahun.'}
+            </span>
+            <div className="flex flex-wrap items-center gap-3 text-gray-500">
+              <span>Bendahara: <strong className="text-gray-800">{namaBendahara}</strong></span>
+              <span>•</span>
+              <span>Ketua Panitia: <strong className="text-gray-800">{namaKetuaPanitia}</strong></span>
+            </div>
+          </div>
+        </div>
+
+        {/* TWO COLUMN WORKSPACE: Golden Ratio 38.2% (Daftar Siswa) + 61.8% (Pratinjau A4) */}
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_1.618fr] gap-[26px] items-start">
+
+          {/* LEFT PANEL: Student Selector (38.2%) */}
+          <div className="min-w-0 print:hidden">
+            <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden flex flex-col max-h-[700px]">
+              {/* List Header & Quick Select */}
+              <div className="bg-gray-50 px-4 py-3 border-b border-gray-200 space-y-2.5">
+                <div className="flex justify-between items-center">
+                  <span className="text-xs font-bold text-primary uppercase tracking-wider">
+                    Daftar Siswa ({filteredStudents.length})
+                  </span>
+                  {selectedSiswaIds.length > 0 && (
+                    <button
+                      onClick={() => setIsBatchMode(!isBatchMode)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
+                        isBatchMode
+                          ? 'bg-primary text-white'
+                          : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-100'
+                      }`}
+                    >
+                      {isBatchMode ? `Mode Massal (${selectedSiswaIds.length})` : 'Beralih ke Massal'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={handleSelectAllVisible}
+                    className="text-primary hover:underline font-bold flex items-center gap-1"
+                  >
+                    <CheckSquare size={13} />
+                    {filteredStudents.length > 0 && filteredStudents.every(s => selectedSiswaIds.includes(s.id))
+                      ? 'Batal Semua'
+                      : `Pilih Semua (${filteredStudents.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSelectAllMenunggak}
+                    className="text-red-700 hover:underline font-bold flex items-center gap-1"
+                  >
+                    <AlertTriangle size={13} /> Pilih Penunggak
+                  </button>
+                </div>
               </div>
 
               <div className="overflow-y-auto divide-y divide-gray-100 flex-1">
                 {isLoading ? (
-                  <div className="p-8 text-center text-gray-400 text-sm flex flex-col items-center gap-2">
-                    <RefreshCw className="animate-spin text-primary" size={24} />
-                    <span>Memuat data tagihan peserta didik...</span>
+                  <div className="p-4 space-y-3">
+                    {Array.from({ length: 6 }).map((_, i) => (
+                      <div key={i} className="space-y-2">
+                        <div className="h-4 w-3/4 bg-gray-200 rounded animate-pulse" />
+                        <div className="h-3 w-1/2 bg-gray-200 rounded animate-pulse" />
+                      </div>
+                    ))}
                   </div>
                 ) : filteredStudents.length === 0 ? (
-                  <div className="p-8 text-center text-gray-400 text-sm">
+                  <div className="p-8 text-center text-gray-500 text-xs font-medium">
                     Tidak ada siswa yang sesuai dengan filter.
                   </div>
                 ) : (
@@ -885,12 +907,12 @@ _Wassalamu’alaikum Warahmatullahi Wabarakatuh._`;
                             setSelectedSiswaIds([s.id]);
                           }
                         }}
-                        className={`p-3.5 flex items-start gap-3 transition cursor-pointer hover:bg-blue-50/50 ${
-                          isActive ? 'bg-blue-50/80 border-l-4 border-primary' : ''
+                        className={`p-3.5 flex items-start gap-3 transition cursor-pointer ${
+                          isActive ? 'bg-primaryContainer/50' : 'hover:bg-slate-50'
                         }`}
                       >
                         {/* Checkbox Multi-Select */}
-                        <div 
+                        <div
                           className="pt-0.5 shrink-0 text-gray-400 hover:text-primary"
                           onClick={(e) => {
                             e.stopPropagation();
@@ -898,7 +920,7 @@ _Wassalamu’alaikum Warahmatullahi Wabarakatuh._`;
                           }}
                         >
                           {isSelected ? (
-                            <CheckSquare size={18} className="text-primary fill-blue-50" />
+                            <CheckSquare size={18} className="text-primary fill-primaryContainer" />
                           ) : (
                             <Square size={18} />
                           )}
@@ -906,85 +928,78 @@ _Wassalamu’alaikum Warahmatullahi Wabarakatuh._`;
 
                         {/* Student Details */}
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="font-bold text-sm text-gray-900 truncate">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className={`font-bold text-sm truncate ${isActive ? 'text-primary' : 'text-gray-900'}`}>
                               {s.nama}
                             </span>
-                            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-gray-100 text-gray-700 shrink-0">
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 shrink-0">
                               {s.kelas || '-'}
                             </span>
                           </div>
 
-                          <div className="text-xs text-gray-500 mt-0.5 flex items-center gap-2 font-mono">
+                          <div className="text-[11px] text-gray-500 mt-0.5 flex items-center gap-1.5 font-mono">
                             <span>NIPD: {s.nipd || '-'}</span>
                             <span>•</span>
-                            <span className="text-gray-400">{s.status_siswa || 'Reguler'}</span>
+                            <span>{s.status_siswa || 'Reguler'}</span>
                           </div>
 
                           {/* Status Tunggakan & Akses Ujian */}
-                          <div className="mt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                              {s.tunggakan > 0 ? (
-                                <span className="font-bold text-red-600 bg-red-50 border border-red-200 px-2 py-0.5 rounded">
-                                  Tunggakan: Rp {s.tunggakan.toLocaleString('id-ID')}
-                                </span>
-                              ) : (
-                                <span className="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-                                  LUNAS ({selectedAgendaObj.id})
-                                </span>
-                              )}
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                            {s.tunggakan > 0 ? (
+                              <span className="font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-full">
+                                Rp {s.tunggakan.toLocaleString('id-ID')}
+                              </span>
+                            ) : (
+                              <span className="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                                LUNAS
+                              </span>
+                            )}
 
-                              {/* Badge Hak Akses Ujian CBT */}
-                              {s.hasDispensasi ? (
-                                <span className="font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded text-[10px] flex items-center gap-1">
-                                  <ShieldCheck size={12} /> Izin Kepsek
-                                </span>
-                              ) : s.canTakeExam ? (
-                                <span className="font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded text-[10px] flex items-center gap-1">
-                                  <CheckCircle2 size={12} /> Ujian Terbuka
-                                </span>
-                              ) : (
-                                <span className="font-bold text-red-800 bg-red-100 border border-red-300 px-2 py-0.5 rounded text-[10px] flex items-center gap-1">
-                                  <ShieldAlert size={12} /> Akses Ditolak
-                                </span>
-                              )}
-                            </div>
-
-                            {/* Tombol Aksi Cepat: Dispensasi Kepsek & WA */}
-                            <div className="flex items-center gap-1">
-                              {s.tunggakan > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleToggleDispensasi(s);
-                                  }}
-                                  className={`px-2 py-0.5 rounded text-[11px] font-bold border transition flex items-center gap-1 ${
-                                    s.hasDispensasi 
-                                      ? 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100'
-                                      : 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
-                                  }`}
-                                  title={s.hasDispensasi ? 'Cabut Dispensasi Kepala Sekolah' : 'Beri Persetujuan / Dispensasi Kepala Sekolah'}
-                                >
-                                  {s.hasDispensasi ? 'Cabut Izin' : '+ Izin Kepsek'}
-                                </button>
-                              )}
-
-                              {s.tunggakan > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleKirimWa(s);
-                                  }}
-                                  className="p-1 hover:bg-emerald-100 rounded text-emerald-700 transition"
-                                  title="Kirim Pesan Tagihan via WA"
-                                >
-                                  <MessageCircle size={15} />
-                                </button>
-                              )}
-                            </div>
+                            {s.hasDispensasi ? (
+                              <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                <ShieldCheck size={11} /> Izin Kepsek
+                              </span>
+                            ) : s.canTakeExam ? (
+                              <span className="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                <CheckCircle2 size={11} /> Terbuka
+                              </span>
+                            ) : (
+                              <span className="font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                <ShieldAlert size={11} /> Ditolak
+                              </span>
+                            )}
                           </div>
+
+                          {/* Aksi Cepat */}
+                          {s.tunggakan > 0 && (
+                            <div className="mt-2 flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleDispensasi(s);
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition flex items-center gap-1 ${
+                                  s.hasDispensasi
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                    : 'bg-primaryContainer text-primary border-indigo-200 hover:bg-primary hover:text-white'
+                                }`}
+                              >
+                                {s.hasDispensasi ? 'Cabut Izin' : '+ Izin Kepsek'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleKirimWa(s);
+                                }}
+                                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white transition flex items-center gap-1"
+                                title="Kirim Pesan Tagihan via WA"
+                              >
+                                <MessageCircle size={12} /> WA
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -993,68 +1008,32 @@ _Wassalamu’alaikum Warahmatullahi Wabarakatuh._`;
               </div>
 
               {/* Footer Selected Counter */}
-              <div className="bg-gray-50 px-4 py-2 border-t border-gray-200 text-xs text-gray-600 flex justify-between items-center">
-                <span>{selectedSiswaIds.length} siswa dipilih</span>
+              <div className="bg-gray-50 px-4 py-2.5 border-t border-gray-200 text-xs text-gray-600 flex justify-between items-center">
+                <span className="font-semibold">{selectedSiswaIds.length} siswa dipilih</span>
                 {selectedSiswaIds.length > 0 && (
                   <button
                     onClick={() => setSelectedSiswaIds([])}
-                    className="text-gray-500 hover:text-red-600 underline font-medium"
+                    className="text-red-600 hover:underline font-bold"
                   >
                     Kosongkan
                   </button>
                 )}
               </div>
             </div>
-
-            {/* Quick Letter Preset Bar */}
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 space-y-3">
-              <span className="text-xs font-bold uppercase text-gray-500 tracking-wider block">
-                Penetapan Tanggal Surat & Batas Jatuh Tempo
-              </span>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-xs font-medium text-gray-600 block mb-1">Tanggal Surat</label>
-                  <input
-                    type="date"
-                    value={tglSurat}
-                    onChange={(e) => setTglSurat(e.target.value)}
-                    className="w-full bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-red-600 block mb-1 font-bold">Batas Pelunasan</label>
-                  <input
-                    type="date"
-                    value={tglJatuhTempo}
-                    onChange={(e) => setTglJatuhTempo(e.target.value)}
-                    className="w-full bg-red-50 border border-red-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-red-900 focus:outline-none focus:ring-2 focus:ring-red-500"
-                  />
-                </div>
-              </div>
-
-              <div className="text-[11px] text-gray-500 italic bg-slate-50 p-2 rounded border border-slate-200 space-y-0.5">
-                <div>Bendahara Sekolah (Supabase): <strong>{namaBendahara}</strong></div>
-                <div>Ketua Panitia Ujian (Supabase): <strong>{namaKetuaPanitia}</strong></div>
-              </div>
-            </div>
-
           </div>
 
-          {/* ============================================================== */}
-          {/* RIGHT PANEL: Live A4 Document Preview (lg:col-span-7)          */}
-          {/* ============================================================== */}
-          <div className="lg:col-span-7 flex flex-col items-center">
+          {/* RIGHT PANEL: Live A4 Document Preview (61.8%) */}
+          <div className="min-w-0 flex flex-col items-center">
             
             {/* Top Toolbar Preview (Non-Printable) */}
-            <div className="w-full max-w-[210mm] bg-white border border-gray-200 rounded-xl p-3 shadow-sm mb-4 flex justify-between items-center text-xs font-medium print:hidden">
+            <div className="w-full max-w-[210mm] bg-white border border-gray-200 rounded-2xl p-3.5 shadow-sm mb-4 flex justify-between items-center text-xs font-medium print:hidden">
               <div className="flex items-center gap-2">
-                <span className="font-bold text-gray-800">
-                  Pratinjau Dokumen ({studentsToPrint.length} Dokumen)
+                <span className="font-bold text-primary">
+                  Pratinjau Dokumen ({studentsToPrint.length} Surat)
                 </span>
                 {isBatchMode && (
-                  <span className="bg-red-100 text-red-700 font-bold px-2 py-0.5 rounded text-[10px] uppercase">
-                    Mode Masal
+                  <span className="bg-primaryContainer text-primary font-bold px-2.5 py-0.5 rounded-full text-[10px] uppercase">
+                    Mode Massal
                   </span>
                 )}
               </div>

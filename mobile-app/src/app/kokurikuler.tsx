@@ -276,14 +276,14 @@ export default function Kokurikuler() {
 
       <ScrollView refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} colors={['#1E257F']} tintColor="#1E257F" />} style={styles.content} keyboardShouldPersistTaps="handled">
         {isLoading ? (
-          <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
+          <ActivityIndicator size="large" color="#1E257F" style={{ marginTop: 40 }} />
         ) : dataKokurikuler.length === 0 ? (
           <Text style={styles.emptyText}>Tidak ada projek pada TA ini.</Text>
         ) : (
           dataKokurikuler.map(item => (
             <View key={item.id} style={styles.card}>
               <View style={styles.cardHeader}>
-                <View style={styles.iconCircle}><BookOpen size={20} color="#2a2c87" /></View>
+                <View style={styles.iconCircle}><BookOpen size={20} color="#1E257F" /></View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.projekName}>{item.nama_projek}</Text>
                   <Text style={styles.projekKoordinator}>Koord: {item.koordinator_nama || '-'}</Text>
@@ -397,7 +397,7 @@ export default function Kokurikuler() {
 
             <ScrollView style={styles.modalBodyFull} keyboardShouldPersistTaps="handled">
               {loadingAnggota ? (
-                <ActivityIndicator size="large" color="#2a2c87" style={{ marginTop: 40 }} />
+                <ActivityIndicator size="large" color="#1E257F" style={{ marginTop: 40 }} />
               ) : filteredSiswa.length === 0 ? (
                 <Text style={styles.emptyText}>Tidak ada siswa ditemukan.</Text>
               ) : (
@@ -459,7 +459,7 @@ export default function Kokurikuler() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f3f4f6' },
-  header: { backgroundColor: '#2a2c87', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
+  header: { backgroundColor: '#1E257F', paddingTop: 50, paddingBottom: 20, paddingHorizontal: 20 },
   headerRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
   backBtn: { marginRight: 16 },
   headerTitle: { fontSize: 22, fontWeight: 'bold', color: '#fff' },
@@ -469,7 +469,7 @@ const styles = StyleSheet.create({
   filterRow: { flexDirection: 'row', gap: 12, marginBottom: 12 },
   pickerWrapper: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, height: 48, justifyContent: 'center' },
   picker: { height: 48 },
-  btnAdd: { backgroundColor: '#2a2c87', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, borderRadius: 12, gap: 8 },
+  btnAdd: { backgroundColor: '#1E257F', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, borderRadius: 12, gap: 8 },
   btnAddText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
 
   content: { flex: 1, padding: 16 },
@@ -507,7 +507,7 @@ const styles = StyleSheet.create({
   pickerWrapperModal: { backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, overflow: 'hidden' },
   
   modalFooter: { padding: 20, borderTopWidth: 1, borderTopColor: '#f3f4f6', backgroundColor: '#fff' },
-  btnSaveModal: { backgroundColor: '#2a2c87', paddingVertical: 16, borderRadius: 12, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
+  btnSaveModal: { backgroundColor: '#1E257F', paddingVertical: 16, borderRadius: 12, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
   btnSaveModalText: { color: '#fff', fontSize: 16, fontWeight: 'bold' },
 
   // Modal Full Anggota

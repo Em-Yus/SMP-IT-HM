@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 import { Search, Plus, RefreshCw, Briefcase, FileDown, Info, Book, X, Save, CheckCircle, UserMinus, ShieldCheck, Edit, Contact, Camera, Upload, User } from 'lucide-react';
 import { menusConfig } from '../utils/menuConfig';
 import Swal from 'sweetalert2';
@@ -7,6 +8,7 @@ import { Link } from 'react-router-dom';
 import { getSapaanPegawai } from '../utils/sapaanHelper';
 
 export default function DataPegawai() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [dataPegawai, setDataPegawai] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -443,59 +445,88 @@ export default function DataPegawai() {
   });
 
   return (
-    <div>
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-primary flex items-center gap-2">
-            <Briefcase className="text-primary" /> Data Guru & Pegawai
-          </h2>
-          <p className="text-gray-500 text-sm mt-1">Kelola data seluruh guru dan staf administrasi sekolah.</p>
+    <div className="min-h-screen pb-16 space-y-[26px]">
+      {/* Sticky Page Header (Standar SMP IT HM 4B + Golden Ratio) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200"
+      >
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Briefcase size={20} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] font-bold text-primary tracking-[-0.015em] truncate">
+                Data Guru &amp; Pegawai
+              </h1>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-0.5 truncate">
+                Kelola data seluruh guru dan staf administrasi sekolah.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={fetchData}
+              disabled={isLoading}
+              className="inline-flex items-center gap-1.5 bg-white border border-gray-200 text-gray-700 px-4 py-2.5 rounded-[10px] font-semibold hover:bg-gray-50 transition text-[13px] leading-none cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw size={15} className={isLoading ? 'animate-spin' : ''} />
+              <span>Muat Ulang</span>
+            </button>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 bg-white border border-gray-200 text-gray-700 px-4 py-2.5 rounded-[10px] font-semibold hover:bg-gray-50 transition text-[13px] leading-none cursor-pointer"
+            >
+              <FileDown size={15} />
+              <span>Ekspor</span>
+            </button>
+            <Link
+              to="/pendaftaran-guru"
+              className="inline-flex items-center gap-1.5 bg-primary hover:bg-indigo-900 text-white px-4 py-2.5 rounded-[10px] font-bold shadow-xs transition text-[13px] leading-none"
+            >
+              <Plus size={15} />
+              <span>Tambah Pegawai</span>
+            </Link>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Link to="/pendaftaran-guru" className="bg-primary hover:bg-blue-900 text-white px-4 py-2 rounded-lg font-semibold shadow-sm transition flex items-center gap-2 text-sm">
-            <Plus size={16} /> Tambah Pegawai
-          </Link>
-          <button className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-semibold shadow-sm hover:bg-gray-50 transition flex items-center gap-2 text-sm">
-            <FileDown size={16} /> Export
-          </button>
-          <button onClick={fetchData} className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-semibold shadow-sm hover:bg-gray-50 transition flex items-center gap-2 text-sm">
-            <RefreshCw size={16} className={isLoading ? "animate-spin" : ""} /> Refresh
-          </button>
-        </div>
-      </div>
+      </header>
 
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 mb-6 flex flex-col md:flex-row gap-4 justify-between items-center">
+      <div className="bg-white p-4 sm:p-[26px] rounded-[16px] shadow-sm border border-gray-200 flex flex-col md:flex-row gap-4 justify-between items-center">
         <div className="flex-1 w-full relative">
-          <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400" size={18} />
-          <input 
-            type="text" 
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" size={16} />
+          <input
+            type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Cari nama atau NUPTK..." 
-            className="w-full pl-11 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-accent focus:bg-white outline-none text-sm font-medium transition text-primary"
+            placeholder="Cari nama atau NUPTK..."
+            className="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-[10px] focus:ring-2 focus:ring-primary focus:bg-white outline-none text-[13px] leading-[21px] font-medium transition text-gray-800"
           />
         </div>
       </div>
 
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse whitespace-nowrap">
-            <thead className="bg-gray-50 text-gray-600 uppercase text-xs font-bold border-b border-gray-100">
-              <tr>
-                <th className="px-6 py-4">Nama Lengkap</th>
-                <th className="px-6 py-4">NUPTK/NIP</th>
-                <th className="px-6 py-4">Status</th>
-                <th className="px-6 py-4 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 text-sm">
-              {isLoading ? (
-                <tr>
-                  <td colSpan="4" className="px-6 py-10 text-center text-gray-400">
-                    Memuat data...
+      {/* Tabel Data Pegawai (Standar Pola 1: overflow-clip langsung + .sticky-page-thead) */}
+      <div className="bg-white rounded-[16px] shadow-sm border border-gray-200 overflow-clip">
+        <table className="w-full text-left border-separate border-spacing-0 text-xs">
+          <thead className="sticky-page-thead bg-primary text-white uppercase font-bold tracking-wider">
+            <tr>
+              <th className="px-5 py-3 border-b border-indigo-900/40">Nama Lengkap</th>
+              <th className="px-5 py-3 border-b border-indigo-900/40">NUPTK/NIP</th>
+              <th className="px-5 py-3 border-b border-indigo-900/40 text-center">Status</th>
+              <th className="px-5 py-3 border-b border-indigo-900/40 text-center">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100 text-sm">
+            {isLoading ? (
+              [1, 2, 3, 4, 5].map((n) => (
+                <tr key={`skel-peg-${n}`}>
+                  <td colSpan="4" className="p-2.5 border-b border-gray-100">
+                    <div className="h-9 rounded-xl bg-gray-200 animate-pulse" />
                   </td>
                 </tr>
-              ) : filteredData.length === 0 ? (
+              ))
+            ) : filteredData.length === 0 ? (
                 <tr>
                   <td colSpan="4" className="px-6 py-10 text-center text-gray-400">
                     Tidak ada data pegawai.
@@ -511,22 +542,27 @@ export default function DataPegawai() {
                         Aktif
                       </span>
                     </td>
-                    <td className="px-6 py-4 text-center">
-                      <div className="flex justify-center gap-2">
-                        <button onClick={() => handleEditClick(item)} className="text-amber-600 bg-amber-50 hover:bg-amber-100 p-1.5 rounded transition" title="Edit Pegawai">
-                          <Edit size={18} />
+                    <td className="px-4 py-3.5 text-center">
+                      <div className="flex flex-wrap justify-center gap-1.5">
+                        <button type="button" onClick={() => handleEditClick(item)} className="inline-flex items-center gap-1 text-amber-800 bg-amber-50 hover:bg-amber-100 px-2.5 py-1.5 rounded-[8px] text-xs font-semibold transition cursor-pointer whitespace-nowrap" title="Edit Pegawai">
+                          <Edit size={13} />
+                          <span>Edit</span>
                         </button>
-                        <button onClick={() => handleOpenDetail(item)} className="text-blue-600 bg-blue-50 hover:bg-blue-100 p-1.5 rounded transition" title="Detail Pegawai">
-                          <Info size={18} />
+                        <button type="button" onClick={() => handleOpenDetail(item)} className="inline-flex items-center gap-1 text-primary bg-primaryContainer hover:bg-indigo-100 px-2.5 py-1.5 rounded-[8px] text-xs font-semibold transition cursor-pointer whitespace-nowrap" title="Detail Pegawai">
+                          <Info size={13} />
+                          <span>Detail</span>
                         </button>
-                        <button onClick={() => handleOpenJabatan(item)} className="text-indigo-600 bg-indigo-50 hover:bg-indigo-100 p-1.5 rounded transition" title="Atur Jabatan">
-                          <Briefcase size={18} />
+                        <button type="button" onClick={() => handleOpenJabatan(item)} className="inline-flex items-center gap-1 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1.5 rounded-[8px] text-xs font-semibold transition cursor-pointer whitespace-nowrap" title="Atur Jabatan">
+                          <Briefcase size={13} />
+                          <span>Jabatan</span>
                         </button>
-                        <button onClick={() => handleOpenPembelajaran(item)} className="text-emerald-600 bg-emerald-50 hover:bg-emerald-100 p-1.5 rounded transition" title="Atur Pembelajaran / Jam Mengajar">
-                          <Book size={18} />
+                        <button type="button" onClick={() => handleOpenPembelajaran(item)} className="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1.5 rounded-[8px] text-xs font-semibold transition cursor-pointer whitespace-nowrap" title="Atur Pembelajaran / Jam Mengajar">
+                          <Book size={13} />
+                          <span>Mapel</span>
                         </button>
-                        <button onClick={() => handleDeactivate(item)} className="text-red-600 bg-red-50 hover:bg-red-100 p-1.5 rounded transition" title="Nonaktifkan Pegawai">
-                          <UserMinus size={18} />
+                        <button type="button" onClick={() => handleDeactivate(item)} className="inline-flex items-center gap-1 text-rose-700 bg-rose-50 hover:bg-rose-100 px-2.5 py-1.5 rounded-[8px] text-xs font-semibold transition cursor-pointer whitespace-nowrap" title="Nonaktifkan Pegawai">
+                          <UserMinus size={13} />
+                          <span>Nonaktifkan</span>
                         </button>
                       </div>
                     </td>
@@ -535,7 +571,6 @@ export default function DataPegawai() {
               )}
             </tbody>
           </table>
-        </div>
       </div>
 
       {/* --- MODAL DETAIL PEGAWAI --- */}

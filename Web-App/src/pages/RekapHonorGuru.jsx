@@ -16,8 +16,10 @@ import {
   printHtmlViaIframe 
 } from '../utils/slipHonorHelper';
 import { getSapaanPegawai } from '../utils/sapaanHelper';
+import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
 
 export default function RekapHonorGuru() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [guruList, setGuruList] = useState([]);
   const [jabatanGuruMap, setJabatanGuruMap] = useState({});
   const [dataJabatanList, setDataJabatanList] = useState([]);
@@ -812,71 +814,80 @@ export default function RekapHonorGuru() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header (Hidden on Print) */}
-      <div className="print:hidden flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-[#1A1818] flex items-center gap-2">
-            <DollarSign className="text-[#1E257F]" /> Rekapitulasi Honorarium & Gaji Guru
-          </h2>
-          <p className="text-[#6C757D] text-sm mt-1">
-            Laporan honor lengkap berdasarkan kehadiran (Rp 5.000/hari), jam mengajar KBM (Rp 6.500/JP), tunjangan jabatan, dan apresiasi kinerja.
-          </p>
-        </div>
-
-        {/* Tombol Aksi Cetak Tetap di Kanan Header */}
-        {canViewAllHonors && (
-          <div className="flex items-center gap-3 flex-wrap">
-            <button
-              onClick={() => setAllSlipsModalOpen(true)}
-              className="flex items-center gap-2 bg-[#1E257F] hover:bg-[#1E257F]/90 text-white px-4 py-2.5 rounded-xl font-bold shadow-md shadow-[#1E257F]/20 transition"
-              title="Cetak slip honor guru terpilih sekaligus menyambung dalam 1 lembar A4"
-            >
-              <Printer size={18} /> Cetak Semua Slip ({filteredGuru.length})
-            </button>
-            <button
-              onClick={() => window.print()}
-              className="flex items-center gap-2 bg-[#2EC4B6] hover:bg-[#2EC4B6]/90 text-white px-4 py-2.5 rounded-xl font-bold shadow-md shadow-[#2EC4B6]/20 transition"
-              title="Cetak rekapitulasi tabel honor sekolah"
-            >
-              <FileText size={18} /> Cetak Rekap Sekolah
-            </button>
+    <div className="space-y-[26px]">
+      {/* Sticky Page Header */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <DollarSign size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight">
+                Rekapitulasi Honorarium &amp; Gaji Guru
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+                Laporan honor kehadiran (Rp 5.000/hari), KBM (Rp 6.500/JP), tunjangan jabatan, dan apresiasi kinerja.
+              </p>
+            </div>
           </div>
-        )}
-      </div>
 
-      {/* Summary Banner (Hidden on Print) */}
-      <div className="print:hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        <div className="bg-gradient-to-br from-[#1E257F] to-[#2E3A99] rounded-2xl p-5 text-white shadow-lg shadow-[#1E257F]/20">
-          <p className="text-[#ECEEFF] text-xs font-bold uppercase tracking-wider">
+          {canViewAllHonors && (
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                onClick={() => window.print()}
+                className="flex items-center gap-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-4 py-2.5 rounded-[10px] text-xs font-bold transition"
+                title="Cetak rekapitulasi tabel honor sekolah"
+              >
+                <FileText size={14} /> Cetak Rekap Sekolah
+              </button>
+              <button
+                onClick={() => setAllSlipsModalOpen(true)}
+                className="flex items-center gap-1.5 bg-primary hover:bg-primary/90 text-white px-4 py-2.5 rounded-[10px] text-xs font-bold shadow-sm transition"
+                title="Cetak slip honor guru terpilih sekaligus menyambung dalam 1 lembar A4"
+              >
+                <Printer size={14} /> Cetak Semua Slip ({filteredGuru.length})
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Summary Banner (Seragam Putih Bersih) */}
+      <div className="print:hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+        <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-sm">
+          <p className="text-gray-600 text-[11px] font-bold uppercase tracking-wider">
             {canViewAllHonors ? 'Total Anggaran Honor' : `Total Honor ${getSapaanPegawai()}`}
           </p>
-          <h3 className="text-2xl font-black mt-1">Rp {totalHonorSeluruhGuru.toLocaleString('id-ID')}</h3>
-          <p className="text-[#ECEEFF]/80 text-xs mt-1" dangerouslySetInnerHTML={{ __html: `Periode ${periodeBulanDisplay} ${selectedTahun}` }} />
+          <h3 className="text-xl font-extrabold text-primary tabular-nums mt-1">Rp {totalHonorSeluruhGuru.toLocaleString('id-ID')}</h3>
+          <p className="text-gray-500 text-xs mt-1" dangerouslySetInnerHTML={{ __html: `Periode ${periodeBulanDisplay} ${selectedTahun}` }} />
         </div>
-        <div className="bg-white rounded-2xl p-5 border border-[#E2E8F0] shadow-sm">
-          <p className="text-[#6C757D] text-xs font-bold uppercase tracking-wider">
+        <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-sm">
+          <p className="text-gray-600 text-[11px] font-bold uppercase tracking-wider">
             {canViewAllHonors ? 'Total Guru Terdaftar' : 'Akun Terdaftar'}
           </p>
-          <h3 className="text-2xl font-black text-[#1A1818] mt-1">
+          <h3 className="text-xl font-extrabold text-gray-900 tabular-nums mt-1">
             {canViewAllHonors ? `${filteredGuru.length} Orang` : (currentUser?.nama || `Akun ${getSapaanPegawai()}`)}
           </h3>
-          <p className="text-[#ADB5BD] text-xs mt-1">Status: Aktif Mengajar</p>
+          <p className="text-gray-500 text-xs mt-1">Status: Aktif Mengajar</p>
         </div>
-        <div className="bg-white rounded-2xl p-5 border border-[#E2E8F0] shadow-sm">
-          <p className="text-[#6C757D] text-xs font-bold uppercase tracking-wider">Standar Kehadiran</p>
-          <h3 className="text-2xl font-black text-[#00B4D8] mt-1">Rp 5.000 <span className="text-xs font-normal text-[#6C757D]">/ hari</span></h3>
-          <p className="text-[#6C757D] text-xs mt-1">Potong 50% jika telat/cepat</p>
+        <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-sm">
+          <p className="text-gray-600 text-[11px] font-bold uppercase tracking-wider">Standar Kehadiran</p>
+          <h3 className="text-xl font-extrabold text-primary tabular-nums mt-1">Rp 5.000 <span className="text-xs font-normal text-gray-500">/ hari</span></h3>
+          <p className="text-gray-500 text-xs mt-1">Potong 50% jika telat/cepat</p>
         </div>
-        <div className="bg-white rounded-2xl p-5 border border-[#E2E8F0] shadow-sm">
-          <p className="text-[#6C757D] text-xs font-bold uppercase tracking-wider">Standar KBM Mengajar</p>
-          <h3 className="text-2xl font-black text-[#1E257F] mt-1">Rp 6.500 <span className="text-xs font-normal text-[#6C757D]">/ JP</span></h3>
-          <p className="text-[#2EC4B6] text-xs mt-1 font-semibold">✓ Penuh, tanpa potongan telat</p>
+        <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-sm">
+          <p className="text-gray-600 text-[11px] font-bold uppercase tracking-wider">Standar KBM Mengajar</p>
+          <h3 className="text-xl font-extrabold text-primary tabular-nums mt-1">Rp 6.500 <span className="text-xs font-normal text-gray-500">/ JP</span></h3>
+          <p className="text-emerald-700 text-xs mt-1 font-semibold">✓ Penuh, tanpa potongan telat</p>
         </div>
-        <div className="bg-[#F2FBEB] rounded-2xl p-5 border border-[#84D43F]/30 shadow-sm">
-          <p className="text-[#1E257F] text-xs font-bold uppercase tracking-wider">Honor Guru Ngaji</p>
-          <h3 className="text-2xl font-black text-[#1E257F] mt-1">Rp 200.000 <span className="text-xs font-normal text-[#6C757D]">/ bln</span></h3>
-          <p className="text-[#84D43F] text-xs mt-1 font-semibold">✓ Khusus: Rp 100.000 (1/2 bln)</p>
+        <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-sm">
+          <p className="text-gray-600 text-[11px] font-bold uppercase tracking-wider">Honor Guru Ngaji</p>
+          <h3 className="text-xl font-extrabold text-emerald-700 tabular-nums mt-1">Rp 200.000 <span className="text-xs font-normal text-gray-500">/ bln</span></h3>
+          <p className="text-gray-500 text-xs mt-1">Khusus: Rp 100.000 (1/2 bln)</p>
         </div>
       </div>
 
@@ -1145,8 +1156,8 @@ export default function RekapHonorGuru() {
         </div>
       </div>
 
-      {/* Main Table (Visible on Screen & Print Rekap Sekolah) */}
-      <div className={`bg-white rounded-2xl shadow-sm border border-[#E2E8F0] overflow-hidden print:border-none print:shadow-none ${slipModalOpen || allSlipsModalOpen ? 'print:hidden' : ''}`}>
+      {/* Main Table (Pola 1 Sticky Header) */}
+      <div className={`bg-white rounded-2xl shadow-sm border border-gray-200 overflow-clip print:border-none print:shadow-none print:overflow-visible ${slipModalOpen || allSlipsModalOpen ? 'print:hidden' : ''}`}>
         {/* Printable Letterhead Rekap */}
         <div className="hidden print:block mb-4">
           <KopSurat dataLembaga={dataLembaga} />
@@ -1155,32 +1166,37 @@ export default function RekapHonorGuru() {
           </h3>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs sm:text-sm">
-            <thead>
-              <tr className="bg-[#F8F9FA] text-[#6C757D] uppercase text-[11px] font-bold tracking-wider border-b border-[#CBD5E1] print:bg-gray-100">
-                <th className="py-3 px-4">No</th>
-                <th className="py-3 px-4">Nama Guru & NIP</th>
-                <th className="py-3 px-4">Jabatan</th>
-                <th className="py-3 px-4 text-center">Kehadiran (Hari)</th>
-                <th className="py-3 px-4 text-right">Honor Kehadiran</th>
-                <th className="py-3 px-4 text-center">Total KBM (JP)</th>
-                <th className="py-3 px-4 text-right">Honor KBM</th>
-                <th className="py-3 px-4 text-right">Tunj. Jabatan</th>
-                <th className="py-3 px-4 text-right">Honor Guru Ngaji</th>
-                <th className="py-3 px-4 text-right">Apresiasi Kinerja</th>
-                <th className="py-3 px-4 text-right font-black text-[#1A1818]">Total Honor</th>
-                <th className="py-3 px-4 text-center print:hidden">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E2E8F0]">
-              {isLoading ? (
-                <tr>
-                  <td colSpan="12" className="text-center py-12 text-[#ADB5BD]">
-                    Memuat data rekapitulasi honor...
-                  </td>
+        <table className="w-full border-separate border-spacing-0 text-xs">
+          <thead className="sticky-page-thead bg-primary text-white print:static print:bg-gray-100 print:text-black">
+            <tr>
+              <th className="py-3 px-2.5 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">No</th>
+              <th className="py-3 px-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Nama Guru &amp; NIP</th>
+              <th className="py-3 px-3 text-left font-bold uppercase tracking-wider border-b border-indigo-900/40">Jabatan</th>
+              <th className="py-3 px-2.5 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">Hadir</th>
+              <th className="py-3 px-2.5 text-right font-bold uppercase tracking-wider border-b border-indigo-900/40">Honor Hadir</th>
+              <th className="py-3 px-2.5 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40">KBM (JP)</th>
+              <th className="py-3 px-2.5 text-right font-bold uppercase tracking-wider border-b border-indigo-900/40">Honor KBM</th>
+              <th className="py-3 px-2.5 text-right font-bold uppercase tracking-wider border-b border-indigo-900/40">Tunj. Jabatan</th>
+              <th className="py-3 px-2.5 text-right font-bold uppercase tracking-wider border-b border-indigo-900/40">Guru Ngaji</th>
+              <th className="py-3 px-2.5 text-right font-bold uppercase tracking-wider border-b border-indigo-900/40">Apresiasi</th>
+              <th className="py-3 px-3 text-right font-bold uppercase tracking-wider bg-[#14195C] border-b border-indigo-900/40 print:bg-gray-100">Total Honor</th>
+              <th className="py-3 px-3 text-center font-bold uppercase tracking-wider border-b border-indigo-900/40 print:hidden">Aksi</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {isLoading ? (
+              Array.from({ length: 6 }).map((_, i) => (
+                <tr key={i}>
+                  <td className="py-3 px-2.5 text-center"><div className="h-4 w-5 bg-gray-200 rounded animate-pulse mx-auto" /></td>
+                  <td className="py-3 px-3"><div className="h-4 w-36 bg-gray-200 rounded animate-pulse" /></td>
+                  <td className="py-3 px-3"><div className="h-4 w-24 bg-gray-200 rounded animate-pulse" /></td>
+                  {Array.from({ length: 8 }).map((__, j) => (
+                    <td key={j} className="py-3 px-2.5"><div className="h-4 w-14 bg-gray-200 rounded animate-pulse ml-auto" /></td>
+                  ))}
+                  <td className="py-3 px-3 text-center print:hidden"><div className="h-7 w-20 bg-gray-200 rounded-lg animate-pulse mx-auto" /></td>
                 </tr>
-              ) : filteredGuru.length === 0 ? (
+              ))
+            ) : filteredGuru.length === 0 ? (
                 <tr>
                   <td colSpan="12" className="text-center py-12 text-[#ADB5BD]">
                     Tidak ada data guru ditemukan.
@@ -1293,7 +1309,6 @@ export default function RekapHonorGuru() {
               </tr>
             </tfoot>
           </table>
-        </div>
 
         {/* Print Signatures */}
         <div className="hidden print:flex justify-between items-center mt-12 px-8 text-xs">
