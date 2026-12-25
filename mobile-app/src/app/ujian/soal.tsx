@@ -25,10 +25,15 @@ import { decode } from 'base64-arraybuffer';
 import * as XLSX from 'xlsx';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
+import * as Print from 'expo-print';
 import * as DocumentPicker from 'expo-document-picker';
 import CbtMobileMathText from '../../components/CbtMobileMathText';
 import CbtMobileMathToolbar, { MathTargetField } from '../../components/CbtMobileMathToolbar';
 import CbtZoomableImage from '../../components/CbtZoomableImage';
+import {
+  buildButirSoalPrintHtml,
+  PaketPrintMode,
+} from '../../utils/cbtPaketPrintHelper';
 import {
   ChevronLeft,
   ChevronDown,
@@ -57,6 +62,8 @@ import {
   Target,
   KeyRound,
   ClipboardList,
+  Printer,
+  Share2,
 } from 'lucide-react-native';
 import { supabase } from '../../../services/supabaseClient';
 import CbtKisiKisiModal from '../../components/CbtKisiKisiModal';
@@ -310,6 +317,45 @@ export default function UjianSoal() {
   // Modal State - Pengaturan Soal & Kisi-Kisi Siswa
   const [isModalPengaturanOpen, setIsModalPengaturanOpen] = useState(false);
   const [isKisiKisiModalOpen, setIsKisiKisiModalOpen] = useState(false);
+
+  // State Cetak PDF Butir Soal (terpisah dari cetak kotak Paket Soal)
+  const [isPrintSheetOpen, setIsPrintSheetOpen] = useState(false);
+  const [printMode, setPrintMode] = useState<PaketPrintMode>('soal');
+  const [printingPdf, setPrintingPdf] = useState(false);
+
+  const handleExecutePrintButir = async (action: 'print' | 'share') => {
+    if (!activeBank || printingPdf) return;
+    setPrintingPdf(true);
+    try {
+      const html = buildButirSoalPrintHtml(
+        {
+          bank: activeBank,
+          mapelName: activeBank?.data_mapel?.nama_mapel || findMapelName(activeBank?.mapel_id, activeBank?.tingkat_kelas) || '-',
+          soalList,
+        },
+        printMode
+      );
+      setIsPrintSheetOpen(false);
+      if (action === 'share') {
+        const { uri } = await Print.printToFileAsync({ html });
+        if (await Sharing.isAvailableAsync()) {
+          await Sharing.shareAsync(uri, {
+            mimeType: 'application/pdf',
+            UTI: 'com.adobe.pdf',
+            dialogTitle: `Bagikan Butir Soal ${activeBank?.kode_bank || ''}`,
+          });
+        } else {
+          await Print.printAsync({ html });
+        }
+      } else {
+        await Print.printAsync({ html });
+      }
+    } catch (err: any) {
+      Alert.alert('Gagal Mencetak', err?.message || 'Tidak dapat membuat PDF butir soal.');
+    } finally {
+      setPrintingPdf(false);
+    }
+  };
   const [savingPengaturan, setSavingPengaturan] = useState(false);
   const [pengaturanSoal, setPengaturanSoal] = useState({
     acak_soal: true,
@@ -572,6 +618,30 @@ export default function UjianSoal() {
   };
 
   const activeBank = bankList.find(b => String(b.id) === String(selectedBankId));
+
+  // Sinkronkan kebijakan jenis soal & batas kata dari paket soal yang sedang dibuka
+  useEffect(() => {
+    const raw = activeBank?.deskripsi;
+    if (!raw || !String(raw).trim().startsWith('{')) return;
+    try {
+      const parsed = JSON.parse(String(raw).trim());
+      const pol = parsed?.paket_policy;
+      if (pol) {
+        const list: string[] = Array.isArray(pol.jenisSoal)
+          ? pol.jenisSoal
+          : ['pilihan_ganda', 'isian_singkat', 'esai'];
+        const resolved = resolveSoalPolicySettings({
+          izinkan_soal_pg: list.includes('pilihan_ganda'),
+          izinkan_soal_isian: list.includes('isian_singkat'),
+          izinkan_soal_esai: list.includes('esai'),
+          minimal_kata_esai: Number(pol.minEsaiWords ?? 5) || 5,
+        });
+        setSoalPolicy(resolved);
+      }
+    } catch {
+      // Abaikan jika deskripsi teks biasa
+    }
+  }, [activeBank?.id, activeBank?.deskripsi]);
 
   const isMatematikaMapel = useMemo(() => {
     const mObj =
@@ -2495,6 +2565,15 @@ export default function UjianSoal() {
                     </TouchableOpacity>
                   </>
                 )}
+
+                <TouchableOpacity
+                  style={styles.butirActionBtnNeutral}
+                  onPress={() => setIsPrintSheetOpen(true)}
+                  accessibilityLabel="Cetak Butir Soal & Kunci Jawaban Terpisah"
+                >
+                  <Printer size={14} color="#1E257F" />
+                  <Text style={[styles.butirActionBtnNeutralText, { color: '#1E257F' }]}>Cetak</Text>
+                </TouchableOpacity>
               </View>
 
               {/* Filter Tabs Jenis Soal (Semua, PG, Isian, Esai) */}
@@ -4512,6 +4591,143 @@ export default function UjianSoal() {
           );
         }}
       />
+
+      {/* Bottom Sheet Cetak PDF Butir Soal (Terpisah dari Kartu Paket Soal) */}
+      <Modal
+        visible={isPrintSheetOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => !printingPdf && setIsPrintSheetOpen(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.6)', justifyContent: 'flex-end' }}>
+          <View
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderTopLeftRadius: 22,
+              borderTopRightRadius: 22,
+              paddingHorizontal: 16,
+              paddingTop: 16,
+              paddingBottom: Math.max(insets.bottom, 16),
+            }}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                paddingBottom: 12,
+                marginBottom: 12,
+                borderBottomWidth: 1,
+                borderBottomColor: '#F1F5F9',
+              }}
+            >
+              <Text style={{ fontSize: 16, fontWeight: '700', color: '#1E257F' }}>
+                Cetak Butir Soal ({activeBank?.kode_bank || '-'})
+              </Text>
+              <TouchableOpacity
+                disabled={printingPdf}
+                onPress={() => setIsPrintSheetOpen(false)}
+                hitSlop={8}
+              >
+                <X size={20} color="#334155" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ gap: 8, marginBottom: 14 }}>
+              {[
+                {
+                  id: 'soal' as PaketPrintMode,
+                  title: 'Naskah Soal Saja (Tanpa Kunci)',
+                  desc: 'Mencetak seluruh butir soal PG, Jawaban Singkat, & Esai',
+                },
+                {
+                  id: 'both' as PaketPrintMode,
+                  title: 'Naskah Soal + Kunci Jawaban Terpisah',
+                  desc: 'Kunci jawaban & rubrik dicetak di halaman baru tersendiri',
+                },
+                {
+                  id: 'kunci' as PaketPrintMode,
+                  title: 'Kunci Jawaban & Rubrik Saja',
+                  desc: 'Hanya mencetak kunci PG, jawaban singkat, & rubrik esai',
+                },
+              ].map((opt) => {
+                const active = printMode === opt.id;
+                return (
+                  <TouchableOpacity
+                    key={opt.id}
+                    activeOpacity={0.8}
+                    disabled={printingPdf}
+                    onPress={() => setPrintMode(opt.id)}
+                    style={{
+                      padding: 12,
+                      borderRadius: 12,
+                      borderWidth: 1.5,
+                      borderColor: active ? '#1E257F' : '#E2E8F0',
+                      backgroundColor: active ? '#ECEEFF' : '#F8F9FA',
+                    }}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: active ? '#1E257F' : '#1A1818' }}>
+                      {opt.title}
+                    </Text>
+                    <Text style={{ fontSize: 11, color: '#475569', marginTop: 2 }}>{opt.desc}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity
+                disabled={printingPdf || soalList.length === 0}
+                onPress={() => handleExecutePrintButir('share')}
+                style={{
+                  flex: 1,
+                  minHeight: 46,
+                  borderRadius: 12,
+                  backgroundColor: '#ECEEFF',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  opacity: printingPdf || soalList.length === 0 ? 0.5 : 1,
+                }}
+              >
+                {printingPdf ? (
+                  <ActivityIndicator color="#1E257F" />
+                ) : (
+                  <>
+                    <Share2 size={15} color="#1E257F" />
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: '#1E257F' }}>Bagikan PDF</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity
+                disabled={printingPdf || soalList.length === 0}
+                onPress={() => handleExecutePrintButir('print')}
+                style={{
+                  flex: 1,
+                  minHeight: 46,
+                  borderRadius: 12,
+                  backgroundColor: '#1E257F',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  opacity: printingPdf || soalList.length === 0 ? 0.5 : 1,
+                }}
+              >
+                {printingPdf ? (
+                  <ActivityIndicator color="#FFF" />
+                ) : (
+                  <>
+                    <Printer size={15} color="#FFF" />
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: '#FFF' }}>Cetak / PDF</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }

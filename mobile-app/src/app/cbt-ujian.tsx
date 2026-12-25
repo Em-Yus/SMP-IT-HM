@@ -2351,7 +2351,30 @@ export default function CbtUjian() {
       const targetBankId = targetBank.id;
       bankSoalIdRef.current = targetBankId;
       activeBankSkemaRef.current = targetBank?.skema_konversi || null;
-      setActiveBankKeyboardAman(Boolean(parseBankDeskripsiMeta(targetBank.deskripsi).keyboardAman));
+      const targetBankMeta = parseBankDeskripsiMeta(targetBank.deskripsi);
+      setActiveBankKeyboardAman(Boolean(targetBankMeta.keyboardAman));
+      try {
+        const rawDesc = String(targetBank.deskripsi || '').trim();
+        if (rawDesc.startsWith('{')) {
+          const parsedDesc = JSON.parse(rawDesc);
+          const pol = parsedDesc?.paket_policy;
+          if (pol) {
+            const jList: string[] = Array.isArray(pol.jenisSoal)
+              ? pol.jenisSoal
+              : ['pilihan_ganda', 'isian_singkat', 'esai'];
+            const policyPatch = {
+              izinkan_soal_pg: jList.includes('pilihan_ganda'),
+              izinkan_soal_isian: jList.includes('isian_singkat'),
+              izinkan_soal_esai: jList.includes('esai'),
+              minimal_kata_esai: Number(pol.minEsaiWords ?? 5) || 5,
+            };
+            settingsUjianRef.current = { ...(settingsUjianRef.current || {}), ...policyPatch };
+            setSettingsUjian((prev: any) => ({ ...(prev || {}), ...policyPatch }));
+          }
+        }
+      } catch {
+        // Abaikan jika deskripsi teks biasa
+      }
       const isWajibDijawab = typeof targetBank?.wajib_dijawab === 'boolean'
         ? targetBank.wajib_dijawab
         : Boolean(jRes?.data?.wajib_dijawab);
@@ -4252,7 +4275,7 @@ export default function CbtUjian() {
   if (currentStep === 'beranda') {
     return (
       <View style={styles.stepContainerLight}>
-        <LinearGradient colors={['#3740A1', '#1E257F']} style={styles.berandaHeader}>
+        <View style={[styles.berandaHeader, { backgroundColor: '#1E257F', paddingTop: Math.max(insets.top + 10, 44) }]}>
           <View style={styles.berandaHeaderRow}>
             <View style={{ flex: 1 }}>
               <Text style={styles.berandaTitle}>Beranda Ujian CBT</Text>
@@ -4281,7 +4304,7 @@ export default function CbtUjian() {
               </View>
             </View>
           </View>
-        </LinearGradient>
+        </View>
 
         <ScrollView
           style={{ flex: 1 }}

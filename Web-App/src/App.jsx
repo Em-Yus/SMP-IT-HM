@@ -80,6 +80,9 @@ import CbtTataTertibGuru from './pages/cbt/CbtTataTertibGuru';
 import CbtSopUjian from './pages/cbt/CbtSopUjian';
 import CbtJadwalUjian from './pages/cbt/CbtJadwalUjian';
 import CbtBankSoal from './pages/cbt/CbtBankSoal';
+import CbtKisiKisi from './pages/cbt/CbtKisiKisi';
+import CbtRuangPeserta from './pages/cbt/CbtRuangPeserta';
+import CbtPengaturanUjian from './pages/cbt/CbtPengaturanUjian';
 import CbtRuangPengawas from './pages/cbt/CbtRuangPengawas';
 import CbtLegerNilai from './pages/cbt/CbtLegerNilai';
 import CbtDaftarRemedial from './pages/cbt/CbtDaftarRemedial';
@@ -172,6 +175,9 @@ function App() {
           <Route path="/cbt/sop-ujian" element={<CbtSopUjian />} />
           <Route path="/cbt/jadwal" element={<CbtJadwalUjian />} />
           <Route path="/cbt/bank-soal" element={<CbtBankSoal />} />
+          <Route path="/cbt/kisi-kisi" element={<CbtKisiKisi />} />
+          <Route path="/cbt/ruang-peserta" element={<CbtRuangPeserta />} />
+          <Route path="/cbt/pengaturan-ujian" element={<CbtPengaturanUjian />} />
           <Route path="/cbt/pengawas/:jadwalId" element={<CbtRuangPengawas />} />
           <Route path="/cbt/nilai/:jadwalId" element={<CbtLegerNilai />} />
           <Route path="/cbt/remedial" element={<CbtDaftarRemedial />} />

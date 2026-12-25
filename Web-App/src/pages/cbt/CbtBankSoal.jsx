@@ -7,17 +7,21 @@ import {
   BookOpen, Plus, Trash2, Edit3, Upload, Download, CheckCircle2,
   HelpCircle, FileText, ChevronDown, Save, ArrowLeft, Search, Filter,
   Settings, X, Check, Eye, AlertCircle, Layers, CheckSquare, Radio,
-  Image as ImageIcon, Loader2, RefreshCw, Crop, Sparkles, Target, KeyRound, ClipboardList
+  Image as ImageIcon, Loader2, RefreshCw, Crop, Sparkles, Target, KeyRound, ClipboardList, Printer
 } from 'lucide-react';
 import CbtMathRenderer from '../../components/cbt/CbtMathRenderer';
 import CbtMathToolbar from '../../components/cbt/CbtMathToolbar';
 import CbtImageCropModal from '../../components/cbt/CbtImageCropModal';
 import CbtKisiKisiModal from '../../components/cbt/CbtKisiKisiModal';
+import CbtButirSoalPrintModal, {
+  CbtButirSoalPrintSheet,
+} from '../../components/cbt/CbtButirSoalPrintModal';
 import CbtZoomableImage from '../../components/cbt/CbtZoomableImage';
 import { useStickyPageHeader } from '../../hooks/useStickyPageHeader';
 import {
   DEFAULT_PAKET_POLICY,
   parseBankDeskripsiMeta,
+  paketPolicyToSoalPolicy,
   getBankPlainDeskripsi,
   serializeBankDeskripsiMeta,
   isKisiKisiOutdated,
@@ -217,6 +221,10 @@ export default function CbtBankSoal() {
   // Modal Pengaturan Soal & Modal Kisi-Kisi Siswa
   const [isPengaturanSoalOpen, setIsPengaturanSoalOpen] = useState(false);
   const [isKisiKisiModalOpen, setIsKisiKisiModalOpen] = useState(false);
+
+  // Modal Cetak Butir Soal A4 (terpisah dari cetak kotak Paket Soal)
+  const [isPrintButirOpen, setIsPrintButirOpen] = useState(false);
+  const [printButirMode, setPrintButirMode] = useState('soal'); // 'soal' | 'both' | 'kunci'
   const stickyHeaderRef = useStickyPageHeader();
   const [isBankPickerOpen, setIsBankPickerOpen] = useState(false);
   const [bankPickerQuery, setBankPickerQuery] = useState('');
@@ -342,6 +350,22 @@ export default function CbtBankSoal() {
     initPage();
     fetchSoalPolicy();
   }, [queryBankId, queryMapelId, queryKelasId, queryTingkat, queryJenisUjian, queryJadwalId]);
+
+  // Sinkronkan kebijakan jenis soal & batas kata dari paket soal yang sedang dibuka
+  useEffect(() => {
+    if (!selectedBank?.deskripsi) return;
+    const meta = parseBankDeskripsiMeta(selectedBank.deskripsi);
+    if (meta?.paketPolicy) {
+      const resolved = resolveSoalPolicySettings(paketPolicyToSoalPolicy(meta.paketPolicy));
+      setSoalPolicy(resolved);
+      setAiGenConfig((prev) => ({
+        ...prev,
+        jumlah_pg: resolved.allowPg ? prev.jumlah_pg : 0,
+        jumlah_isian: resolved.allowIsian ? prev.jumlah_isian : 0,
+        jumlah_esai: resolved.allowEsai ? prev.jumlah_esai : 0,
+      }));
+    }
+  }, [selectedBank?.id, selectedBank?.deskripsi]);
 
   const initPage = async () => {
     setLoading(true);
@@ -1986,7 +2010,27 @@ export default function CbtBankSoal() {
   }, [bankList, bankPickerQuery]);
 
   return (
-    <div className="min-h-screen pb-24 space-y-5 relative">
+    <>
+      <style>{`
+        @media print {
+          @page {
+            size: A4 portrait;
+            margin: 15mm 15mm 18mm 15mm;
+            @bottom-center {
+              content: "Halaman " counter(page) " dari " counter(pages);
+              font-family: Calibri, Arial, sans-serif;
+              font-size: 8.5pt;
+              color: #475569;
+            }
+          }
+          body {
+            background: #ffffff !important;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+        }
+      `}</style>
+      <div className="min-h-screen pb-24 space-y-5 relative print:hidden">
       {/* Sticky Page Header (Standar SMP IT HM 4B) */}
       <header
         ref={stickyHeaderRef}
@@ -2030,6 +2074,17 @@ export default function CbtBankSoal() {
               <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
               <span>Muat Ulang</span>
             </button>
+            {selectedBank && (
+              <button
+                type="button"
+                onClick={() => setIsPrintButirOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-xs font-bold transition cursor-pointer"
+                title="Cetak Butir Soal & Kunci Jawaban Terpisah"
+              >
+                <Printer size={14} />
+                <span>Cetak Butir</span>
+              </button>
+            )}
             {!selectedBank && (
               <button
                 type="button"
@@ -2425,6 +2480,16 @@ export default function CbtBankSoal() {
             >
               <Sparkles size={14} className="text-amber-200" />
               <span className="truncate">Generate AI</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsPrintButirOpen(true)}
+              className="flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-primary bg-primaryContainer hover:bg-indigo-100 border border-indigo-200 rounded-xl transition sm:flex-none cursor-pointer"
+              title="Cetak Naskah Butir Soal / Kunci Jawaban Terpisah"
+            >
+              <Printer size={14} />
+              <span>Cetak Butir</span>
             </button>
           </div>
 
@@ -4295,6 +4360,18 @@ export default function CbtBankSoal() {
         }}
       />
 
+      {/* Modal Cetak Butir Soal & Kunci Jawaban Terpisah */}
+      <CbtButirSoalPrintModal
+        isOpen={isPrintButirOpen}
+        bank={selectedBank}
+        mapelName={selectedBank?.data_mapel?.nama_mapel || activeMapel?.nama_mapel || '-'}
+        soalList={soalList}
+        mode={printButirMode}
+        onChangeMode={setPrintButirMode}
+        onPrint={() => window.print()}
+        onClose={() => setIsPrintButirOpen(false)}
+      />
+
       {/* Tombol Mengambang (FAB) Tambah Butir Soal — Selaras Konsep Mobile-App */}
       {selectedBank && (
         <button
@@ -4308,5 +4385,18 @@ export default function CbtBankSoal() {
         </button>
       )}
     </div>
+
+    {/* Container Cetak A4 Khusus Butir Soal (`@media print`) */}
+    {selectedBank && (
+      <div className="hidden print:block">
+        <CbtButirSoalPrintSheet
+          bank={selectedBank}
+          mapelName={selectedBank?.data_mapel?.nama_mapel || activeMapel?.nama_mapel || '-'}
+          soalList={soalList}
+          mode={printButirMode}
+        />
+      </div>
+    )}
+    </>
   );
 }

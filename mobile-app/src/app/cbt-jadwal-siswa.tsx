@@ -916,10 +916,15 @@ export default function CbtJadwalSiswa() {
 
   return (
     <View style={styles.container}>
-      {/* Header */}
-      <LinearGradient colors={['#3740A1', '#1E257F']} style={styles.header}>
+      {/* Header Solid #1E257F (Standar SMP IT HM 4B) */}
+      <View
+        style={[
+          styles.header,
+          { backgroundColor: '#1E257F', paddingTop: Math.max(insets.top + 10, 44), borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
+        ]}
+      >
         <View style={styles.headerRow}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} hitSlop={8}>
             <ChevronLeft color="#fff" size={24} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>Jadwal Ujian CBT</Text>
@@ -942,7 +947,7 @@ export default function CbtJadwalSiswa() {
             </View>
           </View>
         )}
-      </LinearGradient>
+      </View>
 
       {/* Filter Tabs (Dapat digeser horizontal agar tidak tumpang tindih) */}
       <View style={styles.tabsContainer}>
@@ -997,7 +1002,7 @@ export default function CbtJadwalSiswa() {
       {/* Content */}
       {loading ? (
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color="#3740A1" />
+          <ActivityIndicator size="large" color="#1E257F" />
           <Text style={styles.loadingText}>Memuat jadwal ujian...</Text>
         </View>
       ) : (
@@ -1007,7 +1012,7 @@ export default function CbtJadwalSiswa() {
             styles.scrollContent,
             { paddingBottom: Math.max(insets.bottom, Platform.OS === 'android' ? 48 : 24) + 36 },
           ]}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#3740A1']} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#1E257F']} tintColor="#1E257F" />}
         >
           {/* Banner Status Kelayakan Keuangan & Dispensasi Kepsek */}
           {isStudentActive && keuanganStatus && !keuanganStatus.isEligible && (

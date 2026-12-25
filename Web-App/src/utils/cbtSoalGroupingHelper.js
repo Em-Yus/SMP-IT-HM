@@ -51,9 +51,9 @@ export function resolveSoalPolicySettings(rawSettings) {
   const parsedMin = parseInt(rawSettings?.minimal_kata_esai, 10);
   const minEsaiWords = Number.isNaN(parsedMin) ? 5 : Math.max(2, Math.min(50, parsedMin));
   const maxIsianWords = Math.max(1, minEsaiWords - 1);
-  // Keringanan otomatis: jika Jawaban Singkat dinonaktifkan panitia, minimal kata Esai dilonggarkan jadi 1 kata
-  const isEsaiMinRelaxed = !allowIsian;
-  const effectiveMinEsaiWords = isEsaiMinRelaxed ? 1 : minEsaiWords;
+  // Kebijakan ketat: minimal kata Esai & maksimal kata Jawaban Singkat selalu berlaku tanpa keringanan meskipun ada kategori nonaktif
+  const isEsaiMinRelaxed = false;
+  const effectiveMinEsaiWords = minEsaiWords;
 
   const allowedTypes = [];
   if (allowPg) allowedTypes.push('pg');
@@ -187,9 +187,9 @@ export function validateGuruSoalByWordPolicy(jenisSoal, kunciJawaban, rubrikEsai
     };
   }
 
-  // Esai / Uraian (menggunakan effectiveMinEsaiWords: 1 kata bila Jawaban Singkat dimatikan, selain itu minEsaiWords)
+  // Esai / Uraian (ketat mengikuti minEsaiWords dalam kondisi kategori apa pun)
   const wc = countPlainWords(rubrikEsai);
-  const requiredEsaiWords = policy.effectiveMinEsaiWords;
+  const requiredEsaiWords = policy.minEsaiWords;
   if (wc < requiredEsaiWords) {
     return {
       valid: false,
@@ -197,9 +197,7 @@ export function validateGuruSoalByWordPolicy(jenisSoal, kunciJawaban, rubrikEsai
       wordCount: wc,
       maxIsianWords: policy.maxIsianWords,
       minEsaiWords: requiredEsaiWords,
-      message: policy.isEsaiMinRelaxed
-        ? 'Rubrik / pedoman jawaban Esai wajib diisi minimal 1 kata.'
-        : `Rubrik / pedoman jawaban Esai baru berisi ${wc} kata (minimal ${requiredEsaiWords} kata agar bukan sekadar jawaban singkat). Lengkapi uraian pedoman jawaban atau pindahkan soal ini ke kategori Jawaban Singkat.`,
+      message: `Rubrik / pedoman jawaban Esai baru berisi ${wc} kata (minimal ${requiredEsaiWords} kata agar bukan sekadar jawaban singkat). Lengkapi uraian pedoman jawaban atau pindahkan soal ini ke kategori Jawaban Singkat.`,
     };
   }
 

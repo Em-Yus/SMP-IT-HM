@@ -119,6 +119,33 @@ body {
   z-index: 20;
 }
 
+/* Auto-Marquee Kanan ke Kiri (khusus teks yang melebihi wadahnya) */
+@keyframes cbt-marquee-rtl {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.cbt-marquee-track {
+  display: inline-flex;
+  width: max-content;
+  will-change: transform;
+  animation: cbt-marquee-rtl var(--marquee-duration, 8s) linear infinite;
+}
+
+.cbt-marquee-wrap:hover .cbt-marquee-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cbt-marquee-track {
+    animation: none;
+  }
+}
+
 /* Native <dialog> modal scroll containment & backdrop (modern-web-guidance: dialog) */
 dialog:modal {
   overscroll-behavior: contain;

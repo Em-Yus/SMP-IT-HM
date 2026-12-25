@@ -185,13 +185,15 @@ export default function KisiKisiUjianSiswaScreen() {
 
   return (
     <View style={styles.container}>
-      {/* Header Fixed di Atas Layar */}
-      <LinearGradient
-        colors={['#1E257F', '#3740A1']}
-        style={[styles.header, { paddingTop: Math.max(insets.top, 20) + 12 }]}
+      {/* Header Solid #1E257F (Standar SMP IT HM 4B) */}
+      <View
+        style={[
+          styles.header,
+          { backgroundColor: '#1E257F', paddingTop: Math.max(insets.top + 10, 44), borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
+        ]}
       >
         <View style={styles.headerRow}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} hitSlop={8}>
             <ChevronLeft size={22} color="#ffffff" />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
@@ -209,7 +211,7 @@ export default function KisiKisiUjianSiswaScreen() {
             <Text style={styles.cbtShortcutText}>Jadwal</Text>
           </TouchableOpacity>
         </View>
-      </LinearGradient>
+      </View>
 
       {statusCheckError ? (
         <View style={styles.centerCard}>
@@ -265,6 +267,7 @@ export default function KisiKisiUjianSiswaScreen() {
       ) : (
         <ScrollView
           style={{ flex: 1 }}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,
             { paddingBottom: Math.max(insets.bottom, 48) + 56 },
@@ -277,6 +280,7 @@ export default function KisiKisiUjianSiswaScreen() {
                 loadData(true);
               }}
               colors={['#1E257F']}
+              tintColor="#1E257F"
             />
           }
         >

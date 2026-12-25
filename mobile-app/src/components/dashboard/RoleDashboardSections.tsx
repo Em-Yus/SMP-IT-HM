@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useContext, createContext } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import {
   ChevronDown,
@@ -42,7 +42,18 @@ interface RoleDashboardSectionsProps {
   tahunAjaran: string;
   semester: string;
   onNavigate: (mobileRoute: string) => void;
+  highlightedRoleId?: string | null;
+  expandTarget?: { id: string; seq: number } | null;
+  onSectionLayout?: (sectionId: string, y: number) => void;
 }
+
+const RoleSectionItemContext = createContext<{
+  isHighlighted: boolean;
+  expandSignal: number;
+}>({
+  isHighlighted: false,
+  expandSignal: 0,
+});
 
 function RoleSectionCard({
   title,
@@ -67,13 +78,20 @@ function RoleSectionCard({
   onNavigate: (mobileRoute: string) => void;
   children: React.ReactNode;
 }) {
+  const { isHighlighted, expandSignal } = useContext(RoleSectionItemContext);
   const [isOpen, setIsOpen] = useState(true);
   const visibleShortcuts = shortcuts.filter(
     (s) => canAccessRoute(allowedPermissions, s.to) && WEB_TO_MOBILE_ROUTE[s.to]
   );
 
+  useEffect(() => {
+    if (expandSignal > 0) {
+      setIsOpen(true);
+    }
+  }, [expandSignal]);
+
   return (
-    <View style={styles.sectionCard}>
+    <View style={[styles.sectionCard, isHighlighted && styles.sectionCardHighlighted]}>
       <TouchableOpacity
         style={styles.sectionHeader}
         onPress={() => setIsOpen((prev) => !prev)}
@@ -354,6 +372,9 @@ export default function RoleDashboardSections({
   tahunAjaran,
   semester,
   onNavigate,
+  highlightedRoleId = null,
+  expandTarget = null,
+  onSectionLayout,
 }: RoleDashboardSectionsProps) {
   const pressIfAllowed = (webRoute: string) => {
     if (canAccessRoute(allowedPermissions, webRoute) && WEB_TO_MOBILE_ROUTE[webRoute]) {
@@ -1233,7 +1254,29 @@ export default function RoleDashboardSections({
     }
   };
 
-  return <View style={{ gap: 14 }}>{orderedRoles.map(renderSection)}</View>;
+  return (
+    <View style={{ gap: 14 }}>
+      {orderedRoles.map((role, idx) => {
+        const sectionId = `role-section-${role.key}-${idx}`;
+        const ctxValue = {
+          isHighlighted: highlightedRoleId === sectionId,
+          expandSignal: expandTarget?.id === sectionId ? expandTarget.seq : 0,
+        };
+        return (
+          <View
+            key={sectionId}
+            onLayout={(e) => {
+              onSectionLayout?.(sectionId, e.nativeEvent.layout.y);
+            }}
+          >
+            <RoleSectionItemContext.Provider value={ctxValue}>
+              {renderSection(role)}
+            </RoleSectionItemContext.Provider>
+          </View>
+        );
+      })}
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
@@ -1248,6 +1291,14 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
     shadowRadius: 3,
+  },
+  sectionCardHighlighted: {
+    borderColor: '#84D43F',
+    borderWidth: 2,
+    elevation: 4,
+    shadowColor: '#1E257F',
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
   },
   sectionHeader: {
     flexDirection: 'row',

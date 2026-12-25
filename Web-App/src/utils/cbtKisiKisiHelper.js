@@ -312,6 +312,7 @@ export const DEFAULT_PAKET_POLICY = {
   minSoal: 30,
   maxSoal: 40,
   jenisSoal: ['pilihan_ganda', 'isian_singkat', 'esai'],
+  minEsaiWords: 5,
 };
 
 export function normalizePaketPolicy(raw) {
@@ -324,7 +325,20 @@ export function normalizePaketPolicy(raw) {
     ? (raw.jenisSoal ?? raw.jenis_soal).filter((j) => allowedValid.includes(j))
     : [];
   const jenisSoal = rawJenis.length > 0 ? Array.from(new Set(rawJenis)) : [...DEFAULT_PAKET_POLICY.jenisSoal];
-  return { minSoal, maxSoal, jenisSoal };
+  const parsedMinKata = parseInt(raw.minEsaiWords ?? raw.minimal_kata_esai ?? 5, 10);
+  const minEsaiWords = Number.isNaN(parsedMinKata) ? 5 : Math.max(2, Math.min(50, parsedMinKata));
+  return { minSoal, maxSoal, jenisSoal, minEsaiWords };
+}
+
+export function paketPolicyToSoalPolicy(paketPolicy) {
+  const pol = normalizePaketPolicy(paketPolicy) || DEFAULT_PAKET_POLICY;
+  const list = Array.isArray(pol.jenisSoal) ? pol.jenisSoal : DEFAULT_PAKET_POLICY.jenisSoal;
+  return {
+    izinkan_soal_pg: list.includes('pilihan_ganda'),
+    izinkan_soal_isian: list.includes('isian_singkat'),
+    izinkan_soal_esai: list.includes('esai'),
+    minimal_kata_esai: pol.minEsaiWords ?? 5,
+  };
 }
 
 export function parseBankDeskripsiMeta(rawDeskripsi) {

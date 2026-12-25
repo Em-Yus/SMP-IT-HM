@@ -17,6 +17,7 @@ import {
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Picker } from '@react-native-picker/picker';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -24,13 +25,21 @@ import {
   ChevronLeft,
   Edit3,
   Layers,
+  Printer,
   Search,
   Settings,
+  Share2,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react-native';
+import * as Print from 'expo-print';
+import * as Sharing from 'expo-sharing';
 import { supabase } from '../../../services/supabaseClient';
+import {
+  buildPaketSoalBoxPrintHtml,
+  countSoalByJenis,
+} from '../../utils/cbtPaketPrintHelper';
 import {
   getDefaultSemester,
   getDefaultTahunPelajaran,
@@ -51,7 +60,7 @@ function parsePaketMeta(raw: any) {
     kisi_kisi: null as any,
     keyboard_aman: false,
     soal_difficulty: null as any,
-    paket_policy: { minSoal: 30, maxSoal: 40, jenisSoal: ['pilihan_ganda', 'isian_singkat', 'esai'] },
+    paket_policy: { minSoal: 30, maxSoal: 40, jenisSoal: ['pilihan_ganda', 'isian_singkat', 'esai'], minEsaiWords: 5 },
   };
   if (!raw) return def;
   const s = String(raw).trim();
@@ -71,6 +80,7 @@ function parsePaketMeta(raw: any) {
             Array.isArray(pol.jenisSoal) && pol.jenisSoal.length > 0
               ? pol.jenisSoal
               : ['pilihan_ganda', 'isian_singkat', 'esai'],
+          minEsaiWords: Math.max(2, Math.min(50, Number(pol.minEsaiWords ?? 5) || 5)),
         },
       };
     } catch {
@@ -165,6 +175,12 @@ export default function PaketSoalScreen() {
   const [setMinSoal, setSetMinSoal] = useState('30');
   const [setMaxSoal, setSetMaxSoal] = useState('40');
   const [setJenisSoal, setSetJenisSoal] = useState<string[]>(['pilihan_ganda', 'isian_singkat', 'esai']);
+  const [setMinKataEsai, setSetMinKataEsai] = useState('5');
+
+  // Bottom Sheet Cetak PDF Kartu Paket Soal (khusus kotak Dokumen Rahasia)
+  const [printOpen, setPrintOpen] = useState(false);
+  const [printTargets, setPrintTargets] = useState<any[]>([]);
+  const [printingPdf, setPrintingPdf] = useState(false);
 
   const orderedMapels = useMemo(
     () =>
@@ -397,8 +413,12 @@ export default function PaketSoalScreen() {
           const prevMeta = parsePaketMeta(bank.deskripsi);
           const deskripsi = serializePaketMeta({
             ...prevMeta,
-            keyboard_aman: setKeyboardAman,
-            paket_policy: { minSoal: minVal, maxSoal: maxVal, jenisSoal: setJenisSoal },
+            paket_policy: {
+              minSoal: minVal,
+              maxSoal: maxVal,
+              jenisSoal: setJenisSoal,
+              minEsaiWords: Math.max(2, Math.min(50, Number(setMinKataEsai) || 5)),
+            },
           });
           return supabase
             .from('cbt_bank_soal')
@@ -481,6 +501,78 @@ export default function PaketSoalScreen() {
     );
   };
 
+  const handleOpenPrintSheet = (targets: any[]) => {
+    const valid = (targets || []).filter(Boolean);
+    if (valid.length === 0) return;
+    setPrintTargets(valid);
+    setPrintOpen(true);
+  };
+
+  const handleExecutePrintPdf = async (action: 'print' | 'share') => {
+    if (printTargets.length === 0 || printingPdf) return;
+    setPrintingPdf(true);
+    try {
+      const bankIds = printTargets.map((b) => b.id);
+      const CHUNK = 20;
+      const chunks: any[][] = [];
+      for (let i = 0; i < bankIds.length; i += CHUNK) {
+        chunks.push(bankIds.slice(i, i + CHUNK));
+      }
+
+      const responses = await Promise.all(
+        chunks.map((ids) =>
+          supabase
+            .from('cbt_soal')
+            .select('bank_soal_id, jenis_soal')
+            .in('bank_soal_id', ids)
+        )
+      );
+
+      const firstErr = responses.find((r) => r?.error)?.error;
+      if (firstErr) throw firstErr;
+
+      const soalByBank = new Map<string, any[]>();
+      responses.forEach((res) => {
+        (res.data || []).forEach((row: any) => {
+          const k = String(row.bank_soal_id);
+          if (!soalByBank.has(k)) soalByBank.set(k, []);
+          soalByBank.get(k)!.push(row);
+        });
+      });
+
+      const entries = printTargets.map((bank) => {
+        const mInfo = mapelMap.get(Number(bank.mapel_id)) || bank.data_mapel;
+        return {
+          bank,
+          mapelName: mInfo?.nama_mapel || '-',
+          counts: countSoalByJenis(soalByBank.get(String(bank.id)) || []),
+        };
+      });
+
+      const html = buildPaketSoalBoxPrintHtml(entries);
+      setPrintOpen(false);
+
+      if (action === 'share') {
+        const { uri } = await Print.printToFileAsync({ html });
+        if (await Sharing.isAvailableAsync()) {
+          await Sharing.shareAsync(uri, {
+            mimeType: 'application/pdf',
+            UTI: 'com.adobe.pdf',
+            dialogTitle: 'Bagikan Paket Soal PDF',
+          });
+        } else {
+          await Print.printAsync({ html });
+        }
+      } else {
+        await Print.printAsync({ html });
+      }
+    } catch (err: any) {
+      Alert.alert('Gagal Mencetak', err?.message || 'Tidak dapat membuat dokumen PDF paket soal.');
+    } finally {
+      setPrintingPdf(false);
+    }
+  };
+
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor="#1E257F" />
@@ -547,72 +639,100 @@ export default function PaketSoalScreen() {
             }}
             ListHeaderComponent={
               <View style={{ marginBottom: 14 }}>
-                {/* 2x2 KPI Seragam Putih */}
+                {/* 2x2 KPI Seragam Putih (Row-based flex: 1 agar presisi di semua lebar layar) */}
                 <View style={styles.kpiGrid}>
-                  <View style={styles.kpiCard}>
-                    <Text style={styles.kpiLabel}>TOTAL PAKET</Text>
-                    <Text style={[styles.kpiVal, { color: '#1E257F' }]}>{kpiStats.total}</Text>
+                  <View style={styles.kpiRow}>
+                    <View style={styles.kpiCard}>
+                      <Text style={styles.kpiLabel}>TOTAL PAKET</Text>
+                      <Text style={[styles.kpiVal, { color: '#1E257F' }]}>{kpiStats.total}</Text>
+                    </View>
+                    <View style={styles.kpiCard}>
+                      <Text style={styles.kpiLabel}>MAPEL BERURUTAN</Text>
+                      <Text style={styles.kpiVal}>{kpiStats.mapelUrut}</Text>
+                    </View>
                   </View>
-                  <View style={styles.kpiCard}>
-                    <Text style={styles.kpiLabel}>MAPEL BERURUTAN</Text>
-                    <Text style={styles.kpiVal}>{kpiStats.mapelUrut}</Text>
-                  </View>
-                  <View style={styles.kpiCard}>
-                    <Text style={styles.kpiLabel}>TERISI SOAL</Text>
-                    <Text style={[styles.kpiVal, { color: '#047857' }]}>{kpiStats.terisi}</Text>
-                  </View>
-                  <View style={styles.kpiCard}>
-                    <Text style={styles.kpiLabel}>BELUM TERISI</Text>
-                    <Text style={[styles.kpiVal, { color: kpiStats.kosong > 0 ? '#92400E' : '#047857' }]}>
-                      {kpiStats.kosong}
-                    </Text>
+                  <View style={styles.kpiRow}>
+                    <View style={styles.kpiCard}>
+                      <Text style={styles.kpiLabel}>TERISI SOAL</Text>
+                      <Text style={[styles.kpiVal, { color: '#047857' }]}>{kpiStats.terisi}</Text>
+                    </View>
+                    <View style={styles.kpiCard}>
+                      <Text style={styles.kpiLabel}>BELUM TERISI</Text>
+                      <Text style={[styles.kpiVal, { color: kpiStats.kosong > 0 ? '#92400E' : '#047857' }]}>
+                        {kpiStats.kosong}
+                      </Text>
+                    </View>
                   </View>
                 </View>
 
-                {/* Filter Card */}
+                {/* Filter Card (Dropdown 2 Kolom + Pencarian) */}
                 <View style={styles.filterCard}>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
-                    {daftarTahun.map((tp) => (
-                      <TouchableOpacity
-                        key={tp}
-                        onPress={() => setFilterTahun(tp)}
-                        style={[styles.chip, filterTahun === tp && styles.chipActive]}
-                      >
-                        <Text style={[styles.chipText, filterTahun === tp && styles.chipTextActive]}>{tp}</Text>
-                      </TouchableOpacity>
-                    ))}
-                    {(['Ganjil', 'Genap'] as const).map((sem) => (
-                      <TouchableOpacity
-                        key={sem}
-                        onPress={() => setFilterSemester(sem)}
-                        style={[styles.chip, filterSemester === sem && styles.chipActive]}
-                      >
-                        <Text style={[styles.chipText, filterSemester === sem && styles.chipTextActive]}>{sem}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </ScrollView>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
-                    {JENIS_OPTIONS.map((j) => (
-                      <TouchableOpacity
-                        key={j}
-                        onPress={() => setFilterJenis(j)}
-                        style={[styles.chip, filterJenis === j && styles.chipActive]}
-                      >
-                        <Text style={[styles.chipText, filterJenis === j && styles.chipTextActive]}>{j}</Text>
-                      </TouchableOpacity>
-                    ))}
-                    {['Semua', ...TINGKAT_OPTIONS].map((tk) => (
-                      <TouchableOpacity
-                        key={`tk-${tk}`}
-                        onPress={() => setFilterTingkat(tk)}
-                        style={[styles.chip, filterTingkat === tk && styles.chipActive]}
-                      >
-                        <Text style={[styles.chipText, filterTingkat === tk && styles.chipTextActive]}>
-                          {tk === 'Semua' ? 'Semua Kls' : `Kls ${tk}`}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </ScrollView>
+                  <View style={styles.filterRow}>
+                    <View style={styles.filterCol}>
+                      <Text style={styles.filterLabel}>TAHUN PELAJARAN</Text>
+                      <View style={styles.pickerBox}>
+                        <Picker
+                          selectedValue={filterTahun}
+                          onValueChange={(val) => setFilterTahun(String(val))}
+                          style={styles.picker}
+                          dropdownIconColor="#1E257F"
+                        >
+                          {daftarTahun.map((tp) => (
+                            <Picker.Item key={tp} label={tp} value={tp} />
+                          ))}
+                        </Picker>
+                      </View>
+                    </View>
+                    <View style={styles.filterCol}>
+                      <Text style={styles.filterLabel}>SEMESTER</Text>
+                      <View style={styles.pickerBox}>
+                        <Picker
+                          selectedValue={filterSemester}
+                          onValueChange={(val) => setFilterSemester(val as 'Ganjil' | 'Genap')}
+                          style={styles.picker}
+                          dropdownIconColor="#1E257F"
+                        >
+                          <Picker.Item label="Ganjil" value="Ganjil" />
+                          <Picker.Item label="Genap" value="Genap" />
+                        </Picker>
+                      </View>
+                    </View>
+                  </View>
+
+                  <View style={styles.filterRow}>
+                    <View style={styles.filterCol}>
+                      <Text style={styles.filterLabel}>JENIS UJIAN</Text>
+                      <View style={styles.pickerBox}>
+                        <Picker
+                          selectedValue={filterJenis}
+                          onValueChange={(val) => setFilterJenis(String(val))}
+                          style={styles.picker}
+                          dropdownIconColor="#1E257F"
+                        >
+                          {JENIS_OPTIONS.map((j) => (
+                            <Picker.Item key={j} label={j === 'Semua' ? 'Semua Jenis' : j} value={j} />
+                          ))}
+                        </Picker>
+                      </View>
+                    </View>
+                    <View style={styles.filterCol}>
+                      <Text style={styles.filterLabel}>TINGKAT KELAS</Text>
+                      <View style={styles.pickerBox}>
+                        <Picker
+                          selectedValue={filterTingkat}
+                          onValueChange={(val) => setFilterTingkat(String(val))}
+                          style={styles.picker}
+                          dropdownIconColor="#1E257F"
+                        >
+                          <Picker.Item label="Semua Kelas" value="Semua" />
+                          {TINGKAT_OPTIONS.map((tk) => (
+                            <Picker.Item key={tk} label={`Kelas ${tk}`} value={tk} />
+                          ))}
+                        </Picker>
+                      </View>
+                    </View>
+                  </View>
+
                   <View style={styles.searchWrap}>
                     <Search size={15} color="#6C757D" />
                     <TextInput
@@ -623,41 +743,61 @@ export default function PaketSoalScreen() {
                       placeholderTextColor="#94A3B8"
                     />
                   </View>
-                  {canManagePaket && filteredBanks.length > 0 && (
-                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-                      <TouchableOpacity
-                        activeOpacity={0.8}
-                        onPress={() => {
-                          const s = filteredBanks[0];
-                          const m = parsePaketMeta(s.deskripsi);
-                          setSetBulk(true);
-                          setSetTarget(null);
-                          setSetAcakSoal(s.acak_soal !== false);
-                          setSetAcakOpsi(s.acak_opsi !== false);
-                          setSetWajibDijawab(Boolean(s.wajib_dijawab));
-                          setSetModeBerkelanjutan(Boolean(s.mode_berkelanjutan));
-                          setSetKeyboardAman(m.keyboard_aman);
-                          setSetSkemaKonversi(s.skema_konversi || 'tanpa_konversi');
-                          setSetMinSoal(String(m.paket_policy.minSoal));
-                          setSetMaxSoal(String(m.paket_policy.maxSoal));
-                          setSetJenisSoal([...m.paket_policy.jenisSoal]);
-                          setSetOpen(true);
-                        }}
-                        style={[styles.btnSm, { flex: 1, justifyContent: 'center', backgroundColor: '#ECEEFF' }]}
-                      >
-                        <Settings size={14} color="#1E257F" />
-                        <Text style={[styles.btnSmText, { color: '#1E257F' }]}>
-                          Atur Semua ({filteredBanks.length})
-                        </Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        activeOpacity={0.8}
-                        onPress={handleBulkDelete}
-                        style={[styles.btnSm, { justifyContent: 'center', backgroundColor: '#FEF2F2' }]}
-                      >
-                        <Trash2 size={14} color="#B91C1C" />
-                        <Text style={[styles.btnSmText, { color: '#B91C1C' }]}>Hapus Semua</Text>
-                      </TouchableOpacity>
+
+                  {filteredBanks.length > 0 && (
+                    <View style={{ gap: 8, marginTop: 10 }}>
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <TouchableOpacity
+                          activeOpacity={0.8}
+                          onPress={() => handleOpenPrintSheet(filteredBanks)}
+                          style={[styles.btnSm, { flex: 1, justifyContent: 'center', backgroundColor: '#ECFDF5' }]}
+                        >
+                          <Printer size={14} color="#047857" />
+                          <Text style={[styles.btnSmText, { color: '#047857' }]} numberOfLines={1}>
+                            Cetak Semua ({filteredBanks.length})
+                          </Text>
+                        </TouchableOpacity>
+                        {canManagePaket && (
+                          <TouchableOpacity
+                            activeOpacity={0.8}
+                            onPress={() => {
+                              const s = filteredBanks[0];
+                              const m = parsePaketMeta(s.deskripsi);
+                              setSetBulk(true);
+                              setSetTarget(null);
+                              setSetAcakSoal(s.acak_soal !== false);
+                              setSetAcakOpsi(s.acak_opsi !== false);
+                              setSetWajibDijawab(Boolean(s.wajib_dijawab));
+                              setSetModeBerkelanjutan(Boolean(s.mode_berkelanjutan));
+                              setSetKeyboardAman(m.keyboard_aman);
+                              setSetSkemaKonversi(s.skema_konversi || 'tanpa_konversi');
+                              setSetMinSoal(String(m.paket_policy.minSoal));
+                              setSetMaxSoal(String(m.paket_policy.maxSoal));
+                              setSetJenisSoal([...m.paket_policy.jenisSoal]);
+                              setSetMinKataEsai(String(m.paket_policy.minEsaiWords || 5));
+                              setSetOpen(true);
+                            }}
+                            style={[styles.btnSm, { flex: 1, justifyContent: 'center', backgroundColor: '#ECEEFF' }]}
+                          >
+                            <Settings size={14} color="#1E257F" />
+                            <Text style={[styles.btnSmText, { color: '#1E257F' }]} numberOfLines={1}>
+                              Atur Semua ({filteredBanks.length})
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                      {canManagePaket && (
+                        <TouchableOpacity
+                          activeOpacity={0.8}
+                          onPress={handleBulkDelete}
+                          style={[styles.btnSm, { justifyContent: 'center', backgroundColor: '#FEF2F2' }]}
+                        >
+                          <Trash2 size={14} color="#B91C1C" />
+                          <Text style={[styles.btnSmText, { color: '#B91C1C' }]} numberOfLines={1}>
+                            Hapus Semua ({filteredBanks.length} Paket)
+                          </Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
                   )}
                 </View>
@@ -734,6 +874,14 @@ export default function PaketSoalScreen() {
                     </TouchableOpacity>
                     <TouchableOpacity
                       activeOpacity={0.8}
+                      onPress={() => handleOpenPrintSheet([item])}
+                      style={[styles.btnSm, { backgroundColor: '#ECFDF5' }]}
+                    >
+                      <Printer size={14} color="#047857" />
+                      <Text style={[styles.btnSmText, { color: '#047857' }]}>Cetak</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      activeOpacity={0.8}
                       onPress={() => {
                         setSetBulk(false);
                         setSetTarget(item);
@@ -746,6 +894,7 @@ export default function PaketSoalScreen() {
                         setSetMinSoal(String(minS));
                         setSetMaxSoal(String(maxS));
                         setSetJenisSoal([...pMeta.paket_policy.jenisSoal]);
+                        setSetMinKataEsai(String(pMeta.paket_policy.minEsaiWords || 5));
                         setSetOpen(true);
                       }}
                       style={[styles.btnSm, { backgroundColor: '#F1F3F5' }]}
@@ -943,12 +1092,26 @@ export default function PaketSoalScreen() {
                 })}
               </View>
 
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                <View style={{ flex: 1, paddingRight: 10 }}>
+                  <Text style={[styles.inputLabel, { marginBottom: 2 }]}>Minimal Kata Esai (Ketat)</Text>
+                  <Text style={{ fontSize: 11, color: '#64748B' }}>
+                    Isian maks. {Math.max(1, (Number(setMinKataEsai) || 5) - 1)} kata • Esai min. {Math.max(2, Number(setMinKataEsai) || 5)} kata
+                  </Text>
+                </View>
+                <TextInput
+                  style={[styles.input, { width: 72, textAlign: 'center', marginBottom: 0 }]}
+                  keyboardType="numeric"
+                  value={setMinKataEsai}
+                  onChangeText={setSetMinKataEsai}
+                />
+              </View>
+
               {[
                 { label: 'Acak Urutan Soal', val: setAcakSoal, set: setSetAcakSoal },
                 { label: 'Acak Urutan Opsi (A–D)', val: setAcakOpsi, set: setSetAcakOpsi },
                 { label: 'Wajib Jawab Semua', val: setWajibDijawab, set: setSetWajibDijawab },
                 { label: 'Mode Berkelanjutan (Linear)', val: setModeBerkelanjutan, set: setSetModeBerkelanjutan },
-                { label: 'Keyboard Aman (Anti-Terjemahan)', val: setKeyboardAman, set: setSetKeyboardAman },
               ].map((item) => (
                 <View key={item.label} style={styles.switchRow}>
                   <Text style={{ fontSize: 13, fontWeight: '600', color: '#1A1818' }}>{item.label}</Text>
@@ -982,6 +1145,80 @@ export default function PaketSoalScreen() {
                 </Text>
               )}
             </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Bottom Sheet Opsi Cetak PDF A4 */}
+      <Modal
+        visible={printOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => !printingPdf && setPrintOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.sheetBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={[styles.sheetCard, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>
+                {printTargets.length > 1
+                  ? `Cetak Semua (${printTargets.length} Paket)`
+                  : `Cetak: ${printTargets[0]?.kode_bank || 'Paket Soal'}`}
+              </Text>
+              <TouchableOpacity
+                disabled={printingPdf}
+                onPress={() => setPrintOpen(false)}
+                hitSlop={8}
+              >
+                <X size={20} color="#334155" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={{ fontSize: 12.5, color: '#475569', lineHeight: 18, marginBottom: 14 }}>
+              Akan mencetak <Text style={{ fontWeight: '800', color: '#1A1818' }}>{printTargets.length} kotak data paket soal</Text> (format A4 <Text style={{ fontWeight: '700' }}>Dokumen Rahasia</Text> berisi kode paket, mapel, kelas, semester, tahun pelajaran, &amp; komposisi jumlah soal).{'\n\n'}
+              Untuk mencetak naskah butir soal dan kunci jawaban, buka halaman <Text style={{ fontWeight: '700', color: '#1E257F' }}>Butir Soal</Text>.
+            </Text>
+
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity
+                disabled={printingPdf}
+                onPress={() => handleExecutePrintPdf('share')}
+                style={[
+                  styles.primaryBtn,
+                  {
+                    flex: 1,
+                    flexDirection: 'row',
+                    gap: 6,
+                    backgroundColor: '#ECEEFF',
+                  },
+                ]}
+              >
+                {printingPdf ? (
+                  <ActivityIndicator color="#1E257F" />
+                ) : (
+                  <>
+                    <Share2 size={15} color="#1E257F" />
+                    <Text style={[styles.primaryBtnText, { color: '#1E257F' }]}>Bagikan PDF</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity
+                disabled={printingPdf}
+                onPress={() => handleExecutePrintPdf('print')}
+                style={[styles.primaryBtn, { flex: 1, flexDirection: 'row', gap: 6 }]}
+              >
+                {printingPdf ? (
+                  <ActivityIndicator color="#FFF" />
+                ) : (
+                  <>
+                    <Printer size={15} color="#FFF" />
+                    <Text style={styles.primaryBtnText}>Cetak / PDF</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -1024,14 +1261,15 @@ const styles = StyleSheet.create({
     borderRadius: 16,
   },
   kpiGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
     gap: 10,
     marginBottom: 12,
   },
+  kpiRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
   kpiCard: {
-    width: '48.5%',
+    flex: 1,
     backgroundColor: '#FFF',
     borderRadius: 16,
     borderWidth: 1,
@@ -1046,6 +1284,35 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2E8F0',
     padding: 14,
+    gap: 10,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  filterCol: {
+    flex: 1,
+  },
+  filterLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#6C757D',
+    letterSpacing: 0.4,
+    marginBottom: 4,
+  },
+  pickerBox: {
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    overflow: 'hidden',
+    justifyContent: 'center',
+    height: 44,
+  },
+  picker: {
+    color: '#1A1818',
+    height: 50,
+    width: '100%',
   },
   chip: {
     paddingHorizontal: 12,

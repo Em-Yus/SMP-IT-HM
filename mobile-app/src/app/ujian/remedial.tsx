@@ -314,12 +314,11 @@ export default function UjianDaftarRemedialScreen() {
 
   return (
     <View style={styles.container}>
-      {/* Fixed Header */}
-      <LinearGradient
-        colors={['#1E257F', '#3b3e9e']}
+      {/* Header Solid #1E257F (Standar SMP IT HM 4B) */}
+      <View
         style={[
           styles.header,
-          { paddingTop: Math.max(insets.top, Platform.OS === 'android' ? 28 : 44) + 8 },
+          { backgroundColor: '#1E257F', paddingTop: Math.max(insets.top + 10, 44), borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
         ]}
       >
         <View style={styles.headerRow}>
@@ -327,6 +326,7 @@ export default function UjianDaftarRemedialScreen() {
             onPress={() => router.back()}
             style={styles.headerIconBtn}
             accessibilityLabel="Kembali"
+            hitSlop={8}
           >
             <ChevronLeft color="#ffffff" size={22} />
           </TouchableOpacity>
@@ -371,11 +371,12 @@ export default function UjianDaftarRemedialScreen() {
             </TouchableOpacity>
           </View>
         </View>
-      </LinearGradient>
+      </View>
 
       {/* Main Content */}
       <ScrollView
         style={styles.scrollView}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.scrollContent,
           { paddingBottom: Math.max(insets.bottom, 16) + 32 },
@@ -390,32 +391,28 @@ export default function UjianDaftarRemedialScreen() {
           />
         }
       >
-        {/* KPI Ringkasan (2x2 Grid) */}
-        <View style={styles.kpiGrid}>
-          <View style={[styles.kpiCard, { borderColor: '#EBD66C' }]}>
-            <View style={[styles.kpiIconBox, { backgroundColor: '#FEF9C3' }]}>
-              <Users size={18} color="#854D0E" />
-            </View>
-            <View style={styles.kpiTextWrap}>
-              <Text style={styles.kpiLabel}>SISWA TERDAMPAK</Text>
-              <Text style={[styles.kpiValue, { color: '#713F12' }]}>
+        {/* KPI Ringkasan (2x2 Explicit Rows — Seragam Putih Golden Ratio) */}
+        <View style={{ gap: 10, marginBottom: 14 }}>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <View style={{ flex: 1, backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', padding: 14 }}>
+              <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                SISWA TERDAMPAK
+              </Text>
+              <Text style={{ fontSize: 22, lineHeight: 28, fontWeight: '800', color: '#92400E', marginTop: 6, fontVariant: ['tabular-nums'] }}>
                 {matrix.summary.totalUniqueStudents}
               </Text>
             </View>
-          </View>
 
-          <View style={[styles.kpiCard, { borderColor: '#F5B7B1' }]}>
-            <View style={[styles.kpiIconBox, { backgroundColor: '#FDECEC' }]}>
-              <AlertCircle size={18} color="#b91c1c" />
-            </View>
-            <View style={styles.kpiTextWrap}>
-              <Text style={styles.kpiLabel}>ENTRI REMEDIAL (R)</Text>
-              <View style={styles.kpiValueRow}>
-                <Text style={[styles.kpiValue, { color: '#854D0E' }]}>
+            <View style={{ flex: 1, backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', padding: 14 }}>
+              <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                ENTRI REMEDIAL (R)
+              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                <Text style={{ fontSize: 22, lineHeight: 28, fontWeight: '800', color: '#B91C1C', fontVariant: ['tabular-nums'] }}>
                   {matrix.summary.totalRemedialCases}
                 </Text>
                 {includeBelumUjian && matrix.summary.totalSusulanCases > 0 && (
-                  <Text style={styles.kpiSubBadge}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: '#B91C1C', fontVariant: ['tabular-nums'] }}>
                     +{matrix.summary.totalSusulanCases} (S)
                   </Text>
                 )}
@@ -423,25 +420,21 @@ export default function UjianDaftarRemedialScreen() {
             </View>
           </View>
 
-          <View style={[styles.kpiCard, { borderColor: '#e0e7ff' }]}>
-            <View style={[styles.kpiIconBox, { backgroundColor: '#ECEEFF' }]}>
-              <BookOpen size={18} color="#1E257F" />
-            </View>
-            <View style={styles.kpiTextWrap}>
-              <Text style={styles.kpiLabel}>MAPEL TAMPIL</Text>
-              <Text style={[styles.kpiValue, { color: '#1E257F' }]}>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <View style={{ flex: 1, backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', padding: 14 }}>
+              <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                MAPEL TAMPIL
+              </Text>
+              <Text style={{ fontSize: 22, lineHeight: 28, fontWeight: '800', color: '#1E257F', marginTop: 6, fontVariant: ['tabular-nums'] }}>
                 {matrix.summary.totalMapelCount}
               </Text>
             </View>
-          </View>
 
-          <View style={[styles.kpiCard, { borderColor: '#e2e8f0' }]}>
-            <View style={[styles.kpiIconBox, { backgroundColor: '#f1f5f9' }]}>
-              <School size={18} color="#334155" />
-            </View>
-            <View style={styles.kpiTextWrap}>
-              <Text style={styles.kpiLabel}>ROMBEL TAMPIL</Text>
-              <Text style={[styles.kpiValue, { color: '#1e293b' }]}>
+            <View style={{ flex: 1, backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: '#E2E8F0', padding: 14 }}>
+              <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                ROMBEL TAMPIL
+              </Text>
+              <Text style={{ fontSize: 22, lineHeight: 28, fontWeight: '800', color: '#1A1818', marginTop: 6, fontVariant: ['tabular-nums'] }}>
                 {matrix.summary.totalKelasCount}
               </Text>
             </View>

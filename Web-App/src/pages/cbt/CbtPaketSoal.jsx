@@ -17,8 +17,12 @@ import {
   AlertCircle,
   Loader2,
   RotateCcw,
+  Printer,
 } from 'lucide-react';
 import { useStickyPageHeader } from '../../hooks/useStickyPageHeader';
+import CbtPaketSoalPrintModal, {
+  CbtPaketSoalPrintSheet,
+} from '../../components/cbt/CbtPaketSoalPrintModal';
 import {
   getDefaultTahunPelajaran,
   getDefaultSemester,
@@ -39,6 +43,7 @@ import {
   extractKkmAkademik,
   getSkemaKonversiLabel,
 } from '../../services/cbt/scoringService';
+import { normalizeJenisSoal } from '../../utils/cbtSoalGroupingHelper';
 
 const JENIS_OPTIONS = ['PSTS', 'PSAS', 'PSAT', 'PSAJ', 'Tugas'];
 const TINGKAT_OPTIONS = ['7', '8', '9'];
@@ -129,7 +134,13 @@ export default function CbtPaketSoal() {
     min_soal: DEFAULT_PAKET_POLICY.minSoal,
     max_soal: DEFAULT_PAKET_POLICY.maxSoal,
     jenis_soal: [...DEFAULT_PAKET_POLICY.jenisSoal],
+    min_kata_esai: DEFAULT_PAKET_POLICY.minEsaiWords,
   });
+
+  // Modal & state Cetak Kartu Paket Soal A4 (khusus kotak Dokumen Rahasia)
+  const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
+  const [isLoadingPrint, setIsLoadingPrint] = useState(false);
+  const [printItems, setPrintItems] = useState([]);
 
   const orderedMapels = useMemo(
     () =>
@@ -530,6 +541,7 @@ export default function CbtPaketSoal() {
       min_soal: policy.minSoal ?? 30,
       max_soal: policy.maxSoal ?? 40,
       jenis_soal: [...(policy.jenisSoal || DEFAULT_PAKET_POLICY.jenisSoal)],
+      min_kata_esai: policy.minEsaiWords ?? 5,
     });
     setIsPengaturanOpen(true);
   };
@@ -551,6 +563,7 @@ export default function CbtPaketSoal() {
       min_soal: policy.minSoal ?? 30,
       max_soal: policy.maxSoal ?? 40,
       jenis_soal: [...(policy.jenisSoal || DEFAULT_PAKET_POLICY.jenisSoal)],
+      min_kata_esai: policy.minEsaiWords ?? 5,
     });
     setIsPengaturanOpen(true);
   };
@@ -570,6 +583,7 @@ export default function CbtPaketSoal() {
       minSoal: minVal,
       maxSoal: maxVal,
       jenisSoal: [...pengaturanForm.jenis_soal],
+      minEsaiWords: Math.max(2, Math.min(50, parseInt(pengaturanForm.min_kata_esai, 10) || 5)),
     };
 
     const targets = isBulkPengaturan ? filteredBanks : [targetPengaturanBank];
@@ -583,7 +597,7 @@ export default function CbtPaketSoal() {
         const updatedDeskripsi = serializeBankDeskripsiMeta({
           catatan: existingMeta.catatan,
           kisiKisi: existingMeta.kisiKisi,
-          keyboardAman: Boolean(pengaturanForm.keyboard_aman),
+          keyboardAman: existingMeta.keyboardAman,
           soalDifficulty: existingMeta.soalDifficulty,
           paketPolicy: nextPolicy,
         });
@@ -730,8 +744,89 @@ export default function CbtPaketSoal() {
     }
   };
 
+  const handleOpenPrintPackages = async (targetBanks = []) => {
+    const validTargets = (Array.isArray(targetBanks) ? targetBanks : []).filter(Boolean);
+    if (validTargets.length === 0) return;
+
+    setIsPrintModalOpen(true);
+    setIsLoadingPrint(true);
+    setPrintItems([]);
+
+    try {
+      const bankIds = validTargets.map((b) => b.id);
+      const CHUNK_SIZE = 20;
+      const chunks = [];
+      for (let i = 0; i < bankIds.length; i += CHUNK_SIZE) {
+        chunks.push(bankIds.slice(i, i + CHUNK_SIZE));
+      }
+
+      const responses = await Promise.all(
+        chunks.map((ids) =>
+          supabase
+            .from('cbt_soal')
+            .select('bank_soal_id, jenis_soal')
+            .in('bank_soal_id', ids)
+        )
+      );
+
+      const firstErr = responses.find((r) => r?.error)?.error;
+      if (firstErr) throw firstErr;
+
+      const countsByBank = new Map();
+      responses.forEach((res) => {
+        (res.data || []).forEach((row) => {
+          const k = String(row.bank_soal_id);
+          if (!countsByBank.has(k)) {
+            countsByBank.set(k, { pg: 0, isian: 0, esai: 0 });
+          }
+          const jenis = normalizeJenisSoal(row.jenis_soal);
+          countsByBank.get(k)[jenis] += 1;
+        });
+      });
+
+      const prepared = validTargets.map((bank) => {
+        const mapelInfo = mapelUrutanMap.get(Number(bank.mapel_id)) || bank.data_mapel;
+        return {
+          bank,
+          mapelName: mapelInfo?.nama_mapel || '-',
+          counts: countsByBank.get(String(bank.id)) || { pg: 0, isian: 0, esai: 0 },
+        };
+      });
+      setPrintItems(prepared);
+    } catch (err) {
+      setIsPrintModalOpen(false);
+      Swal.fire(
+        'Gagal Menyiapkan Cetak',
+        err?.message || 'Tidak dapat memuat data paket soal untuk dicetak.',
+        'error'
+      );
+    } finally {
+      setIsLoadingPrint(false);
+    }
+  };
+
   return (
-    <div className="min-h-screen pb-12">
+    <>
+      <style>{`
+        @media print {
+          @page {
+            size: A4 portrait;
+            margin: 15mm 15mm 18mm 15mm;
+            @bottom-center {
+              content: "Halaman " counter(page) " dari " counter(pages);
+              font-family: Calibri, Arial, sans-serif;
+              font-size: 8.5pt;
+              color: #475569;
+            }
+          }
+          body {
+            background: #ffffff !important;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+        }
+      `}</style>
+      <div className="min-h-screen pb-12 print:hidden">
       {/* Centered Floating Overlay khusus proses berat Generate Massal */}
       {isGeneratingBulk && (
         <div
@@ -782,6 +877,16 @@ export default function CbtPaketSoal() {
               <RefreshCw size={14} className={isRefreshing ? 'animate-spin' : ''} />
               <span>Muat Ulang</span>
             </button>
+            {filteredBanks.length > 0 && (
+              <button
+                type="button"
+                onClick={() => handleOpenPrintPackages(filteredBanks)}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-primary text-xs font-bold transition cursor-pointer"
+              >
+                <Printer size={14} />
+                <span>Cetak Semua ({filteredBanks.length})</span>
+              </button>
+            )}
             {canManagePaket && (
               <>
                 <button
@@ -951,7 +1056,7 @@ export default function CbtPaketSoal() {
         </div>
 
         {/* Bar Aksi Massal untuk Semua Paket Terfilter */}
-        {canManagePaket && filteredBanks.length > 0 && (
+        {filteredBanks.length > 0 && (
           <div className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-gray-500">
               Aksi massal untuk <strong className="text-gray-800">{filteredBanks.length} paket soal</strong> yang tampil:
@@ -959,20 +1064,32 @@ export default function CbtPaketSoal() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={handleOpenBulkPengaturan}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primaryContainer hover:bg-indigo-100 text-primary border border-indigo-200 text-xs font-bold transition cursor-pointer"
+                onClick={() => handleOpenPrintPackages(filteredBanks)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-gray-50 text-primary border border-gray-200 text-xs font-bold transition cursor-pointer"
               >
-                <Settings size={14} />
-                <span>Pengaturan Semua ({filteredBanks.length})</span>
+                <Printer size={14} />
+                <span>Cetak Semua ({filteredBanks.length})</span>
               </button>
-              <button
-                type="button"
-                onClick={handleBulkDeleteFiltered}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold transition cursor-pointer"
-              >
-                <Trash2 size={14} />
-                <span>Hapus Semua ({filteredBanks.length})</span>
-              </button>
+              {canManagePaket && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleOpenBulkPengaturan}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primaryContainer hover:bg-indigo-100 text-primary border border-indigo-200 text-xs font-bold transition cursor-pointer"
+                  >
+                    <Settings size={14} />
+                    <span>Pengaturan Semua ({filteredBanks.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkDeleteFiltered}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold transition cursor-pointer"
+                  >
+                    <Trash2 size={14} />
+                    <span>Hapus Semua ({filteredBanks.length})</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -1162,6 +1279,15 @@ export default function CbtPaketSoal() {
                         >
                           <BookOpen size={13} />
                           <span>Butir</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenPrintPackages([bank])}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-[11px] transition cursor-pointer"
+                          title="Cetak Paket Soal (A4)"
+                        >
+                          <Printer size={13} />
+                          <span>Cetak</span>
                         </button>
                         <button
                           type="button"
@@ -1647,6 +1773,30 @@ export default function CbtPaketSoal() {
                     );
                   })}
                 </div>
+
+                {/* Batas Kata Jawaban (Ketat) */}
+                <div className="pt-2 border-t border-indigo-100 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-primary">
+                      Minimal Kata Jawaban Esai (Ketat)
+                    </div>
+                    <p className="text-[10.5px] text-gray-600 mt-0.5">
+                      Jawaban Singkat otomatis maks.{' '}
+                      <strong>{Math.max(1, (parseInt(pengaturanForm.min_kata_esai, 10) || 5) - 1)} kata</strong> • Esai min.{' '}
+                      <strong>{Math.max(2, parseInt(pengaturanForm.min_kata_esai, 10) || 5)} kata</strong>
+                    </p>
+                  </div>
+                  <input
+                    type="number"
+                    min="2"
+                    max="50"
+                    value={pengaturanForm.min_kata_esai}
+                    onChange={(e) =>
+                      setPengaturanForm((prev) => ({ ...prev, min_kata_esai: e.target.value }))
+                    }
+                    className="w-20 px-2.5 py-1.5 border border-indigo-200 rounded-xl bg-white font-bold text-center outline-none focus:ring-2 focus:ring-primary shrink-0"
+                  />
+                </div>
               </div>
 
               {[
@@ -1654,7 +1804,6 @@ export default function CbtPaketSoal() {
                 { key: 'acak_opsi', label: 'Acak Urutan Opsi Jawaban (A–D)' },
                 { key: 'wajib_dijawab', label: 'Wajib Jawab Semua Soal Sebelum Selesai' },
                 { key: 'mode_berkelanjutan', label: 'Mode Berkelanjutan (Linear)' },
-                { key: 'keyboard_aman', label: 'Keyboard Aman (Anti-Terjemahan Otomatis)' },
               ].map((item) => (
                 <label
                   key={item.key}
@@ -1717,6 +1866,22 @@ export default function CbtPaketSoal() {
           </div>
         </div>
       )}
+
+      <CbtPaketSoalPrintModal
+        isOpen={isPrintModalOpen}
+        isLoading={isLoadingPrint}
+        items={printItems}
+        onPrint={() => window.print()}
+        onClose={() => setIsPrintModalOpen(false)}
+      />
     </div>
+
+    {/* Container Cetak A4 Khusus Kotak Paket Soal (`@media print`) */}
+    {printItems.length > 0 && (
+      <div className="hidden print:block">
+        <CbtPaketSoalPrintSheet items={printItems} />
+      </div>
+    )}
+    </>
   );
 }

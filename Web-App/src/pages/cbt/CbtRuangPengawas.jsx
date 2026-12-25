@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../../services/supabaseClient';
 import Swal from 'sweetalert2';
@@ -21,6 +21,67 @@ import {
   evaluateEssayLocalFallback,
 } from '../../services/cbt/aiGradingService';
 import { getSapaanPegawai } from '../../utils/sapaanHelper';
+import { useStickyPageHeader } from '../../hooks/useStickyPageHeader';
+
+/**
+ * Teks otomatis bergeser kanan-ke-kiri (marquee) HANYA jika panjang teks melebihi lebar wadahnya.
+ */
+function MarqueeText({ children, className = '', as: Tag = 'span' }) {
+  const containerRef = useRef(null);
+  const measureRef = useRef(null);
+  const [overflowState, setOverflowState] = useState({ isOverflow: false, duration: 8 });
+
+  useEffect(() => {
+    const check = () => {
+      const container = containerRef.current;
+      const measure = measureRef.current;
+      if (!container || !measure) return;
+      const cs = window.getComputedStyle(container);
+      const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      const availableW = container.clientWidth - padX;
+      const sw = measure.scrollWidth;
+      const isOver = availableW > 0 && sw > availableW + 0.5;
+      const dur = Math.max(5.5, Number(((sw + 24) / 28).toFixed(2)));
+      setOverflowState((prev) =>
+        prev.isOverflow === isOver && Math.abs(prev.duration - dur) < 0.2
+          ? prev
+          : { isOverflow: isOver, duration: dur }
+      );
+    };
+
+    check();
+    const rafId = requestAnimationFrame(check);
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(check).catch(() => {});
+    }
+    let ro;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      ro = new ResizeObserver(check);
+      ro.observe(containerRef.current);
+      if (measureRef.current) ro.observe(measureRef.current);
+    }
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro?.disconnect();
+    };
+  }, [children]);
+
+  return (
+    <Tag ref={containerRef} className={`cbt-marquee-wrap block overflow-hidden whitespace-nowrap ${className}`}>
+      {overflowState.isOverflow ? (
+        <span
+          className="cbt-marquee-track"
+          style={{ '--marquee-duration': `${overflowState.duration}s` }}
+        >
+          <span ref={measureRef} className="inline-block pr-6">{children}</span>
+          <span aria-hidden="true" className="inline-block pr-6">{children}</span>
+        </span>
+      ) : (
+        <span ref={measureRef} className="inline-block">{children}</span>
+      )}
+    </Tag>
+  );
+}
 import { autoFinalizeExpiredCbtSessions } from '../../services/cbt/cbtAutoFinalizeService';
 import {
   resolveJadwalRemedialSusulanFlags,
@@ -35,6 +96,7 @@ export default function CbtRuangPengawas() {
   const { jadwalId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const stickyHeaderRef = useStickyPageHeader();
 
   const urlRuangId = searchParams.get('ruangId') || 'semua';
   const urlKelas = searchParams.get('kelas') || 'semua';
@@ -1770,77 +1832,123 @@ export default function CbtRuangPengawas() {
   }
 
   return (
-    <div className="bg-[#edfbf1] min-h-[100dvh] p-2.5 sm:p-4 md:p-6 space-y-3.5 sm:space-y-4 rounded-2xl sm:rounded-3xl">
-      {/* Header Utama Pengawasan (Persis Gambar 1) */}
-      <div className="bg-white p-3.5 sm:p-5 rounded-2xl shadow-sm border border-emerald-100/70 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 sm:gap-4">
-        {/* Sisi Kiri: Tombol Back, Badge Live, Judul & Meta */}
-        <div className="flex items-start md:items-center gap-3 min-w-0 w-full lg:w-auto">
-          <button
-            onClick={() => navigate('/cbt/jadwal')}
-            className="p-2 hover:bg-gray-100 text-slate-600 rounded-xl transition mt-0.5 md:mt-0 shrink-0"
-            title="Kembali ke Jadwal Ujian"
-          >
-            <ArrowLeft size={20} />
-          </button>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-0.5 bg-rose-50 border border-rose-300 text-rose-600 rounded-full text-[10px] sm:text-[11px] font-bold tracking-wide animate-pulse">
-                <Radio size={12} />
-                <span>LIVE MONITOR PENGAWAS</span>
-              </div>
-              {bukaRemedial && (
-                <span className="px-2.5 py-0.5 bg-amber-100 border border-amber-300 text-amber-800 rounded-full text-[10px] font-extrabold uppercase tracking-wide">
-                  ● Remedial Aktif
-                </span>
-              )}
-              {bukaSusulan && (
-                <span className="px-2.5 py-0.5 bg-rose-100 border border-rose-300 text-rose-800 rounded-full text-[10px] font-extrabold uppercase tracking-wide">
-                  ● Susulan Aktif
-                </span>
-              )}
-              <h1 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight truncate">
-                {jadwal?.nama_ujian || 'Ujian CBT'}
-              </h1>
+    <div className="min-h-screen pb-16 space-y-[26px]">
+      {/* Sticky Page Header (Standar SMP IT HM 4B + Golden Ratio Action Hierarchy) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => navigate('/cbt/jadwal')}
+              className="w-[42px] h-[42px] rounded-[10px] border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 flex items-center justify-center shrink-0 transition cursor-pointer"
+              title="Kembali ke Jadwal Ujian"
+              aria-label="Kembali ke Jadwal Ujian"
+            >
+              <ArrowLeft size={18} />
+            </button>
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Radio size={20} />
             </div>
-            <p className="text-[11px] sm:text-xs text-slate-500 font-medium mt-1">
-              Kelas: <strong>{jadwal?.data_kelas?.nama_kelas || '-'}</strong> • Mata Pelajaran:{' '}
-              <strong>{jadwal?.data_mapel?.nama_mapel || '-'}</strong> • Pengawas:{' '}
-              <strong>{jadwal?.pengawas?.nama || '-'}</strong>
-            </p>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <MarqueeText as="h1" className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] font-bold text-primary tracking-[-0.015em] max-w-full">
+                  {jadwal?.nama_ujian || 'Pengawasan Ujian CBT'}
+                </MarqueeText>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-full text-[10px] font-bold uppercase tracking-wider animate-pulse">
+                  <Radio size={11} />
+                  <span>Live Monitor</span>
+                </span>
+                {bukaRemedial && (
+                  <span className="px-2.5 py-0.5 bg-amber-50 border border-amber-200 text-amber-800 rounded-full text-[10px] font-bold uppercase tracking-wider">
+                    ● Remedial Aktif
+                  </span>
+                )}
+                {bukaSusulan && (
+                  <span className="px-2.5 py-0.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-full text-[10px] font-bold uppercase tracking-wider">
+                    ● Susulan Aktif
+                  </span>
+                )}
+              </div>
+              <MarqueeText as="p" className="text-[13px] leading-[21px] text-gray-600 mt-1 max-w-full">
+                Kelas: <strong className="text-gray-900">{jadwal?.data_kelas?.nama_kelas || '-'}</strong> • Mapel:{' '}
+                <strong className="text-gray-900">{jadwal?.data_mapel?.nama_mapel || '-'}</strong> • Pengawas:{' '}
+                <strong className="text-gray-900">{jadwal?.pengawas?.nama || '-'}</strong>
+              </MarqueeText>
+            </div>
+          </div>
+
+          {/* Action Hierarchy: Maksimal 1 Primary CTA Solid (TTD Selesai), lainnya Secondary */}
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate(`/cbt/cetak/hadir-peserta/${jadwalId}${buildPrintQueryString()}`)}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-white hover:bg-gray-50 text-gray-700 font-semibold text-[13px] leading-none rounded-[10px] border border-gray-200 transition cursor-pointer"
+              title="Cetak Daftar Hadir Peserta sesuai filter aktif"
+            >
+              <Printer size={15} className="text-gray-500 shrink-0" />
+              <span>Hadir Peserta</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate(`/cbt/cetak/berita-acara/${jadwalId}${buildPrintQueryString()}`)}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-white hover:bg-gray-50 text-gray-700 font-semibold text-[13px] leading-none rounded-[10px] border border-gray-200 transition cursor-pointer"
+              title="Cetak Berita Acara Ujian sesuai filter aktif"
+            >
+              <FileText size={15} className="text-gray-500 shrink-0" />
+              <span>Berita Acara</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenSignModal}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-primary hover:bg-indigo-900 text-white font-bold text-[13px] leading-none rounded-[10px] shadow-xs transition cursor-pointer"
+              title="Tanda Tangan Pengawas Selesai Ujian"
+            >
+              <PenTool size={15} className="shrink-0" />
+              <span>TTD Selesai</span>
+            </button>
           </div>
         </div>
+      </header>
 
-        {/* Sisi Kanan: 4 Counter KPI (TOTAL, AKTIF, SELESAI, TERBLOKIR) */}
-        <div className="grid grid-cols-4 gap-1.5 w-full lg:w-auto lg:flex lg:items-center lg:gap-2.5">
-          <div className="border border-blue-200 bg-blue-50/70 rounded-xl sm:rounded-2xl py-1.5 px-1.5 sm:py-2 sm:px-4 text-center lg:min-w-[85px] shadow-2xs">
-            <span className="text-[9px] sm:text-[10px] font-black text-blue-600 uppercase tracking-wider block truncate">TOTAL</span>
-            <span className="text-lg sm:text-2xl font-black text-blue-600 block">{totalSiswa}</span>
-          </div>
-          <div className="border border-emerald-200 bg-emerald-50/70 rounded-xl sm:rounded-2xl py-1.5 px-1.5 sm:py-2 sm:px-4 text-center lg:min-w-[85px] shadow-2xs">
-            <span className="text-[9px] sm:text-[10px] font-black text-emerald-600 uppercase tracking-wider block truncate">AKTIF</span>
-            <span className="text-lg sm:text-2xl font-black text-emerald-600 block">{sedangMengerjakanAktif}</span>
-          </div>
-          <div className="border border-purple-200 bg-purple-50/70 rounded-xl sm:rounded-2xl py-1.5 px-1.5 sm:py-2 sm:px-4 text-center lg:min-w-[85px] shadow-2xs">
-            <span className="text-[9px] sm:text-[10px] font-black text-purple-600 uppercase tracking-wider block truncate">SELESAI</span>
-            <span className="text-lg sm:text-2xl font-black text-purple-600 block">{sudahSelesai}</span>
-          </div>
-          <div className="border border-rose-200 bg-rose-50/70 rounded-xl sm:rounded-2xl py-1.5 px-1.5 sm:py-2 sm:px-4 text-center lg:min-w-[85px] shadow-2xs">
-            <span className="text-[9px] sm:text-[10px] font-black text-rose-600 uppercase tracking-wider block truncate">TERBLOKIR</span>
-            <span className="text-lg sm:text-2xl font-black text-rose-600 block">{diblokir}</span>
-          </div>
+      {/* 4 Kartu KPI Seragam Putih (Anti Pastel Pelangi — Standar SMP IT HM 4C + Golden Ratio) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white p-4 sm:p-[26px] rounded-[16px] border border-gray-200 shadow-sm">
+          <p className="text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600">Total Peserta</p>
+          <p className="text-[26px] leading-[34px] font-extrabold text-primary tabular-nums mt-1.5">{totalSiswa}</p>
+          <p className="text-[13px] leading-[21px] text-gray-600 mt-1">Terdaftar pada filter aktif</p>
+        </div>
+        <div className="bg-white p-4 sm:p-[26px] rounded-[16px] border border-gray-200 shadow-sm">
+          <p className="text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600">Sedang Aktif</p>
+          <p className="text-[26px] leading-[34px] font-extrabold text-emerald-700 tabular-nums mt-1.5">{sedangMengerjakanAktif}</p>
+          <p className="text-[13px] leading-[21px] text-gray-600 mt-1">Mengerjakan soal CBT</p>
+        </div>
+        <div className="bg-white p-4 sm:p-[26px] rounded-[16px] border border-gray-200 shadow-sm">
+          <p className="text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600">Sudah Selesai</p>
+          <p className="text-[26px] leading-[34px] font-extrabold text-gray-900 tabular-nums mt-1.5">{sudahSelesai}</p>
+          <p className="text-[13px] leading-[21px] text-gray-600 mt-1">Sesi ujian terkumpul</p>
+        </div>
+        <div className="bg-white p-4 sm:p-[26px] rounded-[16px] border border-gray-200 shadow-sm">
+          <p className="text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600">Terblokir</p>
+          <p className="text-[26px] leading-[34px] font-extrabold text-rose-700 tabular-nums mt-1.5">{diblokir}</p>
+          <p className="text-[13px] leading-[21px] text-gray-600 mt-1">Perlu verifikasi pengawas</p>
         </div>
       </div>
 
-      {/* Sub-Bar Filter Ruang, Filter Kelas, Pencarian Nama, & Dokumen Cetak (Adaptif: Mobile-App layout saat layar sempit) */}
-      <div className="cbt-filter-container bg-white/95 backdrop-blur-sm p-2.5 sm:p-3 rounded-2xl shadow-xs border border-emerald-100">
-        <div className="cbt-filter-layout">
-          {/* Baris 1 (Mobile) / Kiri (Desktop): Dropdown Ruang & Kelas sejajar 2 kolom */}
-          <div className="cbt-filter-selects">
-            {/* Dropdown Ruang */}
-            <div className="relative flex items-center min-w-0 bg-slate-50 border border-slate-200/90 hover:border-emerald-300 rounded-xl px-2.5 py-1.5 transition focus-within:ring-2 focus-within:ring-emerald-500 focus-within:bg-white">
-              <Building size={14} className="text-emerald-600 shrink-0 mr-1.5 pointer-events-none" />
+      {/* Panel Filter Ruang, Kelas, & Pencarian (Law of Proximity: label 6px di atas kontrol) */}
+      <div className="bg-white p-4 sm:p-[26px] rounded-[16px] shadow-sm border border-gray-200 space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-end">
+          {/* Dropdown Ruang */}
+          <div>
+            <label htmlFor="pengawas-filter-ruang" className="block text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600 mb-1.5">
+              Ruang Ujian
+            </label>
+            <div className="relative flex items-center bg-gray-50 border border-gray-200 rounded-[10px] px-3.5 py-2.5 focus-within:ring-2 focus-within:ring-primary focus-within:bg-white transition">
+              <Building size={15} className="text-primary shrink-0 mr-2 pointer-events-none" />
               <select
-                aria-label="Filter Ruangan"
+                id="pengawas-filter-ruang"
                 value={selectedRuangId}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -1850,7 +1958,7 @@ export default function CbtRuangPengawas() {
                   if (selectedKelas !== 'semua') p.kelas = selectedKelas;
                   setSearchParams(p);
                 }}
-                className="w-full min-w-0 bg-transparent text-xs font-bold text-slate-700 focus:outline-none cursor-pointer truncate pr-1"
+                className="w-full min-w-0 bg-transparent text-[13px] leading-[21px] font-semibold text-gray-800 focus:outline-none cursor-pointer truncate pr-1"
               >
                 <option value="semua">Semua Ruangan ({sesiList.length})</option>
                 {activeRuangTabs.map((tab) => {
@@ -1863,12 +1971,17 @@ export default function CbtRuangPengawas() {
                 })}
               </select>
             </div>
+          </div>
 
-            {/* Dropdown Kelas */}
-            <div className="relative flex items-center min-w-0 bg-slate-50 border border-slate-200/90 hover:border-emerald-300 rounded-xl px-2.5 py-1.5 transition focus-within:ring-2 focus-within:ring-emerald-500 focus-within:bg-white">
-              <Users size={14} className="text-emerald-600 shrink-0 mr-1.5 pointer-events-none" />
+          {/* Dropdown Kelas */}
+          <div>
+            <label htmlFor="pengawas-filter-kelas" className="block text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600 mb-1.5">
+              Kelas / Rombel
+            </label>
+            <div className="relative flex items-center bg-gray-50 border border-gray-200 rounded-[10px] px-3.5 py-2.5 focus-within:ring-2 focus-within:ring-primary focus-within:bg-white transition">
+              <Users size={15} className="text-primary shrink-0 mr-2 pointer-events-none" />
               <select
-                aria-label="Filter Kelas"
+                id="pengawas-filter-kelas"
                 value={selectedKelas}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -1878,7 +1991,7 @@ export default function CbtRuangPengawas() {
                   if (val !== 'semua') p.kelas = val;
                   setSearchParams(p);
                 }}
-                className="w-full min-w-0 bg-transparent text-xs font-bold text-slate-700 focus:outline-none cursor-pointer truncate pr-1"
+                className="w-full min-w-0 bg-transparent text-[13px] leading-[21px] font-semibold text-gray-800 focus:outline-none cursor-pointer truncate pr-1"
               >
                 <option value="semua">
                   Semua Kelas ({selectedRuangId !== 'semua' ? sesiList.filter(s => String(s.ruang_id) === String(selectedRuangId)).length : sesiList.length})
@@ -1898,86 +2011,69 @@ export default function CbtRuangPengawas() {
             </div>
           </div>
 
-          {/* Baris 2 (Mobile) / Tengah (Desktop): Pencarian Nama Siswa / NISN */}
-          <div className="cbt-filter-search">
-            <div className="relative flex-1 min-w-0">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nama siswa / NISN..."
-                className="w-full pl-8 pr-7 py-2 text-xs rounded-xl border border-slate-200/90 bg-slate-50 focus:bg-white text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition"
-              />
-              {searchQuery && (
+          {/* Pencarian Nama Siswa / NISN */}
+          <div className="sm:col-span-2 lg:col-span-1">
+            <label htmlFor="pengawas-filter-search" className="block text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600 mb-1.5">
+              Cari Peserta
+            </label>
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                <input
+                  id="pengawas-filter-search"
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari nama siswa / NISN..."
+                  className="w-full pl-9 pr-8 py-2.5 text-[13px] leading-[21px] rounded-[10px] border border-gray-200 bg-gray-50 focus:bg-white text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-primary transition"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 rounded-full cursor-pointer"
+                    title="Hapus pencarian"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+              {(searchQuery || selectedRuangId !== 'semua' || selectedKelas !== 'semua') && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 rounded-full"
-                  title="Hapus pencarian"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSelectedRuangId('semua');
+                    setSelectedKelas('semua');
+                    setSearchParams({});
+                  }}
+                  className="px-3.5 py-2.5 text-[13px] leading-[21px] font-semibold rounded-[10px] bg-primaryContainer text-primary hover:bg-indigo-100 transition shrink-0 cursor-pointer"
                 >
-                  <X size={13} />
+                  Reset
                 </button>
               )}
             </div>
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="px-2.5 py-2 text-xs font-bold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 transition shrink-0"
-              >
-                Reset
-              </button>
-            )}
-          </div>
-
-          {/* Baris 3 (Mobile) / Kanan (Desktop): Hadir Peserta | TTD Selesai | Berita Acara (sama seperti Mobile-App) */}
-          <div className="cbt-filter-docs">
-            <button
-              onClick={() => navigate(`/cbt/cetak/hadir-peserta/${jadwalId}${buildPrintQueryString()}`)}
-              className="flex items-center justify-center gap-1.5 px-2.5 py-2 bg-white hover:bg-gray-100 text-slate-700 font-bold text-[11px] sm:text-xs rounded-xl border border-gray-200 shadow-2xs transition cursor-pointer min-w-0"
-              title="Cetak Daftar Hadir Peserta sesuai filter aktif"
-            >
-              <Printer size={13} className="text-slate-500 shrink-0" />
-              <span className="truncate">Hadir Peserta</span>
-            </button>
-            <button
-              onClick={handleOpenSignModal}
-              className="flex items-center justify-center gap-1.5 px-2.5 py-2 bg-[#1E257F] hover:bg-blue-900 text-white font-bold text-[11px] sm:text-xs rounded-xl shadow-2xs transition cursor-pointer min-w-0"
-              title="Tanda Tangan Pengawas Selesai Ujian"
-            >
-              <PenTool size={13} className="shrink-0" />
-              <span className="truncate">TTD Selesai</span>
-            </button>
-            <button
-              onClick={() => navigate(`/cbt/cetak/berita-acara/${jadwalId}${buildPrintQueryString()}`)}
-              className="flex items-center justify-center gap-1.5 px-2.5 py-2 bg-white hover:bg-gray-100 text-slate-700 font-bold text-[11px] sm:text-xs rounded-xl border border-gray-200 shadow-2xs transition cursor-pointer min-w-0"
-              title="Cetak Berita Acara Ujian sesuai filter aktif"
-            >
-              <FileText size={13} className="text-slate-500 shrink-0" />
-              <span className="truncate">Berita Acara</span>
-            </button>
           </div>
         </div>
 
         {/* Baris Filter Cepat Remedial & Susulan (muncul saat mode Remedial/Susulan aktif atau ada peserta remedial/susulan) */}
         {showMakeupFilterBar && (
-          <div className="mt-2.5 pt-2.5 border-t border-emerald-100 flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-bold text-slate-500 mr-1">Filter Peserta:</span>
+          <div className="pt-3 border-t border-gray-100 flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mr-1">Filter Peserta:</span>
             {[
-              { key: 'semua', label: `Semua (${baseDisplayedSesiList.length})`, activeCls: 'bg-[#1E257F] text-white border-[#1E257F]' },
+              { key: 'semua', label: `Semua (${baseDisplayedSesiList.length})`, activeCls: 'bg-primary text-white border-primary' },
               { key: 'remedial_susulan', label: `Remedial & Susulan (${makeupCounts.combined})`, activeCls: 'bg-indigo-600 text-white border-indigo-600' },
-              { key: 'remedial', label: `Remedial (${makeupCounts.remedial})`, activeCls: 'bg-amber-500 text-white border-amber-500' },
+              { key: 'remedial', label: `Remedial (${makeupCounts.remedial})`, activeCls: 'bg-amber-600 text-white border-amber-600' },
               { key: 'susulan', label: `Susulan (${makeupCounts.susulan})`, activeCls: 'bg-rose-600 text-white border-rose-600' },
             ].map((tab) => (
               <button
                 key={tab.key}
                 type="button"
                 onClick={() => setModeFilter(tab.key)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition cursor-pointer ${
+                className={`px-3 py-1.5 rounded-full text-[11px] font-bold border transition cursor-pointer ${
                   modeFilter === tab.key
                     ? tab.activeCls
-                    : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
+                    : 'bg-gray-50 hover:bg-gray-100 text-gray-700 border-gray-200'
                 }`}
               >
                 {tab.label}
@@ -2210,27 +2306,27 @@ export default function CbtRuangPengawas() {
 
                 {/* ── LAYER 1: Pills Kiri Atas (Kelas & No. Meja - Tidak Tertutup) ── */}
                 <div className="absolute top-1.5 left-1.5 flex flex-col items-start gap-1 z-10 pointer-events-none max-w-[68px]">
-                  <span className="max-w-full truncate bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs">
+                  <MarqueeText className="max-w-full bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs">
                     {siswa.kelas || 'Kelas'}
-                  </span>
-                  <span className="max-w-full truncate bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs">
+                  </MarqueeText>
+                  <MarqueeText className="max-w-full bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs">
                     {siswa.nomor_meja ? `Meja ${siswa.nomor_meja}` : 'Meja -'}
-                  </span>
+                  </MarqueeText>
                 </div>
 
                 {/* ── LAYER 1: Pills Kanan Atas (Status & Sisa Waktu Berdetik - Tidak Tertutup) ── */}
                 <div className="absolute top-1.5 right-1.5 flex flex-col items-end gap-1 z-10 pointer-events-none max-w-[74px]">
-                  <span className={`max-w-full truncate text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs ${statusPillCls}`}>
+                  <MarqueeText className={`max-w-full text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs ${statusPillCls}`}>
                     {statusText}
-                  </span>
+                  </MarqueeText>
                   {makeupModeBadge && (
-                    <span className={`max-w-full truncate text-[8px] font-black px-1.5 py-0.5 rounded-full leading-none shadow-xs uppercase ${makeupModeBadge.cls}`}>
+                    <MarqueeText className={`max-w-full text-[8px] font-black px-1.5 py-0.5 rounded-full leading-none shadow-xs uppercase ${makeupModeBadge.cls}`}>
                       {makeupModeBadge.label}
-                    </span>
+                    </MarqueeText>
                   )}
-                  <span className="max-w-full truncate bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs font-mono">
+                  <MarqueeText className="max-w-full bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none shadow-xs font-mono">
                     {waktuText}
-                  </span>
+                  </MarqueeText>
                 </div>
 
                 {/* Live dot — tengah atas */}
@@ -2256,13 +2352,13 @@ export default function CbtRuangPengawas() {
                   onClick={(e) => e.stopPropagation()}
                 >
                   {/* Pill Nama */}
-                  <div className="bg-black/55 backdrop-blur-sm text-white text-[9px] font-bold px-2 py-0.5 rounded-full truncate text-center">
+                  <MarqueeText as="div" className="bg-black/55 backdrop-blur-sm text-white text-[9px] font-bold px-2 py-0.5 rounded-full text-center">
                     {studentDisplayName}
-                  </div>
+                  </MarqueeText>
                   {/* Pill NISN & NIPD */}
-                  <div className="bg-black/55 backdrop-blur-sm text-white/90 text-[8px] font-mono px-2 py-0.5 rounded-full truncate text-center">
+                  <MarqueeText as="div" className="bg-black/55 backdrop-blur-sm text-white/90 text-[8px] font-mono px-2 py-0.5 rounded-full text-center">
                     {[siswa.nisn && `NISN: ${siswa.nisn}`, siswa.nipd && `NIPD: ${siswa.nipd}`].filter(Boolean).join(' · ') || '—'}
-                  </div>
+                  </MarqueeText>
                   {/* 5 Tombol Aksi */}
                   <div className="flex gap-0.5 mt-1">
                     {/* 1. Pesan (Biru Muda) */}

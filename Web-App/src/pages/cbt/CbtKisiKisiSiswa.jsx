@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../../services/supabaseClient';
+import { useStickyPageHeader } from '../../hooks/useStickyPageHeader';
 import { resolveFreshSiswaSession } from '../../utils/resolveFreshSiswaSession';
 import { getArabicPrintFontCss } from '../../utils/arabicFontPrintCss';
 import {
@@ -50,6 +51,7 @@ function formatDateIndo(dateStr) {
 }
 
 export default function CbtKisiKisiSiswa() {
+  const stickyHeaderRef = useStickyPageHeader();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const queryBankId = searchParams.get('bankId');
@@ -238,94 +240,104 @@ export default function CbtKisiKisiSiswa() {
   };
 
   return (
-    <div className="space-y-5 max-w-6xl mx-auto">
-      {/* Header Sticky */}
-      <div className="sticky -top-4 md:-top-8 z-20 bg-[#F8F9FA]/95 backdrop-blur-sm pt-1 pb-2 print:hidden">
-        <div className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="p-3 rounded-xl bg-[#ECEEFF] text-[#1E257F] shrink-0">
-              <ClipboardList size={22} />
+    <div className="min-h-screen pb-16 space-y-[26px]">
+      {/* Sticky Page Header (Standar SMP IT HM 4B + Golden Ratio) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <ClipboardList size={20} />
             </div>
-            <div>
-              <h2 className="text-xl sm:text-2xl font-bold text-gray-800">
+            <div className="min-w-0">
+              <h1 className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] font-bold text-primary tracking-[-0.015em] truncate">
                 Kisi-Kisi Ujian CBT
-              </h2>
-              <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-                Panduan materi & indikator belajar {siswa?.kelas ? `untuk Kelas ${siswa.kelas}` : ''} (Tingkat {tingkatSiswa || '-'})
+              </h1>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-0.5 truncate">
+                Panduan materi &amp; indikator belajar {siswa?.kelas ? `untuk Kelas ${siswa.kelas}` : ''} (Tingkat {tingkatSiswa || '-'})
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Link
-              to="/cbt/jadwal-siswa"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#ECEEFF] hover:bg-[#1E257F] text-[#1E257F] hover:text-white text-xs font-bold transition"
-            >
-              <Laptop size={14} />
-              <span>Jadwal Ujian CBT</span>
-            </Link>
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={loadData}
               disabled={loading}
-              className="p-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-[10px] bg-white hover:bg-gray-50 border border-gray-200 text-gray-700 text-[13px] leading-none font-semibold transition cursor-pointer disabled:opacity-60"
               title="Muat ulang kisi-kisi"
             >
               <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+              <span>Muat Ulang</span>
             </button>
+            <Link
+              to="/cbt/jadwal-siswa"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-[10px] bg-primary hover:bg-indigo-900 text-white text-[13px] leading-none font-bold shadow-xs transition"
+            >
+              <Laptop size={15} />
+              <span>Jadwal Ujian CBT</span>
+            </Link>
           </div>
         </div>
-      </div>
+      </header>
 
       {statusCheckError ? (
-        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-3">
+        <div className="bg-amber-50 border border-amber-200 rounded-[16px] p-[26px] text-center space-y-3">
           <AlertCircle size={32} className="text-amber-600 mx-auto" />
           <h3 className="font-bold text-amber-900">Koneksi Tidak Stabil</h3>
-          <p className="text-xs text-amber-800">{statusCheckError}</p>
+          <p className="text-[13px] text-amber-800">{statusCheckError}</p>
           <button
             type="button"
             onClick={loadData}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[10px] bg-amber-600 hover:bg-amber-700 text-white text-[13px] font-bold transition cursor-pointer"
           >
             <RefreshCw size={14} />
             <span>Coba Lagi</span>
           </button>
         </div>
       ) : !isStudentActive ? (
-        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center space-y-3">
+        <div className="bg-rose-50 border border-rose-200 rounded-[16px] p-[26px] text-center space-y-3">
           <AlertCircle size={32} className="text-rose-600 mx-auto" />
           <h3 className="font-bold text-rose-900">Akun Siswa Tidak Aktif</h3>
-          <p className="text-xs text-rose-700">
+          <p className="text-[13px] text-rose-700">
             Kisi-kisi ujian hanya tersedia untuk peserta didik dengan status aktif.
           </p>
           <button
             type="button"
             onClick={loadData}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[10px] bg-rose-600 hover:bg-rose-700 text-white text-[13px] font-bold transition cursor-pointer"
           >
             <RefreshCw size={14} />
             <span>Muat Ulang</span>
           </button>
         </div>
       ) : loading ? (
-        <div className="bg-white rounded-2xl border border-gray-200 p-14 flex flex-col items-center justify-center gap-3">
-          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#1E257F]" />
-          <p className="text-xs font-semibold text-gray-500">Memuat kisi-kisi ujian kelas kamu...</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4" role="status" aria-live="polite">
+          {[1, 2, 3, 4].map((n) => (
+            <div key={`skel-kisi-${n}`} className="bg-white rounded-[16px] border border-gray-200 p-[26px] space-y-3 animate-pulse">
+              <div className="h-4 w-24 bg-gray-200 rounded-lg" />
+              <div className="h-6 w-2/3 bg-gray-200 rounded-lg" />
+              <div className="h-4 w-full bg-gray-200 rounded-lg" />
+              <div className="h-4 w-5/6 bg-gray-200 rounded-lg" />
+            </div>
+          ))}
         </div>
       ) : (
         <>
           {/* Filter Jenis Ujian & Pencarian */}
-          <div className="bg-white rounded-2xl border border-gray-200 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="bg-white rounded-[16px] border border-gray-200 p-4 sm:p-[26px] shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2">
               {jenisOptions.map((jenis) => (
                 <button
                   key={jenis}
                   type="button"
                   onClick={() => setFilterJenis(jenis)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  className={`px-4 py-2.5 rounded-[10px] text-[13px] leading-none font-bold transition cursor-pointer ${
                     filterJenis === jenis
-                      ? 'bg-[#1E257F] text-white shadow-sm'
-                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                      ? 'bg-primary text-white shadow-xs'
+                      : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'
                   }`}
                 >
                   {jenis}
@@ -334,19 +346,19 @@ export default function CbtKisiKisiSiswa() {
             </div>
 
             <div className="relative sm:w-72">
-              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari mata pelajaran atau materi..."
-                className="w-full pl-9 pr-8 py-2 rounded-xl bg-gray-50 focus:bg-white border border-gray-200 text-xs outline-none focus:ring-2 focus:ring-[#1E257F]"
+                className="w-full pl-9 pr-8 py-2.5 rounded-[10px] bg-gray-50 focus:bg-white border border-gray-200 text-[13px] leading-[21px] outline-none focus:ring-2 focus:ring-primary"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
                 >
                   <X size={14} />
                 </button>

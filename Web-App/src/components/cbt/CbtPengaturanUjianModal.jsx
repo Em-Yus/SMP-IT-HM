@@ -23,7 +23,7 @@ const CHECKBOX_PRIMARY_CLS =
 const CHECKBOX_DANGER_CLS =
   'cbt-setting-checkbox cbt-setting-checkbox-danger shrink-0 w-[18px] h-[18px] min-w-[18px] min-h-[18px] mt-0.5 rounded border-red-300 accent-[#dc2626] text-red-600 focus:ring-red-500 cursor-pointer';
 
-export default function CbtPengaturanUjianModal({ isOpen, onClose, onSaved }) {
+export default function CbtPengaturanUjianModal({ isOpen, onClose, onSaved, embedded = false }) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -292,7 +292,7 @@ export default function CbtPengaturanUjianModal({ isOpen, onClose, onSaved }) {
       }
 
       if (onSaved) onSaved({ ...settings, ...payload });
-      onClose();
+      if (!embedded && onClose) onClose();
     } catch (err) {
       console.error(err);
       const errMsg = err?.message || 'Gagal menyimpan pengaturan.';
@@ -310,12 +310,11 @@ export default function CbtPengaturanUjianModal({ isOpen, onClose, onSaved }) {
     }
   };
 
-  if (!isOpen) return null;
+  if (!isOpen && !embedded) return null;
 
-  return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden my-6 animate-in zoom-in-95 duration-200">
-        {/* Header Modal */}
+  const formInner = (
+    <>
+      {!embedded && (
         <div className="p-5 bg-gradient-to-r from-primary to-blue-900 text-white flex justify-between items-center">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-white/10 rounded-xl">
@@ -326,13 +325,14 @@ export default function CbtPengaturanUjianModal({ isOpen, onClose, onSaved }) {
               <p className="text-xs text-blue-200">Konfigurasi keamanan, timer, dan kebijakan ujian</p>
             </div>
           </div>
-          <button 
+          <button
             onClick={onClose}
             className="p-1 rounded-lg hover:bg-white/20 text-white transition"
           >
             <X size={20} />
           </button>
         </div>
+      )}
 
         {/* Konten Form */}
         <form onSubmit={handleSave} className="p-6 space-y-6 max-h-[75vh] overflow-y-auto">
@@ -465,9 +465,7 @@ export default function CbtPengaturanUjianModal({ isOpen, onClose, onSaved }) {
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-gray-800">Esai / Uraian</div>
                     <div className="text-[11px] text-gray-500 leading-snug mt-0.5">
-                      {liveSoalPolicy.isEsaiMinRelaxed
-                        ? 'Min. 1 kata (keringanan otomatis)'
-                        : `Min. ${liveSoalPolicy.minEsaiWords} kata uraian`}
+                      Min. {liveSoalPolicy.minEsaiWords} kata uraian (berlaku ketat)
                     </div>
                   </div>
                 </label>
@@ -479,18 +477,11 @@ export default function CbtPengaturanUjianModal({ isOpen, onClose, onSaved }) {
                     Minimal Jumlah Kata Jawaban Esai
                   </div>
                   <div className="text-[11px] text-gray-600 leading-snug mt-0.5">
-                    {liveSoalPolicy.isEsaiMinRelaxed ? (
-                      <>
-                        <strong>Keringanan otomatis aktif:</strong> Karena <strong>Jawaban Singkat</strong> sedang dinonaktifkan, batas minimal Esai otomatis dilonggarkan menjadi <strong>minimal 1 kata</strong> (guru tetap bisa menyimpan kunci 1 kata maupun uraian panjang). Angka di samping otomatis berlaku kembali jika Jawaban Singkat diaktifkan.
-                      </>
-                    ) : (
-                      <>
-                        Menjadi pemisah tegas: <strong>Jawaban Singkat</strong> otomatis maksimal{' '}
-                        <strong>{liveSoalPolicy.maxIsianWords} kata</strong>, sedangkan{' '}
-                        <strong>Esai / Uraian</strong> wajib minimal{' '}
-                        <strong>{liveSoalPolicy.minEsaiWords} kata</strong>. Guru cukup mengikuti format jenis soal yang dicentang di atas.
-                      </>
-                    )}
+                    Menjadi pemisah tegas dalam kondisi kategori apa pun:{' '}
+                    <strong>Jawaban Singkat</strong> wajib maksimal{' '}
+                    <strong>{liveSoalPolicy.maxIsianWords} kata</strong>, sedangkan{' '}
+                    <strong>Esai / Uraian</strong> wajib minimal{' '}
+                    <strong>{liveSoalPolicy.minEsaiWords} kata</strong> tanpa keringanan.
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -636,23 +627,40 @@ export default function CbtPengaturanUjianModal({ isOpen, onClose, onSaved }) {
 
           {/* Tombol Footer */}
           <div className="pt-4 border-t border-gray-100 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-5 py-2.5 text-gray-600 hover:bg-gray-100 rounded-xl font-semibold text-xs transition"
-            >
-              Tutup
-            </button>
+            {!embedded && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-5 py-2.5 text-gray-600 hover:bg-gray-100 rounded-xl font-semibold text-xs transition"
+              >
+                Tutup
+              </button>
+            )}
             <button
               type="submit"
               disabled={saving || loading}
-              className="flex items-center gap-2 px-6 py-2.5 bg-primary hover:bg-blue-900 text-white font-bold rounded-xl text-xs shadow-md transition disabled:opacity-50"
+              className="flex items-center gap-2 px-6 py-2.5 bg-primary hover:bg-blue-900 text-white font-bold rounded-xl text-xs shadow-md transition disabled:opacity-50 cursor-pointer"
             >
               <Save size={15} />
               <span>{loading ? 'Memuat...' : saving ? 'Menyimpan...' : 'Simpan Konfigurasi'}</span>
             </button>
           </div>
         </form>
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+        {formInner}
+      </div>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
+      <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden my-6 animate-in zoom-in-95 duration-200">
+        {formInner}
       </div>
     </div>
   );

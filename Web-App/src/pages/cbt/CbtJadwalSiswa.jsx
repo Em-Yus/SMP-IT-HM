@@ -31,6 +31,7 @@ import {
   CalendarClock
 } from 'lucide-react';
 import { supabase } from '../../services/supabaseClient';
+import { useStickyPageHeader } from '../../hooks/useStickyPageHeader';
 import { resolveFreshSiswaSession } from '../../utils/resolveFreshSiswaSession';
 import Swal from 'sweetalert2';
 import { checkSiswaCbtExamEligibility } from '../../utils/cbtKeuanganHelper';
@@ -129,6 +130,7 @@ const DEFAULT_PENGATURAN_UJIAN = {
 
 export default function CbtJadwalSiswa() {
   const navigate = useNavigate();
+  const stickyHeaderRef = useStickyPageHeader();
   const componentUid = useId();
   const [siswa, setSiswa] = useState(null);
   const [jadwalList, setJadwalList] = useState([]);
@@ -907,106 +909,114 @@ export default function CbtJadwalSiswa() {
   };
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto pb-12">
-      {/* Header Banner */}
-      <div className="bg-gradient-to-r from-primary to-[#281b54] text-white p-6 md:p-8 rounded-3xl shadow-lg relative overflow-hidden">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <div className="inline-flex items-center gap-2 bg-white/20 px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider mb-2 backdrop-blur-sm">
-              <Radio size={14} className="animate-pulse text-red-300" />
-              <span>Computer-Based Test (CBT)</span>
+    <div className="min-h-screen pb-16 space-y-[26px]">
+      {/* Sticky Page Header (Standar SMP IT HM 4B + Golden Ratio) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200"
+      >
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Radio size={20} />
             </div>
-            <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">Jadwal & Ruang Ujian CBT</h1>
-            <p className="text-white/80 text-sm mt-1">
-              Daftar sesi ujian online, jadwal pelaksanaan, alokasi ruang, dan nomor meja kamu.
-            </p>
-          </div>
-
-          {/* Info Siswa */}
-          {siswa && (
-            <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/15 min-w-[240px]">
-              <p className="text-xs text-white/70 font-semibold uppercase tracking-wider">Identitas Peserta</p>
-              <p className="text-base font-bold text-white truncate mt-0.5">{siswa.nama || 'Siswa'}</p>
-              <p className="text-xs text-white/80 mt-1">
-                Kelas: <span className="font-semibold text-white">{siswa.kelas || '-'}</span> • NISN:{' '}
-                <span className="font-semibold text-white">{siswa.nisn || siswa.nipd || '-'}</span>
+            <div className="min-w-0">
+              <h1 className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] font-bold text-primary tracking-[-0.015em] truncate">
+                Jadwal &amp; Ruang Ujian CBT
+              </h1>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-0.5 truncate">
+                {siswa ? (
+                  <>
+                    <strong className="text-gray-900">{siswa.nama || 'Siswa'}</strong> • Kelas{' '}
+                    <strong className="text-gray-900">{siswa.kelas || '-'}</strong> • NISN{' '}
+                    <strong className="text-gray-900">{siswa.nisn || siswa.nipd || '-'}</strong>
+                  </>
+                ) : (
+                  'Daftar sesi ujian online, alokasi ruang, dan nomor meja peserta.'
+                )}
               </p>
             </div>
-          )}
-        </div>
-      </div>
+          </div>
 
-      {/* Filter Tabs & Refresh */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-gray-100 shadow-sm">
+          <button
+            type="button"
+            onClick={loadSiswaAndJadwal}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-[10px] text-[13px] leading-none font-semibold text-gray-700 bg-white hover:bg-gray-50 border border-gray-200 transition cursor-pointer shrink-0 disabled:opacity-60"
+          >
+            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+            <span>Muat Ulang</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Filter Tabs */}
+      <div className="bg-white p-4 rounded-[16px] border border-gray-200 shadow-sm">
         <div className="flex items-center gap-2 overflow-x-auto">
           <button
+            type="button"
             onClick={() => setFilterTab('semua')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+            className={`px-4 py-2.5 rounded-[10px] text-[13px] leading-none font-bold transition whitespace-nowrap cursor-pointer ${
               filterTab === 'semua'
-                ? 'bg-primary text-white shadow-sm'
-                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                ? 'bg-primary text-white shadow-xs'
+                : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'
             }`}
           >
             Semua ({jadwalList.length})
           </button>
           <button
+            type="button"
             onClick={() => setFilterTab('aktif')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+            className={`px-4 py-2.5 rounded-[10px] text-[13px] leading-none font-bold transition whitespace-nowrap cursor-pointer ${
               filterTab === 'aktif'
-                ? 'bg-primary text-white shadow-sm'
-                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                ? 'bg-primary text-white shadow-xs'
+                : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'
             }`}
           >
             Belum / Sedang Ujian
           </button>
           <button
+            type="button"
             onClick={() => setFilterTab('selesai')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+            className={`px-4 py-2.5 rounded-[10px] text-[13px] leading-none font-bold transition whitespace-nowrap cursor-pointer ${
               filterTab === 'selesai'
-                ? 'bg-primary text-white shadow-sm'
-                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                ? 'bg-primary text-white shadow-xs'
+                : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'
             }`}
           >
             Selesai
           </button>
           <button
+            type="button"
             onClick={() => setFilterTab('kisi_kisi')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap inline-flex items-center gap-1.5 ${
+            className={`px-4 py-2.5 rounded-[10px] text-[13px] leading-none font-bold transition whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer ${
               filterTab === 'kisi_kisi'
-                ? 'bg-[#1E257F] text-white shadow-sm'
-                : 'bg-[#ECEEFF] text-[#1E257F] hover:bg-indigo-100'
+                ? 'bg-primary text-white shadow-xs'
+                : 'bg-primaryContainer text-primary border border-indigo-200 hover:bg-indigo-100'
             }`}
           >
-            <ClipboardList size={14} />
+            <ClipboardList size={15} />
             <span>Kisi-Kisi ({publishedKisiList.length})</span>
           </button>
         </div>
-
-        <button
-          onClick={loadSiswaAndJadwal}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-gray-600 bg-gray-50 hover:bg-gray-100 border border-gray-200 transition"
-        >
-          <RefreshCw size={14} />
-          <span>Muat Ulang</span>
-        </button>
       </div>
 
       {/* Warning Banner Penolakan Hak Akses Ujian (Syarat Keuangan) */}
       {!loading && !financialEligibility.isEligible && (
-        <div className="bg-red-50 border-2 border-red-300 rounded-3xl p-5 sm:p-6 mb-6 flex flex-col sm:flex-row items-start gap-4 shadow-sm animate-in fade-in duration-300">
-          <div className="p-3 bg-red-100 rounded-2xl text-red-700 shrink-0">
-            <ShieldAlert size={32} />
+        <div className="bg-red-50 border border-red-200 rounded-[16px] p-5 sm:p-[26px] flex flex-col sm:flex-row items-start gap-4 shadow-sm">
+          <div className="p-3 bg-red-100 rounded-[12px] text-red-700 shrink-0">
+            <ShieldAlert size={28} />
           </div>
-          <div className="flex-1 text-xs sm:text-sm">
+          <div className="flex-1 text-[13px] leading-[21px]">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="font-bold text-red-900 text-base">Hak Akses Ujian CBT Dikunci</h3>
-              <span className="bg-red-200 text-red-900 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">
+              <h3 className="font-bold text-red-900 text-[16px]">Hak Akses Ujian CBT Dikunci</h3>
+              <span className="bg-red-100 text-red-800 border border-red-200 text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider">
                 Syarat Keuangan
               </span>
             </div>
-            <p className="mt-1.5 text-gray-700 leading-relaxed">
+            <p className="mt-1.5 text-gray-700">
               Pelunasan administrasi keuangan merupakan <strong>syarat mutlak keikutsertaan ujian CBT</strong>.
-              Tercatat kamu masih memiliki sisa tunggakan sebesar <strong className="text-red-700 font-bold">Rp {financialEligibility.sisaTunggakan?.toLocaleString('id-ID')}</strong>.
+              Tercatat kamu masih memiliki sisa tunggakan sebesar <strong className="text-red-700 font-bold tabular-nums">Rp {financialEligibility.sisaTunggakan?.toLocaleString('id-ID')}</strong>.
             </p>
             <p className="mt-1 text-gray-600 text-xs">
               Aplikasi otomatis menolak hak akses pengerjaan ujian, <em>kecuali telah mendapatkan persetujuan / dispensasi resmi dari Kepala Sekolah</em>. Silakan segera menghubungi <strong>Bendahara Sekolah</strong> atau menghadap <strong>Kepala Sekolah</strong>.
@@ -1017,9 +1027,15 @@ export default function CbtJadwalSiswa() {
 
       {/* Content Cards */}
       {loading ? (
-        <div className="flex flex-col items-center justify-center p-16 bg-white rounded-3xl border border-gray-100 shadow-sm">
-          <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
-          <p className="mt-4 text-xs font-semibold text-gray-500">Memuat data jadwal ujian CBT...</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4" role="status" aria-live="polite">
+          {[1, 2, 3, 4].map((n) => (
+            <div key={`skel-jadwal-${n}`} className="bg-white rounded-[16px] border border-gray-200 p-[26px] space-y-3 animate-pulse">
+              <div className="h-4 w-28 bg-gray-200 rounded-lg" />
+              <div className="h-6 w-3/4 bg-gray-200 rounded-lg" />
+              <div className="h-4 w-1/2 bg-gray-200 rounded-lg" />
+              <div className="h-10 w-full bg-gray-200 rounded-[10px] mt-4" />
+            </div>
+          ))}
         </div>
       ) : statusCheckError ? (
         <div className="bg-amber-50 border-2 border-amber-200 rounded-3xl p-8 text-center max-w-2xl mx-auto shadow-sm">

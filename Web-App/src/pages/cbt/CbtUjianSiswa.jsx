@@ -2146,7 +2146,20 @@ export default function CbtUjianSiswa() {
 
       const targetBankId = targetBank.id;
       activeBankSkemaRef.current = targetBank?.skema_konversi || null;
-      setActiveBankKeyboardAman(Boolean(parseBankDeskripsiMeta(targetBank.deskripsi).keyboardAman));
+      const targetBankMeta = parseBankDeskripsiMeta(targetBank.deskripsi);
+      setActiveBankKeyboardAman(Boolean(targetBankMeta.keyboardAman));
+      if (targetBankMeta?.paketPolicy) {
+        const pol = targetBankMeta.paketPolicy;
+        const jList = Array.isArray(pol.jenisSoal) ? pol.jenisSoal : ['pilihan_ganda', 'isian_singkat', 'esai'];
+        const policyPatch = {
+          izinkan_soal_pg: jList.includes('pilihan_ganda'),
+          izinkan_soal_isian: jList.includes('isian_singkat'),
+          izinkan_soal_esai: jList.includes('esai'),
+          minimal_kata_esai: Number(pol.minEsaiWords ?? 5) || 5,
+        };
+        settingsUjianRef.current = { ...(settingsUjianRef.current || {}), ...policyPatch };
+        setSettingsUjian((prev) => ({ ...(prev || {}), ...policyPatch }));
+      }
       const isWajibDijawab = typeof targetBank?.wajib_dijawab === 'boolean'
         ? targetBank.wajib_dijawab
         : Boolean(jData?.wajib_dijawab);

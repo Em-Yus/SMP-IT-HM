@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useContext, createContext } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -38,6 +38,12 @@ import {
 } from '../../utils/dashboardHelper';
 import { getSapaanPegawai } from '../../utils/sapaanHelper';
 
+const RoleSectionItemContext = createContext({
+  sectionId: null,
+  isHighlighted: false,
+  expandSignal: 0,
+});
+
 /**
  * Kartu section per jabatan yang bisa dilipat/dibuka (default terbuka)
  * dengan daftar tombol pintasan cepat yang disaring otomatis sesuai hak akses user.
@@ -52,11 +58,26 @@ function RoleSectionCard({
   onNavigate,
   children,
 }) {
+  const { sectionId, isHighlighted, expandSignal } = useContext(RoleSectionItemContext);
   const [isOpen, setIsOpen] = useState(true);
   const visibleShortcuts = shortcuts.filter((s) => canAccessRoute(allowedPermissions, s.to));
 
+  useEffect(() => {
+    if (expandSignal > 0) {
+      setIsOpen(true);
+    }
+  }, [expandSignal]);
+
   return (
-    <section className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-clip">
+    <section
+      id={sectionId || undefined}
+      style={{ scrollMarginTop: 'calc(var(--page-header-h, 76px) + 16px)' }}
+      className={`bg-white rounded-2xl shadow-sm border overflow-clip transition-all duration-300 ${
+        isHighlighted
+          ? 'border-secondary ring-2 ring-secondary ring-offset-2 shadow-md'
+          : 'border-gray-200'
+      }`}
+    >
       <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 bg-surface border-b border-gray-200">
         <button
           type="button"
@@ -352,6 +373,8 @@ export default function RoleDashboardSections({
   tahunAjaran,
   semester,
   onNavigate,
+  highlightedRoleId = null,
+  expandTarget = null,
 }) {
   const can = (route) => canAccessRoute(allowedPermissions, route);
 
@@ -1427,5 +1450,21 @@ export default function RoleDashboardSections({
     }
   };
 
-  return <div className="space-y-5">{orderedRoles.map(renderRoleSection)}</div>;
+  return (
+    <div className="space-y-5">
+      {orderedRoles.map((role, idx) => {
+        const sectionId = `role-section-${role.key}-${idx}`;
+        const ctxValue = {
+          sectionId,
+          isHighlighted: highlightedRoleId === sectionId,
+          expandSignal: expandTarget?.id === sectionId ? expandTarget.seq : 0,
+        };
+        return (
+          <RoleSectionItemContext.Provider key={sectionId} value={ctxValue}>
+            {renderRoleSection(role)}
+          </RoleSectionItemContext.Provider>
+        );
+      })}
+    </div>
+  );
 }

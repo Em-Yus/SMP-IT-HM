@@ -6,8 +6,9 @@ import * as XLSX from 'xlsx';
 import {
   Award, ArrowLeft, Download, CheckCircle2, AlertCircle, Edit3,
   BarChart3, Users, Star, Brain, Check, RefreshCw, Printer,
-  Filter, ArrowUpDown, Clock, RotateCcw, UserCheck, AlertTriangle, Sparkles, SlidersHorizontal
+  Filter, ArrowUpDown, Clock, RotateCcw, UserCheck, AlertTriangle, Sparkles, SlidersHorizontal, Search
 } from 'lucide-react';
+import { useStickyPageHeader } from '../../hooks/useStickyPageHeader';
 import {
   calculatePsychometrics,
   evaluateShortAnswer,
@@ -84,8 +85,10 @@ export default function CbtLegerNilai() {
   const [searchParams] = useSearchParams();
   const queryKelasId = searchParams.get('kelasId');
   const navigate = useNavigate();
+  const stickyHeaderRef = useStickyPageHeader();
 
   const [jadwal, setJadwal] = useState(null);
+  const [searchSiswa, setSearchSiswa] = useState('');
   const [sesiList, setSesiList] = useState([]);
   const [soalList, setSoalList] = useState([]);
   const [jawabanList, setJawabanList] = useState([]);
@@ -2154,6 +2157,11 @@ export default function CbtLegerNilai() {
         if (filterStatus === 'belum_tuntas' && item.status_kelulusan !== 'belum_tuntas') return false;
         if (filterStatus === 'belum_mulai' && item.status_kelulusan !== 'belum_mulai') return false;
       }
+      const q = searchSiswa.trim().toLowerCase();
+      if (q) {
+        const hay = `${item.data_siswa?.nama_lengkap || ''} ${item.data_siswa?.nipd || ''} ${item.data_siswa?.nisn || ''} ${item.kelas_nama || ''} ${item.ruang_nama || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     })
     .sort((a, b) => {
@@ -2249,262 +2257,336 @@ export default function CbtLegerNilai() {
       ).toFixed(1)
       : '0';
 
+  const hasActiveFilter = Boolean(
+    searchSiswa.trim() || selectedKelasTab !== 'all' || filterRuang || filterStatus
+  );
+
+  const handleResetFilters = () => {
+    setSearchSiswa('');
+    setSelectedKelasTab('all');
+    setFilterRuang('');
+    setFilterStatus('');
+  };
+
   return (
-    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
-      {/* Header Halaman */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => navigate('/cbt/jadwal')}
-            className="p-2.5 hover:bg-gray-100 text-gray-600 rounded-xl transition"
-          >
-            <ArrowLeft size={20} />
-          </button>
-          <div>
-            <h1 id="leger-nilai-heading" className="text-xl font-black text-primary">
-              Laporan Hasil Ujian & Leger Nilai CBT
-            </h1>
-            <p className="text-xs text-gray-500 mt-0.5 flex flex-wrap items-center gap-1.5">
-              <span>
-                Sesi: <strong>{jadwal?.nama_ujian}</strong> • Mapel: <strong>{jadwal?.data_mapel?.nama_mapel}</strong> • Guru Pengampu: <strong>{jadwal?.guru_pengampu?.nama || jadwal?.guru_pengampu?.nama_guru || '-'}</strong>
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-                KKM Mapel: {KKM}
-              </span>
-              {(() => {
-                const uniqueSchemes = Array.from(
-                  new Set(Object.values(bankSkemaById).map((b) => b?.skema_konversi).filter(Boolean))
-                );
-                const badgeText =
-                  uniqueSchemes.length === 1
-                    ? getSkemaKonversiLabel(uniqueSchemes[0], KKM)
-                    : uniqueSchemes.length > 1
-                      ? 'Sesuai Bank Soal (Per Tingkat)'
-                      : getSkemaKonversiLabel(
-                          resolveCbtSkemaKonversi({
-                            jadwalBankSkema: jadwal?.cbt_bank_soal?.skema_konversi,
-                            jadwalSkema: jadwal?.skema_konversi,
-                          }),
-                          KKM
-                        );
-                return (
-                  <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold">
-                    Skema: {badgeText}
-                  </span>
-                );
-              })()}
-            </p>
+    <div className="min-h-screen pb-16 space-y-[26px]">
+      {/* Sticky Page Header (Standar SMP IT HM 4B + Golden Ratio Action Hierarchy) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => navigate('/cbt/jadwal')}
+              className="w-[42px] h-[42px] rounded-[10px] border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 flex items-center justify-center shrink-0 transition cursor-pointer"
+              title="Kembali ke Jadwal Ujian"
+              aria-label="Kembali ke Jadwal Ujian"
+            >
+              <ArrowLeft size={18} />
+            </button>
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Award size={20} />
+            </div>
+            <div className="min-w-0">
+              <h1 id="leger-nilai-heading" className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] font-bold text-primary tracking-[-0.015em] truncate">
+                Laporan Hasil Ujian &amp; Leger Nilai CBT
+              </h1>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-1 flex flex-wrap items-center gap-2">
+                <span className="truncate">
+                  <strong className="text-gray-900">{jadwal?.data_mapel?.nama_mapel || jadwal?.nama_ujian || '-'}</strong> • Pengampu: <strong className="text-gray-900">{jadwal?.guru_pengampu?.nama || jadwal?.guru_pengampu?.nama_guru || '-'}</strong>
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase tracking-wider">
+                  KKM: {KKM}
+                </span>
+                {(() => {
+                  const uniqueSchemes = Array.from(
+                    new Set(Object.values(bankSkemaById).map((b) => b?.skema_konversi).filter(Boolean))
+                  );
+                  const badgeText =
+                    uniqueSchemes.length === 1
+                      ? getSkemaKonversiLabel(uniqueSchemes[0], KKM)
+                      : uniqueSchemes.length > 1
+                        ? 'Sesuai Bank Soal (Per Tingkat)'
+                        : getSkemaKonversiLabel(
+                            resolveCbtSkemaKonversi({
+                              jadwalBankSkema: jadwal?.cbt_bank_soal?.skema_konversi,
+                              jadwalSkema: jadwal?.skema_konversi,
+                            }),
+                            KKM
+                          );
+                  return (
+                    <span className="px-2.5 py-0.5 rounded-full bg-primaryContainer text-primary text-[10px] font-bold uppercase tracking-wider">
+                      Skema: {badgeText}
+                    </span>
+                  );
+                })()}
+              </p>
+            </div>
+          </div>
+
+          {/* Action Hierarchy: Maksimal 1 Primary CTA Solid (Ekspor Excel), lainnya Secondary */}
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleRecalculateScoresByScheme}
+              disabled={isRecalculatingScores || isBulkAiRegrading || loading}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-[13px] leading-none font-semibold text-gray-700 bg-white hover:bg-gray-50 border border-gray-200 disabled:opacity-60 rounded-[10px] transition cursor-pointer"
+              title="Terapkan skema konversi dan hitung ulang nilai akhir siswa selesai"
+            >
+              <SlidersHorizontal size={15} className={isRecalculatingScores ? 'animate-spin' : ''} />
+              <span>{isRecalculatingScores ? 'Menghitung...' : 'Hitung Ulang'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleBulkRegradeAllWithAI}
+              disabled={isBulkAiRegrading || isRecalculatingScores || loading}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-[13px] leading-none font-semibold text-primary bg-primaryContainer hover:bg-indigo-100 border border-indigo-200 disabled:opacity-60 rounded-[10px] transition cursor-pointer"
+              title="Koreksi ulang Jawaban Singkat & Esai semua siswa selesai dengan AI Semantik"
+            >
+              <Sparkles size={15} className={isBulkAiRegrading ? 'animate-spin' : ''} />
+              <span>{isBulkAiRegrading ? 'Mengoreksi...' : 'Koreksi AI'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={fetchLegerData}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-[13px] leading-none font-semibold text-gray-700 bg-white hover:bg-gray-50 border border-gray-200 rounded-[10px] transition cursor-pointer"
+              title="Muat Ulang Data"
+            >
+              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+              <span>Muat Ulang</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-[13px] leading-none font-semibold text-gray-700 bg-white hover:bg-gray-50 border border-gray-200 rounded-[10px] transition cursor-pointer"
+              title="Cetak Leger Nilai"
+            >
+              <Printer size={15} />
+              <span>Cetak</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-primary hover:bg-indigo-900 text-white text-[13px] leading-none font-bold rounded-[10px] shadow-xs transition cursor-pointer"
+            >
+              <Download size={15} />
+              <span>Ekspor Excel</span>
+            </button>
           </div>
         </div>
+      </header>
 
-        {/* Tombol Header: Hitung Ulang Nilai, Koreksi AI Massal, Refresh, Cetak & Ekspor */}
-        <div className="flex flex-wrap items-center gap-2 print:hidden">
-          <button
-            type="button"
-            onClick={handleRecalculateScoresByScheme}
-            disabled={isRecalculatingScores || isBulkAiRegrading || loading}
-            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-xl shadow-sm transition cursor-pointer"
-            title="Terapkan skema konversi (Asli / Kompres / KKM) dan hitung ulang nilai akhir siswa selesai"
-          >
-            <SlidersHorizontal size={14} className={isRecalculatingScores ? 'animate-spin' : ''} />
-            <span>{isRecalculatingScores ? 'Menghitung...' : 'Hitung Ulang Nilai'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleBulkRegradeAllWithAI}
-            disabled={isBulkAiRegrading || isRecalculatingScores || loading}
-            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 disabled:opacity-60 rounded-xl shadow-sm transition cursor-pointer"
-            title="Koreksi ulang Jawaban Singkat & Esai semua siswa selesai dengan AI Semantik"
-          >
-            <Sparkles size={14} className={isBulkAiRegrading ? 'animate-spin' : ''} />
-            <span>{isBulkAiRegrading ? 'Mengoreksi AI...' : 'Koreksi AI Massal'}</span>
-          </button>
-
-          <button
-            onClick={fetchLegerData}
-            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl transition"
-            title="Refresh Data"
-          >
-            <RefreshCw size={14} />
-            <span>Refresh</span>
-          </button>
-
-          <button
-            onClick={() => window.print()}
-            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-gray-900 bg-secondary hover:bg-lime-500 rounded-xl shadow-sm transition"
-            title="Cetak Leger Nilai"
-          >
-            <Printer size={14} />
-            <span>Cetak</span>
-          </button>
-
-          <button
-            onClick={handleExportExcel}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-md transition"
-          >
-            <Download size={14} />
-            <span>Ekspor Excel</span>
-          </button>
+      {/* 4 Kartu KPI Seragam Putih (Golden Ratio: padding 26px, angka 26px/34px, proximity 6px) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white p-4 sm:p-[26px] rounded-[16px] border border-gray-200 shadow-sm">
+          <p className="text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600">Rata-Rata Nilai</p>
+          <p className="text-[26px] leading-[34px] font-extrabold text-primary tabular-nums mt-1.5">{avgScore}</p>
+          <p className="text-[13px] leading-[21px] text-gray-600 mt-1">Peserta selesai ujian</p>
         </div>
-      </div>
-
-      {/* Ringkasan Skor Card (Otomatis mengikuti Filter Kelas & Ruang aktif) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm text-center">
-          <span className="text-xs font-bold text-gray-500 uppercase block">Rata-Rata Nilai</span>
-          <span className="text-2xl font-black text-primary mt-1 block">{avgScore}</span>
-        </div>
-        <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm text-center">
-          <span className="text-xs font-bold text-emerald-700 uppercase block">Siswa Lulus (&gt;={KKM})</span>
-          <span className="text-2xl font-black text-emerald-600 mt-1 block">
+        <div className="bg-white p-4 sm:p-[26px] rounded-[16px] border border-gray-200 shadow-sm">
+          <p className="text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600">Siswa Lulus (&ge;{KKM})</p>
+          <p className="text-[26px] leading-[34px] font-extrabold text-emerald-700 tabular-nums mt-1.5">
             {sesiByScope.filter((s) => s.status_kelulusan === 'lulus').length}
-          </span>
+          </p>
+          <p className="text-[13px] leading-[21px] text-gray-600 mt-1">Mencapai KKM mapel</p>
         </div>
-        <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm text-center">
-          <span className="text-xs font-bold text-rose-700 uppercase block">Belum Tuntas (&lt;{KKM})</span>
-          <span className="text-2xl font-black text-rose-600 mt-1 block">
+        <div className="bg-white p-4 sm:p-[26px] rounded-[16px] border border-gray-200 shadow-sm">
+          <p className="text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600">Belum Tuntas (&lt;{KKM})</p>
+          <p className="text-[26px] leading-[34px] font-extrabold text-rose-700 tabular-nums mt-1.5">
             {sesiByScope.filter((s) => s.status_kelulusan === 'belum_tuntas').length}
-          </span>
+          </p>
+          <p className="text-[13px] leading-[21px] text-gray-600 mt-1">Perlu tindak lanjut remedial</p>
         </div>
-        <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm text-center">
-          <span className="text-xs font-bold text-slate-700 uppercase block">Belum Ujian</span>
-          <span className="text-2xl font-black text-slate-600 mt-1 block">
+        <div className="bg-white p-4 sm:p-[26px] rounded-[16px] border border-gray-200 shadow-sm">
+          <p className="text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600">Belum Ujian</p>
+          <p className="text-[26px] leading-[34px] font-extrabold text-gray-900 tabular-nums mt-1.5">
             {sesiByScope.filter((s) => s.status_kelulusan === 'belum_mulai').length}
-          </span>
+          </p>
+          <p className="text-[13px] leading-[21px] text-gray-600 mt-1">Belum memulai sesi CBT</p>
         </div>
       </div>
 
-      {/* Filter & Sub-Header (Dropdown Kelas digabung di kelompok Filter) */}
-      <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 print:hidden">
-        {/* Filter Kelas, Ruang, Status & Toggle Peringkat */}
-        <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-gray-500">
-            <Filter size={14} /> Filter:
+      {/* Panel Filter & Pengurutan (Law of Proximity: label 6px di atas kontrol, padding asimetris) */}
+      <div className="bg-white p-4 sm:p-[26px] rounded-[16px] shadow-sm border border-gray-200 space-y-4 print:hidden">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+          <div className="sm:col-span-2 lg:col-span-1">
+            <label htmlFor="filter-search-siswa" className="block text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600 mb-1.5">
+              Cari Siswa
+            </label>
+            <div className="relative flex items-center">
+              <Search size={15} className="absolute left-3.5 text-gray-400 pointer-events-none" />
+              <input
+                id="filter-search-siswa"
+                type="text"
+                value={searchSiswa}
+                onChange={(e) => setSearchSiswa(e.target.value)}
+                placeholder="Nama / NIPD / NISN..."
+                className="w-full pl-9 pr-4 py-2.5 text-[13px] leading-[21px] border border-gray-200 rounded-[10px] bg-gray-50 focus:bg-white outline-none focus:ring-2 focus:ring-primary"
+              />
+            </div>
           </div>
 
-          <select
-            aria-label="Filter Kelas"
-            value={selectedKelasTab}
-            onChange={(e) => setSelectedKelasTab(e.target.value)}
-            className="text-xs border border-indigo-200 rounded-xl p-2 bg-indigo-50/70 text-primary font-bold outline-none focus:ring-2 focus:ring-primary"
-          >
-            <option value="all">Semua Kelas ({sesiList.length})</option>
-            {rombelFilterOptions.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.nama_kelas} ({r.count})
-              </option>
-            ))}
-          </select>
+          <div>
+            <label htmlFor="filter-kelas-cbt" className="block text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600 mb-1.5">
+              Kelas / Rombel
+            </label>
+            <select
+              id="filter-kelas-cbt"
+              value={selectedKelasTab}
+              onChange={(e) => setSelectedKelasTab(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-[13px] leading-[21px] border border-indigo-200 rounded-[10px] bg-primaryContainer/60 text-primary font-bold outline-none focus:ring-2 focus:ring-primary"
+            >
+              <option value="all">Semua Kelas ({sesiList.length})</option>
+              {rombelFilterOptions.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.nama_kelas} ({r.count})
+                </option>
+              ))}
+            </select>
+          </div>
 
-          <select
-            aria-label="Filter Ruang Ujian"
-            value={filterRuang}
-            onChange={(e) => setFilterRuang(e.target.value)}
-            className="text-xs border border-gray-200 rounded-xl p-2 bg-gray-50 font-medium outline-none focus:ring-2 focus:ring-primary"
-          >
-            <option value="">Semua Ruang Ujian</option>
-            {ruangList.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.nama_ruang}
-              </option>
-            ))}
-          </select>
+          <div>
+            <label htmlFor="filter-ruang-cbt" className="block text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600 mb-1.5">
+              Ruang Ujian
+            </label>
+            <select
+              id="filter-ruang-cbt"
+              value={filterRuang}
+              onChange={(e) => setFilterRuang(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-[13px] leading-[21px] border border-gray-200 rounded-[10px] bg-gray-50 focus:bg-white font-medium text-gray-800 outline-none focus:ring-2 focus:ring-primary"
+            >
+              <option value="">Semua Ruang</option>
+              {ruangList.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.nama_ruang}
+                </option>
+              ))}
+            </select>
+          </div>
 
-          <select
-            aria-label="Filter Status Kelulusan"
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            className="text-xs border border-gray-200 rounded-xl p-2 bg-gray-50 font-medium outline-none focus:ring-2 focus:ring-primary"
-          >
-            <option value="">Semua Status Kelulusan</option>
-            <option value="lulus">Lulus (Nilai &gt;= {KKM})</option>
-            <option value="belum_tuntas">Belum Tuntas (Nilai &lt; {KKM})</option>
-            <option value="belum_mulai">Belum Mulai</option>
-          </select>
+          <div>
+            <label htmlFor="filter-status-cbt" className="block text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600 mb-1.5">
+              Status Kelulusan
+            </label>
+            <select
+              id="filter-status-cbt"
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-[13px] leading-[21px] border border-gray-200 rounded-[10px] bg-gray-50 focus:bg-white font-medium text-gray-800 outline-none focus:ring-2 focus:ring-primary"
+            >
+              <option value="">Semua Status</option>
+              <option value="lulus">Lulus (&ge; {KKM})</option>
+              <option value="belum_tuntas">Belum Tuntas (&lt; {KKM})</option>
+              <option value="belum_mulai">Belum Mulai</option>
+            </select>
+          </div>
 
-          <label className="flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer ml-1">
+          <div>
+            <label htmlFor="filter-sort-cbt" className="block text-[10px] leading-[16px] font-bold uppercase tracking-[0.04em] text-gray-600 mb-1.5">
+              Urutkan Berdasarkan
+            </label>
+            <select
+              id="filter-sort-cbt"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-[13px] leading-[21px] border border-gray-200 rounded-[10px] bg-gray-50 focus:bg-white font-medium text-gray-800 outline-none focus:ring-2 focus:ring-primary"
+            >
+              <option value="nilai_desc">Nilai Tertinggi</option>
+              <option value="peringkat_rombel_asc">Peringkat Rombel (Terbaik)</option>
+              <option value="peringkat_rombel_desc">Peringkat Rombel (Terbawah)</option>
+              {hasMultiRombelInSchedule && (
+                <>
+                  <option value="peringkat_angkatan_asc">Peringkat Angkatan (Terbaik)</option>
+                  <option value="peringkat_angkatan_desc">Peringkat Angkatan (Terbawah)</option>
+                </>
+              )}
+              <option value="nama_asc">Nama Siswa (A–Z)</option>
+              <option value="nama_desc">Nama Siswa (Z–A)</option>
+              <option value="nipd_asc">NIPD (Menaik)</option>
+              <option value="nipd_desc">NIPD (Menurun)</option>
+              <option value="ruang_asc">Ruang Ujian (Menaik)</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100">
+          <label className="inline-flex items-center gap-2 text-[13px] font-semibold text-gray-700 cursor-pointer">
             <input
               type="checkbox"
               checked={toggleRanking}
               onChange={(e) => setToggleRanking(e.target.checked)}
               className="rounded text-primary focus:ring-primary h-4 w-4"
             />
-            <span>Tampilkan Peringkat</span>
+            <span>Tampilkan Kolom Peringkat</span>
           </label>
-        </div>
 
-        {/* Urutkan Dropdown */}
-        <div className="flex items-center gap-2 w-full lg:w-auto justify-between lg:justify-end">
-          <div className="flex items-center gap-1.5 text-xs text-gray-500 font-semibold">
-            <ArrowUpDown size={14} /> Urutan:
-          </div>
-          <select
-            aria-label="Urutkan Daftar Nilai"
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
-            className="text-xs border border-gray-200 rounded-xl p-2 bg-gray-50 font-medium outline-none focus:ring-2 focus:ring-primary"
-          >
-            <option value="nilai_desc">Nilai Akhir (Tertinggi ke Terendah)</option>
-            <option value="peringkat_rombel_asc">Peringkat Rombel (Terbaik ke Terbawah)</option>
-            <option value="peringkat_rombel_desc">Peringkat Rombel (Terbawah ke Terbaik)</option>
-            {hasMultiRombelInSchedule && (
-              <>
-                <option value="peringkat_angkatan_asc">Peringkat Angkatan (Terbaik ke Terbawah)</option>
-                <option value="peringkat_angkatan_desc">Peringkat Angkatan (Terbawah ke Terbaik)</option>
-              </>
+          <div className="flex items-center gap-3">
+            <span className="text-[13px] text-gray-600 tabular-nums">
+              Menampilkan <strong className="text-gray-900">{filteredAndSortedSesi.length}</strong> dari <strong className="text-gray-900">{sesiList.length}</strong> peserta
+            </span>
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-semibold text-primary hover:bg-primaryContainer rounded-[10px] transition cursor-pointer"
+              >
+                <RotateCcw size={13} />
+                <span>Reset Filter</span>
+              </button>
             )}
-            <option value="nama_asc">Nama Siswa (A - Z)</option>
-            <option value="nama_desc">Nama Siswa (Z - A)</option>
-            <option value="nipd_asc">NIPD (Ascending)</option>
-            <option value="nipd_desc">NIPD (Descending)</option>
-            <option value="ruang_asc">Ruang Ujian (Ascending)</option>
-          </select>
+          </div>
         </div>
       </div>
 
-      {/* TABEL DATA SISWA LENGKAP (Sticky Table Header & Lebar Kolom Rapi) */}
-      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm">
-        <div
-          tabIndex={0}
-          role="region"
-          aria-labelledby="leger-nilai-heading"
-          className="overflow-auto max-h-[68vh] rounded-2xl print:max-h-none print:overflow-visible"
-        >
-          <table className="w-full text-left text-xs border-separate border-spacing-0">
-            <caption className="sr-only">
-              Laporan Hasil Ujian dan Leger Nilai CBT {jadwal?.nama_ujian || ''}
-            </caption>
-            <thead className="sticky top-0 z-10 bg-gray-50 text-gray-600 uppercase font-black tracking-wider shadow-[0_1px_0_0_#e5e7eb] print:static print:shadow-none">
-              <tr>
-                <th scope="col" className="py-2.5 px-2 text-center bg-gray-50 border-b border-gray-200 whitespace-nowrap">No</th>
-                <th scope="col" className="py-2.5 px-2 bg-gray-50 border-b border-gray-200 whitespace-nowrap">NIPD</th>
-                <th scope="col" className="py-2.5 px-2 bg-gray-50 border-b border-gray-200 whitespace-nowrap">NISN</th>
-                <th scope="col" className="py-2.5 px-3 bg-gray-50 border-b border-gray-200 whitespace-nowrap">Nama Siswa</th>
-                <th scope="col" className="py-2.5 px-2 bg-gray-50 border-b border-gray-200 whitespace-nowrap">Kelas</th>
-                <th scope="col" className="py-2.5 px-2 bg-gray-50 border-b border-gray-200 leading-tight">Ruang<br />Ujian</th>
-                <th scope="col" className="py-2.5 px-2 text-center bg-gray-50 border-b border-gray-200 whitespace-nowrap">Nilai</th>
+      {/* TABEL DATA SISWA LENGKAP (Standar Pola 1 seperti CbtKisiKisi: overflow-clip langsung + .sticky-page-thead) */}
+      <div
+        role="region"
+        aria-labelledby="leger-nilai-heading"
+        className="bg-white rounded-[16px] border border-gray-200 shadow-sm overflow-clip print:overflow-visible"
+      >
+        <table className="w-full text-left text-xs border-separate border-spacing-0">
+          <caption className="sr-only">
+            Laporan Hasil Ujian dan Leger Nilai CBT {jadwal?.nama_ujian || ''}
+          </caption>
+          <thead className="sticky-page-thead bg-primary text-white uppercase font-bold tracking-wider print:static">
+            <tr>
+              <th scope="col" className="py-3 px-2 text-center border-b border-indigo-900/40 whitespace-nowrap w-10">No</th>
+              <th scope="col" className="py-3 px-2 border-b border-indigo-900/40 whitespace-nowrap">NIPD</th>
+              <th scope="col" className="py-3 px-2 border-b border-indigo-900/40 whitespace-nowrap">NISN</th>
+              <th scope="col" className="py-3 px-3 border-b border-indigo-900/40 whitespace-nowrap">Nama Siswa</th>
+                <th scope="col" className="py-3 px-2 border-b border-indigo-900/40 whitespace-nowrap">Kelas</th>
+                <th scope="col" className="py-3 px-2 border-b border-indigo-900/40 leading-tight">Ruang<br />Ujian</th>
+                <th scope="col" className="py-3 px-2 text-center border-b border-indigo-900/40 whitespace-nowrap">Nilai</th>
                 {toggleRanking && (
-                  <th scope="col" className="py-2.5 px-2 text-center bg-gray-50 border-b border-gray-200 leading-tight">
+                  <th scope="col" className="py-3 px-2 text-center border-b border-indigo-900/40 leading-tight">
                     Peringkat<br />Rombel
                   </th>
                 )}
                 {showAngkatanRankCol && (
-                  <th scope="col" className="py-2.5 px-2 text-center bg-gray-50 border-b border-gray-200 leading-tight">
+                  <th scope="col" className="py-3 px-2 text-center border-b border-indigo-900/40 leading-tight">
                     Peringkat<br />Angkatan
                   </th>
                 )}
-                <th scope="col" className="py-2.5 px-2 text-center bg-gray-50 border-b border-gray-200 whitespace-nowrap">Keterangan</th>
-                <th scope="col" className="py-2.5 px-2.5 text-center bg-gray-50 border-b border-gray-200 leading-tight print:hidden">Aksi Guru<br />Mapel</th>
+                <th scope="col" className="py-3 px-2 text-center border-b border-indigo-900/40 whitespace-nowrap">Keterangan</th>
+                <th scope="col" className="py-3 px-2.5 text-center border-b border-indigo-900/40 leading-tight print:hidden">Aksi Guru<br />Mapel</th>
               </tr>
             </thead>
             <tbody className="font-medium">
               {loading ? (
-                <tr>
-                  <td colSpan={totalTableCols} className="py-8 text-center text-gray-400">
-                    Memuat hasil penilaian siswa...
-                  </td>
-                </tr>
+                [1, 2, 3, 4, 5, 6].map((n) => (
+                  <tr key={`skel-${n}`}>
+                    <td colSpan={totalTableCols} className="p-2.5 border-b border-gray-100">
+                      <div className="h-9 rounded-xl bg-gray-200 animate-pulse" />
+                    </td>
+                  </tr>
+                ))
               ) : filteredAndSortedSesi.length === 0 ? (
                 <tr>
                   <td colSpan={totalTableCols} className="py-8 text-center text-gray-400">
@@ -2662,7 +2744,6 @@ export default function CbtLegerNilai() {
               )}
             </tbody>
           </table>
-        </div>
       </div>
 
       {/* Modal Review & Koreksi AI oleh Guru */}

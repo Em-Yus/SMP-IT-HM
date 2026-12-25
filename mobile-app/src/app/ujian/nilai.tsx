@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Picker } from '@react-native-picker/picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -2019,75 +2020,140 @@ export default function UjianNilai() {
 
   return (
     <View style={styles.container}>
-      {/* Header */}
-      <LinearGradient colors={['#2a2c87', '#3b3e9e']} style={styles.header}>
+      {/* Header Solid #1E257F (Standar SMP IT HM 4B) */}
+      <View
+        style={[
+          styles.header,
+          { backgroundColor: '#1E257F', paddingTop: Math.max(insets.top + 10, 44), borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
+        ]}
+      >
         <View style={styles.headerRow}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} hitSlop={8}>
             <ChevronLeft color="#fff" size={24} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Nilai Hasil Ujian</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.headerTitle} numberOfLines={1}>Laporan &amp; Leger Nilai CBT</Text>
+            <Text style={[styles.headerSubtitle, { marginTop: 2 }]} numberOfLines={1}>
+              Rekapitulasi skor &amp; koreksi hasil ujian siswa
+            </Text>
+          </View>
         </View>
-        <Text style={styles.headerSubtitle}>Rekapitulasi skor hasil pengerjaan siswa</Text>
-      </LinearGradient>
+      </View>
 
-      {/* Jadwal Selector Chips */}
+      {/* Dropdown Pemilih Jadwal Ujian (Golden Ratio: label 6px di atas kontrol, touch target >= 42px) */}
       {jadwalList.length > 0 && (
-        <View style={styles.jadwalChipsBar}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.jadwalChipsScroll}>
-            {jadwalList.map(j => {
-              const active = j.id === selectedJadwalId;
-              return (
-                <TouchableOpacity
+        <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
+          <Text
+            style={{
+              fontSize: 10,
+              fontWeight: '700',
+              color: '#475569',
+              textTransform: 'uppercase',
+              letterSpacing: 0.4,
+              marginBottom: 6,
+            }}
+          >
+            Jadwal Ujian
+          </Text>
+          <View
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderWidth: 1,
+              borderColor: '#E2E8F0',
+              borderRadius: 10,
+              overflow: 'hidden',
+              height: 44,
+              justifyContent: 'center',
+            }}
+          >
+            <Picker
+              selectedValue={selectedJadwalId}
+              onValueChange={(val) => setSelectedJadwalId(val)}
+              style={{ color: '#1E257F', height: 50, width: '100%' }}
+              dropdownIconColor="#1E257F"
+            >
+              {jadwalList.map((j) => (
+                <Picker.Item
                   key={j.id}
-                  style={[styles.jadwalChip, active && styles.jadwalChipActive]}
-                  onPress={() => setSelectedJadwalId(j.id)}
-                >
-                  <Text style={[styles.jadwalChipText, active && styles.jadwalChipTextActive]}>
-                    {j.data_mapel?.nama_mapel || j.nama_ujian} ({j.data_kelas?.nama_kelas || 'Semua'})
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+                  label={`${j.data_mapel?.nama_mapel || j.nama_ujian} (${j.data_kelas?.nama_kelas || 'Semua'})`}
+                  value={j.id}
+                />
+              ))}
+            </Picker>
+          </View>
         </View>
       )}
 
-      {/* Summary KPI Cards */}
-      <View style={styles.kpiRow}>
-        <View style={styles.kpiCard}>
-          <Award size={18} color="#2a2c87" />
-          <Text style={styles.kpiValue}>{stats.avg}</Text>
-          <Text style={styles.kpiLabel}>Rata-Rata</Text>
+      {/* Summary KPI Cards (Golden Ratio: kartu putih rata kiri, border #E2E8F0, gap 10) */}
+      <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingTop: 16 }}>
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: '#FFFFFF',
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: '#E2E8F0',
+            padding: 12,
+          }}
+        >
+          <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+            Rata-Rata
+          </Text>
+          <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: '800', color: '#1E257F', marginTop: 6, fontVariant: ['tabular-nums'] }}>
+            {stats.avg}
+          </Text>
         </View>
-        <View style={styles.kpiCard}>
-          <TrendingUp size={18} color="#16a34a" />
-          <Text style={[styles.kpiValue, { color: '#16a34a' }]}>{stats.max}</Text>
-          <Text style={styles.kpiLabel}>Tertinggi</Text>
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: '#FFFFFF',
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: '#E2E8F0',
+            padding: 12,
+          }}
+        >
+          <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+            Tertinggi
+          </Text>
+          <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: '800', color: '#047857', marginTop: 6, fontVariant: ['tabular-nums'] }}>
+            {stats.max}
+          </Text>
         </View>
-        <View style={styles.kpiCard}>
-          <Users size={18} color="#2563eb" />
-          <Text style={[styles.kpiValue, { color: '#2563eb' }]}>
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: '#FFFFFF',
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: '#E2E8F0',
+            padding: 12,
+          }}
+        >
+          <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+            Selesai
+          </Text>
+          <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: '800', color: '#1E257F', marginTop: 6, fontVariant: ['tabular-nums'] }}>
             {stats.selesaiCount}/{stats.totalSiswa}
           </Text>
-          <Text style={styles.kpiLabel}>Selesai</Text>
         </View>
       </View>
 
       {/* Info KKM Mapel & Skema Konversi Aktif */}
       {selectedJadwal && (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 16, paddingTop: 8 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 16, paddingTop: 10 }}>
           <View
             style={{
-              backgroundColor: '#ecfdf5',
+              backgroundColor: '#ECFDF5',
               borderWidth: 1,
-              borderColor: '#a7f3d0',
+              borderColor: '#A7F3D0',
               borderRadius: 999,
               paddingHorizontal: 10,
-              paddingVertical: 3,
+              paddingVertical: 4,
             }}
           >
-            <Text style={{ fontSize: 11, fontWeight: '700', color: '#047857' }}>
-              KKM Mapel: {mapelKkm}
+            <Text style={{ fontSize: 10, fontWeight: '700', color: '#047857', letterSpacing: 0.3 }}>
+              KKM MAPEL: {mapelKkm}
             </Text>
           </View>
           {(() => {
@@ -2109,16 +2175,16 @@ export default function UjianNilai() {
             return (
               <View
                 style={{
-                  backgroundColor: '#eff6ff',
+                  backgroundColor: '#ECEEFF',
                   borderWidth: 1,
-                  borderColor: '#bfdbfe',
+                  borderColor: '#C7D2FE',
                   borderRadius: 999,
                   paddingHorizontal: 10,
-                  paddingVertical: 3,
+                  paddingVertical: 4,
                 }}
               >
-                <Text style={{ fontSize: 11, fontWeight: '700', color: '#1d4ed8' }}>
-                  Skema: {badgeText}
+                <Text style={{ fontSize: 10, fontWeight: '700', color: '#1E257F', letterSpacing: 0.3 }}>
+                  SKEMA: {badgeText}
                 </Text>
               </View>
             );

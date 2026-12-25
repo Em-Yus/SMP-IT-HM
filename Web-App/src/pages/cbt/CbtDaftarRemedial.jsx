@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../../services/supabaseClient';
+import { useStickyPageHeader } from '../../hooks/useStickyPageHeader';
 import {
   fetchCbtRemedialDataset,
   buildRemedialMatrix,
@@ -286,6 +287,7 @@ function MultiSelectFilterPopover({
 }
 
 export default function CbtDaftarRemedial() {
+  const stickyHeaderRef = useStickyPageHeader();
   const [loading, setLoading] = useState(true);
   const [dataset, setDataset] = useState({
     jadwals: [],
@@ -428,7 +430,62 @@ export default function CbtDaftarRemedial() {
   const hasActiveMultiFilters = selectedKelasIds.length > 0 || selectedMapelIds.length > 0;
 
   return (
-    <div className="max-w-[1600px] mx-auto space-y-5">
+    <div className="min-h-screen pb-16 space-y-[26px]">
+      {/* Sticky Page Header (Wajib anak pertama agar -mt-4 md:-mt-8 tidak tertimpa space-y) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-[42px] h-[42px] rounded-[10px] bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <ClipboardList size={20} aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h1 id="remedial-table-heading" className="text-[20px] sm:text-[26px] leading-[26px] sm:leading-[34px] font-bold text-primary tracking-[-0.015em] truncate">
+                Daftar Siswa Remedial
+              </h1>
+              <p className="text-[13px] leading-[21px] text-gray-600 mt-0.5 truncate">
+                Daftar siswa yang belum mencapai KKM mata pelajaran, diurutkan sesuai abjad per kelas.
+              </p>
+            </div>
+          </div>
+
+          {/* Action Hierarchy: Maksimal 1 Primary CTA Solid (Ekspor Excel), lainnya Secondary */}
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={loadData}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-[13px] leading-none font-semibold text-gray-700 bg-white hover:bg-gray-50 border border-gray-200 disabled:opacity-60 rounded-[10px] transition cursor-pointer"
+            >
+              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+              <span>Muat Ulang</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              disabled={loading || matrix.visibleMapelColumns.length === 0}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-[13px] leading-none font-semibold text-gray-700 bg-white hover:bg-gray-50 border border-gray-200 disabled:opacity-50 rounded-[10px] transition cursor-pointer"
+            >
+              <Printer size={15} aria-hidden="true" />
+              <span>Cetak</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              disabled={loading || matrix.visibleMapelColumns.length === 0}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-[13px] leading-none font-bold text-white bg-primary hover:bg-indigo-900 disabled:opacity-50 rounded-[10px] shadow-xs transition cursor-pointer"
+            >
+              <Download size={15} aria-hidden="true" />
+              <span>Ekspor Excel</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
       <style>{`
         .remedial-ms-popover {
           margin: auto;
@@ -470,7 +527,7 @@ export default function CbtDaftarRemedial() {
       `}</style>
 
       {/* Kop Khusus Cetak */}
-      <div className="hidden print:block text-center border-b-2 border-gray-800 pb-3 mb-3">
+      <div className="hidden print:block text-center border-b-2 border-gray-800 pb-3 mb-3 !mt-0">
         <h2 className="text-base font-extrabold uppercase tracking-wide text-gray-900">
           {schoolName}
         </h2>
@@ -483,118 +540,53 @@ export default function CbtDaftarRemedial() {
         </p>
       </div>
 
-      {/* Header Halaman */}
-      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 sm:p-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 print:hidden">
-        <div className="flex items-start gap-3">
-          <div className="w-11 h-11 rounded-xl bg-[#ECEEFF] text-primary border border-indigo-200 flex items-center justify-center shrink-0">
-            <ClipboardList size={22} aria-hidden="true" />
-          </div>
-          <div>
-            <h1 id="remedial-table-heading" className="text-xl sm:text-2xl font-extrabold text-primary leading-tight">
-              Daftar Siswa Remedial
-            </h1>
-            <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-              Daftar nama siswa yang belum mencapai KKM mata pelajaran, diurutkan sesuai abjad per kelas.
-            </p>
-          </div>
+      {/* 4 Kartu Ringkasan Seragam Putih (Standar SMP IT HM 4C + Golden Ratio) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 print:hidden">
+        <div className="bg-white rounded-[16px] border border-gray-200 shadow-sm p-4 sm:p-[26px]">
+          <p className="text-[10px] leading-[16px] font-bold text-gray-600 uppercase tracking-[0.04em]">
+            Siswa Terdampak
+          </p>
+          <p className="text-[26px] leading-[34px] font-extrabold text-amber-800 tabular-nums mt-1.5">
+            {matrix.summary.totalUniqueStudents}
+          </p>
+          <p className="text-[13px] leading-[21px] text-gray-600 mt-1">Siswa unik perlu tindak lanjut</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={loadData}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 disabled:opacity-60 rounded-xl transition cursor-pointer"
-          >
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
-            <span>Refresh</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => window.print()}
-            disabled={loading || matrix.visibleMapelColumns.length === 0}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#14195C] bg-secondary hover:bg-lime-400 disabled:opacity-50 rounded-xl shadow-xs transition cursor-pointer"
-          >
-            <Printer size={14} aria-hidden="true" />
-            <span>Cetak</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            disabled={loading || matrix.visibleMapelColumns.length === 0}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl shadow-xs transition cursor-pointer"
-          >
-            <Download size={14} aria-hidden="true" />
-            <span>Ekspor Excel</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Kartu Ringkasan */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 print:hidden">
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-[#FEF9C3] text-[#854D0E] border border-[#EBD66C] flex items-center justify-center shrink-0">
-            <Users size={19} aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <span className="text-[11px] font-bold text-gray-500 uppercase block truncate">
-              Siswa Terdampak
+        <div className="bg-white rounded-[16px] border border-gray-200 shadow-sm p-4 sm:p-[26px]">
+          <p className="text-[10px] leading-[16px] font-bold text-gray-600 uppercase tracking-[0.04em]">
+            Entri Remedial (R)
+          </p>
+          <div className="flex items-baseline gap-2 flex-wrap mt-1.5">
+            <span className="text-[26px] leading-[34px] font-extrabold text-rose-700 tabular-nums">
+              {matrix.summary.totalRemedialCases}
             </span>
-            <span className="text-xl font-black text-[#713F12]">
-              {matrix.summary.totalUniqueStudents}
-            </span>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-[#FDECEC] text-rose-700 border border-[#F5B7B1] flex items-center justify-center shrink-0">
-            <AlertCircle size={19} aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <span className="text-[11px] font-bold text-gray-500 uppercase block truncate">
-              Entri Remedial (R)
-            </span>
-            <div className="flex items-baseline gap-1.5 flex-wrap">
-              <span className="text-xl font-black text-[#854D0E]">
-                {matrix.summary.totalRemedialCases}
+            {includeBelumUjian && matrix.summary.totalSusulanCases > 0 && (
+              <span className="text-[13px] font-bold text-rose-700 tabular-nums">
+                +{matrix.summary.totalSusulanCases} (S)
               </span>
-              {includeBelumUjian && matrix.summary.totalSusulanCases > 0 && (
-                <span className="text-[11px] font-bold text-rose-700">
-                  +{matrix.summary.totalSusulanCases} (S)
-                </span>
-              )}
-            </div>
+            )}
           </div>
+          <p className="text-[13px] leading-[21px] text-gray-600 mt-1">Total mapel di bawah KKM</p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-[#ECEEFF] text-primary border border-indigo-200 flex items-center justify-center shrink-0">
-            <BookOpen size={19} aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <span className="text-[11px] font-bold text-gray-500 uppercase block truncate">
-              Mapel Ditampilkan
-            </span>
-            <span className="text-xl font-black text-primary">
-              {matrix.summary.totalMapelCount}
-            </span>
-          </div>
+        <div className="bg-white rounded-[16px] border border-gray-200 shadow-sm p-4 sm:p-[26px]">
+          <p className="text-[10px] leading-[16px] font-bold text-gray-600 uppercase tracking-[0.04em]">
+            Mapel Ditampilkan
+          </p>
+          <p className="text-[26px] leading-[34px] font-extrabold text-primary tabular-nums mt-1.5">
+            {matrix.summary.totalMapelCount}
+          </p>
+          <p className="text-[13px] leading-[21px] text-gray-600 mt-1">Kolom mata pelajaran aktif</p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center shrink-0">
-            <School size={19} aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <span className="text-[11px] font-bold text-gray-500 uppercase block truncate">
-              Rombel Ditampilkan
-            </span>
-            <span className="text-xl font-black text-slate-800">
-              {matrix.summary.totalKelasCount}
-            </span>
-          </div>
+        <div className="bg-white rounded-[16px] border border-gray-200 shadow-sm p-4 sm:p-[26px]">
+          <p className="text-[10px] leading-[16px] font-bold text-gray-600 uppercase tracking-[0.04em]">
+            Rombel Ditampilkan
+          </p>
+          <p className="text-[26px] leading-[34px] font-extrabold text-gray-900 tabular-nums mt-1.5">
+            {matrix.summary.totalKelasCount}
+          </p>
+          <p className="text-[13px] leading-[21px] text-gray-600 mt-1">Kelas pada filter aktif</p>
         </div>
       </div>
 
@@ -765,11 +757,11 @@ export default function CbtDaftarRemedial() {
               <caption className="sr-only">
                 Daftar Siswa Remedial Ujian CBT {jenisLabelDisplay} diurutkan berdasarkan abjad per kelas untuk setiap mata pelajaran
               </caption>
-              <thead className="sticky top-0 z-20 print:static">
+              <thead className="sticky top-0 z-20 bg-primary text-white print:static">
                 <tr>
                   <th
                     scope="col"
-                    className="sticky left-0 top-0 z-30 bg-[#1E257F] text-white font-extrabold uppercase tracking-wider px-3.5 py-3 border-b-2 border-r border-indigo-900/50 whitespace-nowrap min-w-[96px] print:static"
+                    className="sticky left-0 top-0 z-[25] bg-primary text-white font-bold uppercase tracking-wider px-3.5 py-3 border-b border-r border-indigo-900/40 whitespace-nowrap min-w-[96px] print:static"
                   >
                     Kelas
                   </th>
@@ -779,7 +771,7 @@ export default function CbtDaftarRemedial() {
                       <th
                         key={mapel.mapel_id}
                         scope="col"
-                        className="bg-[#273096] text-white font-extrabold px-3.5 py-3 border-b-2 border-r border-indigo-400/40 align-top min-w-[215px] max-w-[270px]"
+                        className="bg-primary text-white font-bold px-3.5 py-3 border-b border-r border-indigo-900/40 align-top min-w-[215px] max-w-[270px]"
                       >
                         <div className="leading-snug text-xs text-white">
                           {mapel.nama_mapel}

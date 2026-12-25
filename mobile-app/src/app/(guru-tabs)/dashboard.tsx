@@ -27,6 +27,7 @@ import {
   Megaphone,
   Calendar,
   ArrowUpRight,
+  ChevronDown,
   SlidersHorizontal,
   Briefcase,
   X,
@@ -114,6 +115,38 @@ export default function DashboardGuru() {
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [highlightedRoleId, setHighlightedRoleId] = useState<string | null>(null);
+  const [expandTarget, setExpandTarget] = useState<{ id: string; seq: number } | null>(null);
+  const scrollViewRef = useRef<ScrollView>(null);
+  const roleContainerYRef = useRef(0);
+  const sectionOffsetsRef = useRef<Record<string, number>>({});
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  const handleSectionLayout = useCallback((sectionId: string, y: number) => {
+    sectionOffsetsRef.current[sectionId] = y;
+  }, []);
+
+  const handleJumpToRole = useCallback((role: any, idx: number) => {
+    const sectionId = `role-section-${role.key}-${idx}`;
+    setExpandTarget({ id: sectionId, seq: Date.now() });
+    setHighlightedRoleId(sectionId);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedRoleId((prev) => (prev === sectionId ? null : prev));
+    }, 1500);
+
+    setTimeout(() => {
+      const relativeY = sectionOffsetsRef.current[sectionId] ?? 0;
+      const targetY = Math.max(roleContainerYRef.current + relativeY - 12, 0);
+      scrollViewRef.current?.scrollTo({ y: targetY, animated: true });
+    }, 60);
+  }, []);
 
   const checkUnreadNotif = useCallback(async () => {
     try {
@@ -273,6 +306,7 @@ export default function DashboardGuru() {
 
       {/* BODY SCROLLABLE */}
       <ScrollView
+        ref={scrollViewRef}
         contentContainerStyle={[
           styles.scrollContent,
           { paddingBottom: Math.max(insets.bottom, 16) + 84 },
@@ -319,14 +353,19 @@ export default function DashboardGuru() {
               <View style={styles.rolesWrap}>
                 {orderedRoles.length > 0 ? (
                   orderedRoles.map((r: any, idx: number) => (
-                    <View
+                    <TouchableOpacity
                       key={`${r.key}-${idx}`}
                       style={[styles.roleBadge, r.isPrimary && styles.roleBadgePrimary]}
+                      onPress={() => handleJumpToRole(r, idx)}
+                      activeOpacity={0.78}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Lihat ringkasan ${r.label}`}
                     >
                       <Text style={[styles.roleText, r.isPrimary && styles.roleTextPrimary]}>
                         {r.label}
                       </Text>
-                    </View>
+                      <ChevronDown size={12} color="#1E257F" />
+                    </TouchableOpacity>
                   ))
                 ) : (
                   <View style={styles.roleBadge}>
@@ -478,16 +517,25 @@ export default function DashboardGuru() {
 
             {/* 3. TUMPUKAN WIDGET PER JABATAN */}
             {orderedRoles.length > 0 ? (
-              <RoleDashboardSections
-                orderedRoles={orderedRoles}
-                rolesData={bundle?.rolesData || {}}
-                classBreakdown={bundle?.classBreakdown || []}
-                totalSiswaSummary={bundle?.totalSiswaSummary}
-                allowedPermissions={allowedPermissions}
-                tahunAjaran={filterTahun}
-                semester={filterSemester}
-                onNavigate={(mobileRoute) => router.push(mobileRoute as any)}
-              />
+              <View
+                onLayout={(e) => {
+                  roleContainerYRef.current = e.nativeEvent.layout.y;
+                }}
+              >
+                <RoleDashboardSections
+                  orderedRoles={orderedRoles}
+                  rolesData={bundle?.rolesData || {}}
+                  classBreakdown={bundle?.classBreakdown || []}
+                  totalSiswaSummary={bundle?.totalSiswaSummary}
+                  allowedPermissions={allowedPermissions}
+                  tahunAjaran={filterTahun}
+                  semester={filterSemester}
+                  onNavigate={(mobileRoute) => router.push(mobileRoute as any)}
+                  highlightedRoleId={highlightedRoleId}
+                  expandTarget={expandTarget}
+                  onSectionLayout={handleSectionLayout}
+                />
+              </View>
             ) : (
               <View style={styles.emptyRoleCard}>
                 <View style={styles.emptyRoleIcon}>
@@ -659,9 +707,12 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   roleBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: '#ECEEFF',
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: 99,
   },
   roleBadgePrimary: {

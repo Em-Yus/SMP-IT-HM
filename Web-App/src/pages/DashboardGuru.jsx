@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabaseClient';
 import {
@@ -10,6 +10,7 @@ import {
   AlertCircle,
   Calendar,
   ArrowUpRight,
+  ChevronDown,
   Briefcase,
   RotateCcw,
 } from 'lucide-react';
@@ -116,6 +117,34 @@ export default function DashboardGuru() {
   const [bundle, setBundle] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+  const [highlightedRoleId, setHighlightedRoleId] = useState(null);
+  const [expandTarget, setExpandTarget] = useState(null);
+  const highlightTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  const handleJumpToRole = useCallback((role, idx) => {
+    const sectionId = `role-section-${role.key}-${idx}`;
+    setExpandTarget({ id: sectionId, seq: Date.now() });
+    setHighlightedRoleId(sectionId);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedRoleId((prev) => (prev === sectionId ? null : prev));
+    }, 1500);
+
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const el = document.getElementById(sectionId);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    });
+  }, []);
 
   useEffect(() => {
     const session = localStorage.getItem('user_guru');
@@ -269,16 +298,20 @@ export default function DashboardGuru() {
                 <div className="mt-3 flex flex-wrap gap-2">
                   {orderedRoles.length > 0 ? (
                     orderedRoles.map((role, idx) => (
-                      <span
+                      <button
                         key={`${role.key}-${idx}`}
-                        className={`px-3 py-1 rounded-full text-xs font-bold ${
+                        type="button"
+                        onClick={() => handleJumpToRole(role, idx)}
+                        title={`Lompat ke ringkasan ${role.label}`}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold cursor-pointer transition hover:scale-[1.02] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary ${
                           role.isPrimary
-                            ? 'bg-secondary text-primary'
-                            : 'bg-white/15 text-white border border-white/25'
+                            ? 'bg-secondary text-primary hover:bg-[#95df54]'
+                            : 'bg-white/15 text-white border border-white/25 hover:bg-white/25'
                         }`}
                       >
-                        {role.label}
-                      </span>
+                        <span>{role.label}</span>
+                        <ChevronDown size={13} aria-hidden="true" />
+                      </button>
                     ))
                   ) : (
                     <span className="bg-white/15 text-[#E0E7FF] px-3 py-1 rounded-full text-xs font-semibold">
@@ -459,6 +492,8 @@ export default function DashboardGuru() {
               tahunAjaran={filterTahun}
               semester={filterSemester}
               onNavigate={(route) => navigate(route)}
+              highlightedRoleId={highlightedRoleId}
+              expandTarget={expandTarget}
             />
           ) : (
             <section className="bg-white p-10 rounded-2xl border border-gray-200 shadow-sm text-center">

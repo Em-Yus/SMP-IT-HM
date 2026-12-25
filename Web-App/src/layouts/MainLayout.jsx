@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FileBadge, FileText, FileCheck, Layers, BookOpen, CalendarDays, ClipboardList } from 'lucide-react';
+import { FileBadge, FileText, FileCheck, Layers, BookOpen, CalendarDays, ClipboardList, ListChecks, DoorOpen, Settings } from 'lucide-react';
 import { menusConfig as menus } from '../utils/menuConfig';
 import AppSidebarLayout from '../components/AppSidebarLayout';
 import { trackWebPlatformUsage } from '../utils/platformTracker';
@@ -285,10 +285,14 @@ export default function MainLayout() {
     if (path === '/cbt/sk-panitia' || path === '/cbt/program-kerja') {
       return true;
     }
+    if (path === '/cbt/ruang-peserta' || path === '/cbt/pengaturan-ujian') {
+      return cbtStatus.isManagerUser || cbtStatus.isPanitiaMember;
+    }
     if (
       path === '/cbt/sop-ujian' ||
       path === '/cbt/paket-soal' ||
       path === '/cbt/bank-soal' ||
+      path === '/cbt/kisi-kisi' ||
       path === '/cbt/jadwal'
     ) {
       return (
@@ -428,6 +432,11 @@ export default function MainLayout() {
           items.push({ to: '/cbt/sop-ujian', icon: FileCheck, label: 'SOP' });
           items.push({ to: '/cbt/paket-soal', icon: Layers, label: 'Paket Soal' });
           items.push({ to: '/cbt/bank-soal', icon: BookOpen, label: 'Butir Soal' });
+          items.push({ to: '/cbt/kisi-kisi', icon: ListChecks, label: 'Kisi-Kisi Soal' });
+          if (cbtStatus.isManagerUser || cbtStatus.isPanitiaMember) {
+            items.push({ to: '/cbt/ruang-peserta', icon: DoorOpen, label: 'Pengaturan Ruang' });
+            items.push({ to: '/cbt/pengaturan-ujian', icon: Settings, label: 'Pengaturan Ujian' });
+          }
           items.push({ to: '/cbt/jadwal', icon: CalendarDays, label: 'Jadwal Ujian' });
         }
         items.push({ to: '/cbt/remedial', icon: ClipboardList, label: 'Daftar Remedial' });

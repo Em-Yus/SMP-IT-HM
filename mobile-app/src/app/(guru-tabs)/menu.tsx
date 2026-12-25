@@ -204,7 +204,28 @@ const MENU_GROUPS: GuruMenuGroup[] = [
         desc: 'Input, edit, & impor butir soal ujian',
         icon: BookOpen,
         route: '/ujian/soal',
-        keywords: 'butir soal pg esai ai impor excel kisi cbt',
+        keywords: 'butir soal pg esai ai impor excel cbt',
+      },
+      {
+        name: 'Kisi-Kisi Soal',
+        desc: 'Susun AI, edit manual, & terbitkan kisi-kisi',
+        icon: ClipboardList,
+        route: '/ujian/kisi-kisi',
+        keywords: 'kisi kisi soal indikator materi siswa ai ujian cbt',
+      },
+      {
+        name: 'Pengaturan Ruang',
+        desc: 'Alokasi ruang peserta, cetak denah, & kartu meja',
+        icon: Building,
+        route: '/ujian/ruang-peserta',
+        keywords: 'pengaturan ruang peserta denah duduk kartu meja ujian cbt',
+      },
+      {
+        name: 'Pengaturan Ujian',
+        desc: 'Kebijakan soal, timer, keamanan, & tampilan hasil',
+        icon: Settings,
+        route: '/ujian/pengaturan-ujian',
+        keywords: 'pengaturan ujian cbt kamera blokir timer kata esai',
       },
       {
         name: 'Jadwal Ujian',
@@ -522,6 +543,9 @@ const ROUTE_MAPPING: Record<string, string> = {
   '/cbt/sop-ujian': '/ujian/tata-tertib',
   '/cbt/paket-soal': '/ujian/paket-soal',
   '/cbt/bank-soal': '/ujian/soal',
+  '/cbt/kisi-kisi': '/ujian/kisi-kisi',
+  '/cbt/ruang-peserta': '/ujian/ruang-peserta',
+  '/cbt/pengaturan-ujian': '/ujian/pengaturan-ujian',
   '/cbt-sop': '/ujian/tata-tertib',
   '/cbt/jadwal': '/ujian/jadwal',
   '/cbt-jadwal': '/ujian/jadwal',
@@ -586,6 +610,9 @@ const IMPLEMENTED_ROUTES = [
   '/ujian/jadwal',
   '/ujian/tata-tertib',
   '/ujian/soal',
+  '/ujian/kisi-kisi',
+  '/ujian/ruang-peserta',
+  '/ujian/pengaturan-ujian',
   '/ujian/awasi',
   '/ujian/nilai',
   '/ujian/remedial',
@@ -805,6 +832,9 @@ export default function MenuScreen() {
           mergedAkses.add('/ujian/tata-tertib');
           mergedAkses.add('/ujian/paket-soal');
           mergedAkses.add('/ujian/soal');
+          mergedAkses.add('/ujian/kisi-kisi');
+          mergedAkses.add('/ujian/ruang-peserta');
+          mergedAkses.add('/ujian/pengaturan-ujian');
           mergedAkses.add('/ujian/jadwal');
         } else if (hasKetuaPanitia) {
           const isKetuaUser =
@@ -828,6 +858,11 @@ export default function MenuScreen() {
           if (isPanitiaMember || isKetuaSignedSop) {
             mergedAkses.add('/ujian/paket-soal');
             mergedAkses.add('/ujian/soal');
+            mergedAkses.add('/ujian/kisi-kisi');
+            if (isPanitiaMember) {
+              mergedAkses.add('/ujian/ruang-peserta');
+              mergedAkses.add('/ujian/pengaturan-ujian');
+            }
             mergedAkses.add('/ujian/jadwal');
           }
         }

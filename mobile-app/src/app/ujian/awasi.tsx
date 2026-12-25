@@ -14,7 +14,83 @@ import {
   Image,
   Dimensions,
   PanResponder,
+  Animated,
+  Easing,
 } from 'react-native';
+
+/**
+ * Teks otomatis bergeser kanan-ke-kiri (marquee) di native UI thread HANYA jika melebihi lebar wadahnya.
+ */
+function MarqueeText({
+  text,
+  style,
+  containerStyle,
+}: {
+  text: string;
+  style?: any;
+  containerStyle?: any;
+}) {
+  const [containerW, setContainerW] = useState(0);
+  const [textW, setTextW] = useState(0);
+  const translateX = useRef(new Animated.Value(0)).current;
+  const isOverflow = containerW > 0 && textW > containerW + 1;
+
+  useEffect(() => {
+    translateX.stopAnimation();
+    translateX.setValue(0);
+    if (!isOverflow) return;
+    const distance = textW + 24;
+    const duration = Math.max(4000, Math.round(distance * 35));
+    const anim = Animated.loop(
+      Animated.timing(translateX, {
+        toValue: -distance,
+        duration,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      })
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [isOverflow, textW, text, translateX]);
+
+  return (
+    <View
+      style={[{ overflow: 'hidden', flexShrink: 1 }, containerStyle]}
+      onLayout={(e) => {
+        const w = e.nativeEvent.layout.width;
+        if (Math.abs(w - containerW) > 1) setContainerW(w);
+      }}
+    >
+      {/* Pengukur lebar asli teks tanpa batas baris */}
+      <ScrollView horizontal scrollEnabled={false} showsHorizontalScrollIndicator={false} style={{ height: 0, opacity: 0, position: 'absolute' }}>
+        <Text
+          style={style}
+          onLayout={(e) => {
+            const w = e.nativeEvent.layout.width;
+            if (Math.abs(w - textW) > 1) setTextW(w);
+          }}
+        >
+          {text}
+        </Text>
+      </ScrollView>
+
+      {isOverflow ? (
+        <Animated.View style={{ flexDirection: 'row', transform: [{ translateX }] }}>
+          <Text style={[style, { paddingRight: 24 }]} numberOfLines={1}>
+            {text}
+          </Text>
+          <Text style={[style, { paddingRight: 24 }]} numberOfLines={1}>
+            {text}
+          </Text>
+        </Animated.View>
+      ) : (
+        <Text style={style} numberOfLines={1}>
+          {text}
+        </Text>
+      )}
+    </View>
+  );
+}
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Path } from 'react-native-svg';
 import { useLocalSearchParams, router } from 'expo-router';
@@ -218,7 +294,7 @@ export default function UjianAwasi() {
     loadTimerSetting();
 
     const settingChan = supabase
-      .channel(`cbt_pengawas_setting_mob_${selectedJadwalId || 'all'}`)
+      .channel(`cbt_pengawas_setting_mob_${selectedJadwalId || 'all'}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'cbt_pengaturan_ujian' },
@@ -2438,7 +2514,7 @@ export default function UjianAwasi() {
       {/* =========================================================================
           1. HEADER DARK INDIGO (PERSIS GAMBAR REFERENSI)
       ========================================================================= */}
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingTop: Math.max(insets.top + 10, 44) }]}>
         <View style={styles.headerTopRow}>
           {/* Tombol Back Kotak Rounded Transparan */}
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtnSquare} activeOpacity={0.8}>
@@ -2447,21 +2523,25 @@ export default function UjianAwasi() {
 
           {/* Info Judul & Meta Pengawasan */}
           <View style={styles.headerTextCol}>
-            <Text style={styles.headerTitleText} numberOfLines={1}>
-              {selectedJadwal?.nama_ujian || 'PSTS IPA Ganjil'}
-            </Text>
+            <MarqueeText
+              text={selectedJadwal?.nama_ujian || 'PSTS IPA Ganjil'}
+              style={styles.headerTitleText}
+            />
 
             {/* Nama Ruang - Otomatis terupdate dari filter yang aktif di halaman */}
-            <Text style={styles.headerSubText} numberOfLines={1}>
-              Ruang: {currentRuangNama}
-            </Text>
+            <MarqueeText
+              text={`Ruang: ${currentRuangNama}`}
+              style={styles.headerSubText}
+            />
 
-            <Text style={styles.headerSubText} numberOfLines={1}>
-              Mata Ujian: {selectedJadwal?.data_mapel?.nama_mapel || 'Ilmu Pengetahuan Alam'}
-            </Text>
-            <Text style={styles.headerSubText} numberOfLines={1}>
-              Pengawas: {selectedJadwal?.pengawas?.nama || 'Muhamad Nadiri'}
-            </Text>
+            <MarqueeText
+              text={`Mata Ujian: ${selectedJadwal?.data_mapel?.nama_mapel || 'Ilmu Pengetahuan Alam'}`}
+              style={styles.headerSubText}
+            />
+            <MarqueeText
+              text={`Pengawas: ${selectedJadwal?.pengawas?.nama || 'Muhamad Nadiri'}`}
+              style={styles.headerSubText}
+            />
             {(bukaRemedial || bukaSusulan) && (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 4 }}>
                 {bukaRemedial && (
@@ -2481,31 +2561,31 @@ export default function UjianAwasi() {
       </View>
 
       {/* =========================================================================
-          2. KPI CARDS BAR (TOTAL, AKTIF, SELESAI, TERBLOKIR) (PERSIS GAMBAR)
+          2. KPI CARDS BAR (4 Kartu Putih Seragam — Standar SMP IT HM 4C + Golden Ratio)
       ========================================================================= */}
-      <View style={styles.kpiRow}>
+      <View style={[styles.kpiRow, { gap: 8, paddingHorizontal: 16, paddingTop: 14 }]}>
         {/* TOTAL */}
-        <View style={[styles.kpiBox, styles.kpiBoxTotal]}>
-          <Text style={[styles.kpiLabelText, { color: '#2563eb' }]}>TOTAL</Text>
-          <Text style={[styles.kpiValueText, { color: '#2563eb' }]}>{totalSiswa}</Text>
+        <View style={{ flex: 1, backgroundColor: '#FFFFFF', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', paddingVertical: 10, paddingHorizontal: 8 }}>
+          <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569', textTransform: 'uppercase', letterSpacing: 0.3 }} numberOfLines={1}>TOTAL</Text>
+          <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: '800', color: '#1E257F', marginTop: 4, fontVariant: ['tabular-nums'] }}>{totalSiswa}</Text>
         </View>
 
         {/* AKTIF */}
-        <View style={[styles.kpiBox, styles.kpiBoxAktif]}>
-          <Text style={[styles.kpiLabelText, { color: '#16a34a' }]}>AKTIF</Text>
-          <Text style={[styles.kpiValueText, { color: '#16a34a' }]}>{mengerjakanCount}</Text>
+        <View style={{ flex: 1, backgroundColor: '#FFFFFF', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', paddingVertical: 10, paddingHorizontal: 8 }}>
+          <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569', textTransform: 'uppercase', letterSpacing: 0.3 }} numberOfLines={1}>AKTIF</Text>
+          <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: '800', color: '#047857', marginTop: 4, fontVariant: ['tabular-nums'] }}>{mengerjakanCount}</Text>
         </View>
 
         {/* SELESAI */}
-        <View style={[styles.kpiBox, styles.kpiBoxSelesai]}>
-          <Text style={[styles.kpiLabelText, { color: '#9333ea' }]}>SELESAI</Text>
-          <Text style={[styles.kpiValueText, { color: '#9333ea' }]}>{selesaiCount}</Text>
+        <View style={{ flex: 1, backgroundColor: '#FFFFFF', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', paddingVertical: 10, paddingHorizontal: 8 }}>
+          <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569', textTransform: 'uppercase', letterSpacing: 0.3 }} numberOfLines={1}>SELESAI</Text>
+          <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: '800', color: '#1E257F', marginTop: 4, fontVariant: ['tabular-nums'] }}>{selesaiCount}</Text>
         </View>
 
         {/* TERBLOKIR */}
-        <View style={[styles.kpiBox, styles.kpiBoxAnomali]}>
-          <Text style={[styles.kpiLabelText, { color: '#dc2626' }]}>TERBLOKIR</Text>
-          <Text style={[styles.kpiValueText, { color: '#dc2626' }]}>{diblokirCount}</Text>
+        <View style={{ flex: 1, backgroundColor: '#FFFFFF', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', paddingVertical: 10, paddingHorizontal: 8 }}>
+          <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569', textTransform: 'uppercase', letterSpacing: 0.3 }} numberOfLines={1}>TERBLOKIR</Text>
+          <Text style={{ fontSize: 20, lineHeight: 26, fontWeight: '800', color: '#B91C1C', marginTop: 4, fontVariant: ['tabular-nums'] }}>{diblokirCount}</Text>
         </View>
       </View>
 
@@ -2520,9 +2600,7 @@ export default function UjianAwasi() {
           >
             <View style={styles.filterBtnContent}>
               <Building size={14} color="#059669" />
-              <Text style={styles.filterDropdownText} numberOfLines={1}>
-                {currentRuangNama}
-              </Text>
+              <MarqueeText text={currentRuangNama} style={styles.filterDropdownText} containerStyle={{ flex: 1 }} />
             </View>
             <ChevronDown size={14} color="#64748b" />
           </TouchableOpacity>
@@ -2535,9 +2613,11 @@ export default function UjianAwasi() {
           >
             <View style={styles.filterBtnContent}>
               <Users size={14} color="#059669" />
-              <Text style={styles.filterDropdownText} numberOfLines={1}>
-                {selectedKelas === 'semua' ? 'Semua Kelas' : `Kelas ${selectedKelas}`}
-              </Text>
+              <MarqueeText
+                text={selectedKelas === 'semua' ? 'Semua Kelas' : `Kelas ${selectedKelas}`}
+                style={styles.filterDropdownText}
+                containerStyle={{ flex: 1 }}
+              />
             </View>
             <ChevronDown size={14} color="#64748b" />
           </TouchableOpacity>
@@ -2857,16 +2937,15 @@ export default function UjianAwasi() {
                   <View style={styles.cardTopLeftOverlay}>
                     {/* Pill 1: Kelas */}
                     <View style={styles.overlayPill}>
-                      <Text style={styles.overlayPillText} numberOfLines={1}>
-                        {item.kelas || 'Kelas'}
-                      </Text>
+                      <MarqueeText text={item.kelas || 'Kelas'} style={styles.overlayPillText} />
                     </View>
 
                     {/* Pill 2: No. Meja */}
                     <View style={styles.overlayPill}>
-                      <Text style={styles.overlayPillText} numberOfLines={1}>
-                        {item.nomor_meja ? `No. Meja ${String(item.nomor_meja).padStart(2, '0')}` : 'No. Meja'}
-                      </Text>
+                      <MarqueeText
+                        text={item.nomor_meja ? `No. Meja ${String(item.nomor_meja).padStart(2, '0')}` : 'No. Meja'}
+                        style={styles.overlayPillText}
+                      />
                     </View>
                   </View>
 
@@ -2893,24 +2972,24 @@ export default function UjianAwasi() {
                           : null,
                       ]}
                     >
-                      <Text style={styles.overlayPillText} numberOfLines={1}>
-                        {statusLabel}
-                      </Text>
+                      <MarqueeText text={statusLabel} style={styles.overlayPillText} />
                     </View>
 
                     {makeupModeBadge && (
                       <View style={[styles.overlayPill, { backgroundColor: makeupModeBadge.bg }]}>
-                        <Text style={[styles.overlayPillText, { fontSize: 8.5, fontWeight: '900' }]} numberOfLines={1}>
-                          {makeupModeBadge.label}
-                        </Text>
+                        <MarqueeText
+                          text={makeupModeBadge.label}
+                          style={[styles.overlayPillText, { fontSize: 8.5, fontWeight: '900' }]}
+                        />
                       </View>
                     )}
 
                     {/* Pill 2: Waktu Berdetik */}
                     <View style={styles.overlayPill}>
-                      <Text style={[styles.overlayPillText, { fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace' }]} numberOfLines={1}>
-                        {waktuLabel}
-                      </Text>
+                      <MarqueeText
+                        text={waktuLabel}
+                        style={[styles.overlayPillText, { fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace' }]}
+                      />
                     </View>
                   </View>
 
@@ -2918,19 +2997,13 @@ export default function UjianAwasi() {
                   <View style={styles.cardBottomOverlay}>
                     {/* Pita Nama Siswa */}
                     <View style={styles.overlayNameBand}>
-                      <Text style={styles.overlayNameText} numberOfLines={1}>
-                        {item.nama || 'Nama Siswa'}
-                      </Text>
+                      <MarqueeText text={item.nama || 'Nama Siswa'} style={styles.overlayNameText} />
                     </View>
 
                     {/* Pita NISN & NIPD (2 Baris Terpisah agar nomor terlihat semua) */}
                     <View style={styles.overlayNipdBand}>
-                      <Text style={styles.overlayNipdText} numberOfLines={1}>
-                        NISN: {item.nisn || '-'}
-                      </Text>
-                      <Text style={styles.overlayNipdText} numberOfLines={1}>
-                        NIPD: {item.nipd || '-'}
-                      </Text>
+                      <MarqueeText text={`NISN: ${item.nisn || '-'}`} style={styles.overlayNipdText} />
+                      <MarqueeText text={`NIPD: ${item.nipd || '-'}`} style={styles.overlayNipdText} />
                     </View>
 
                     {/* Baris 5 Tombol Aksi Mini di Kartu Siswa (Persis Web-App) */}
@@ -3505,12 +3578,10 @@ const styles = StyleSheet.create({
 
   // 1. Header Dark Indigo
   header: {
-    backgroundColor: '#231853',
-    paddingTop: Platform.OS === 'ios' ? 48 : 34,
+    backgroundColor: '#1E257F',
+    paddingTop: Platform.OS === 'ios' ? 48 : 44,
     paddingHorizontal: 16,
     paddingBottom: 16,
-    borderBottomLeftRadius: 24,
-    borderBottomRightRadius: 24,
   },
   headerTopRow: {
     flexDirection: 'row',
