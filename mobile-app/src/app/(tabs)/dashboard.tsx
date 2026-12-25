@@ -42,6 +42,7 @@ import { fetchPublishedKisiKisiForSiswa, PublishedKisiKisiEntry } from '../../ut
 import { checkSiswaCbtExamEligibility } from '../../utils/cbtKeuanganHelper';
 import { fetchStudentMergedNilai, groupStudentNilaiByMapel } from '../../utils/nilaiHelper';
 import { usePullToRefresh } from '../../hooks/usePullToRefresh';
+import { trackMobilePlatformUsage } from '../../utils/platformTracker';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -522,6 +523,14 @@ export default function DashboardScreen() {
 
       if (siswaData) {
         setUserData(siswaData);
+        if (siswaData.id) {
+          trackMobilePlatformUsage({
+            userRole: 'siswa',
+            userId: siswaData.id,
+            userName: siswaData.nama || '',
+            userInfo: siswaData.kelas || '',
+          });
+        }
         await Promise.all([
           fetchDashboardData(siswaData),
           checkUnreadNotif(siswaData),

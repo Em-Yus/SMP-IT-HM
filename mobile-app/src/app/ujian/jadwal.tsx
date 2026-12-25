@@ -14,7 +14,8 @@ import {
   Modal,
   Switch,
   Animated,
-  Easing
+  Easing,
+  StatusBar,
 } from 'react-native';
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -2776,8 +2777,9 @@ export default function UjianJadwal() {
 
   return (
     <View style={styles.container}>
-      {/* Header Halaman (Tombol-tombol di bagian bawah header agar rapi) */}
-      <LinearGradient colors={['#2a2c87', '#3b3e9e']} style={styles.header}>
+      <StatusBar barStyle="light-content" backgroundColor="#1E257F" />
+      {/* Header Solid #1E257F */}
+      <View style={[styles.header, { backgroundColor: '#1E257F', paddingTop: insets.top + 12 }]}>
         {/* Baris Atas Header: Tombol Back & Judul */}
         <View style={styles.headerRow}>
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
@@ -2841,7 +2843,7 @@ export default function UjianJadwal() {
             )}
           </View>
         )}
-      </LinearGradient>
+      </View>
 
       {/* Tab Utama di bawah Header (Dapat digeser horizontal agar tidak tumpang tindih) */}
       <View

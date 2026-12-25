@@ -14,7 +14,9 @@ import CbtMathToolbar from '../../components/cbt/CbtMathToolbar';
 import CbtImageCropModal from '../../components/cbt/CbtImageCropModal';
 import CbtKisiKisiModal from '../../components/cbt/CbtKisiKisiModal';
 import CbtZoomableImage from '../../components/cbt/CbtZoomableImage';
+import { useStickyPageHeader } from '../../hooks/useStickyPageHeader';
 import {
+  DEFAULT_PAKET_POLICY,
   parseBankDeskripsiMeta,
   getBankPlainDeskripsi,
   serializeBankDeskripsiMeta,
@@ -215,6 +217,22 @@ export default function CbtBankSoal() {
   // Modal Pengaturan Soal & Modal Kisi-Kisi Siswa
   const [isPengaturanSoalOpen, setIsPengaturanSoalOpen] = useState(false);
   const [isKisiKisiModalOpen, setIsKisiKisiModalOpen] = useState(false);
+  const stickyHeaderRef = useStickyPageHeader();
+  const [isBankPickerOpen, setIsBankPickerOpen] = useState(false);
+  const [bankPickerQuery, setBankPickerQuery] = useState('');
+  const bankPickerRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (bankPickerRef.current && !bankPickerRef.current.contains(event.target)) {
+        setIsBankPickerOpen(false);
+      }
+    };
+    if (isBankPickerOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isBankPickerOpen]);
   const [pengaturanSoal, setPengaturanSoal] = useState({
     acak_soal: true,
     acak_opsi: true,
@@ -1957,49 +1975,197 @@ export default function CbtBankSoal() {
     setIsModalSoalOpen(true);
   };
 
+  const searchableBankList = useMemo(() => {
+    const q = bankPickerQuery.trim().toLowerCase();
+    const source = bankList || [];
+    if (!q) return source;
+    return source.filter((b) => {
+      const hay = `${b.kode_bank || ''} ${b.judul || ''} ${b.data_mapel?.nama_mapel || ''} kelas ${b.tingkat_kelas || ''} ${b.jenis_ujian || ''} ${b.tahun_pelajaran || ''} ${b.semester || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [bankList, bankPickerQuery]);
+
   return (
-    <div className="max-w-7xl mx-auto px-4 pb-24 space-y-5 relative">
-      {/* ========================================================
-          HEADER HALAMAN (Fixed / Sticky di Atas Layar — 1 Baris Ringkas)
-      ======================================================== */}
-      <div className="sticky -top-4 md:-top-8 z-30 bg-bgSoft/95 backdrop-blur-sm pt-2 pb-2 print:static">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-2xl shadow-sm border border-gray-200">
-          <div className="flex items-center gap-3">
+    <div className="min-h-screen pb-24 space-y-5 relative">
+      {/* Sticky Page Header (Standar SMP IT HM 4B) */}
+      <header
+        ref={stickyHeaderRef}
+        className="sticky -top-4 md:-top-8 -mx-4 md:-mx-8 -mt-4 md:-mt-8 px-4 md:px-8 py-4 mb-6 z-30 bg-white/95 backdrop-blur-sm border-b border-gray-200 print:hidden"
+      >
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
             <button
-              onClick={() => navigate('/cbt/jadwal')}
-              className="p-2.5 hover:bg-gray-100 text-gray-600 rounded-xl transition flex items-center gap-1 text-xs font-bold"
-              title="Kembali ke Jadwal Ujian"
+              type="button"
+              onClick={() => navigate('/cbt/paket-soal')}
+              className="w-9 h-9 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 flex items-center justify-center shrink-0 transition cursor-pointer"
+              title="Kembali ke Paket Soal"
             >
               <ArrowLeft size={18} />
-              <span className="hidden sm:inline">Jadwal</span>
             </button>
-            <div className="h-8 w-px bg-gray-200 hidden sm:block" />
-            <div className="p-3 bg-primary/10 text-primary rounded-xl">
-              <BookOpen size={24} />
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <BookOpen size={20} />
             </div>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-gray-800">
-                {activeMapel ? `Paket Soal: ${activeMapel.nama_mapel}` : 'Kelola Paket & Butir Soal CBT'}
-              </h1>
-              <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-primary leading-tight truncate">
+                {selectedBank?.data_mapel?.nama_mapel
+                  ? `Butir Soal: ${selectedBank.data_mapel.nama_mapel}`
+                  : activeMapel
+                  ? `Butir Soal: ${activeMapel.nama_mapel}`
+                  : 'Kelola Butir Soal CBT'}
+              </h2>
+              <p className="text-xs sm:text-sm text-gray-500 mt-0.5 truncate">
                 {activeKelas ? `Kelas ${activeKelas.nama_kelas} • ` : ''}
-                Manajemen paket soal, butir PG, Isian Singkat, dan Esai dengan Rubrik AI
+                Manajemen butir PG, Isian Singkat, dan Esai dengan Rubrik AI
               </p>
             </div>
           </div>
 
-          {/* Tombol Buat Paket Soal HANYA muncul jika pada halaman ini belum ada paket soal */}
-          {!selectedBank && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
-              onClick={handleOpenNewBank}
-              className="flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-blue-900 text-white font-bold text-xs rounded-xl shadow-sm transition whitespace-nowrap"
+              type="button"
+              onClick={() => fetchInitialData(currentUser, selectedBank?.id)}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-gray-200 bg-white text-gray-700 text-xs font-bold hover:bg-gray-50 transition cursor-pointer disabled:opacity-50"
             >
-              <Plus size={16} />
-              <span>Buat Paket Soal</span>
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+              <span>Muat Ulang</span>
             </button>
-          )}
+            {!selectedBank && (
+              <button
+                type="button"
+                onClick={handleOpenNewBank}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-primary hover:bg-indigo-900 text-white font-bold text-xs rounded-xl shadow-sm transition whitespace-nowrap cursor-pointer"
+              >
+                <Plus size={15} />
+                <span>Buat Paket Soal</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      </header>
+
+      {/* Searchable Pilihan Paket Soal */}
+      {bankList.length > 0 && (
+        <div
+          ref={bankPickerRef}
+          className="bg-white rounded-2xl border border-gray-200 p-4 shadow-sm relative z-20"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-gray-600 flex items-center gap-1.5">
+              <Layers size={13} className="text-primary" />
+              <span>Pilihan Paket Soal ({bankList.length} paket tersedia)</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => navigate('/cbt/paket-soal')}
+              className="text-xs font-bold text-primary hover:underline cursor-pointer self-start sm:self-auto"
+            >
+              Kelola Semua Paket →
+            </button>
+          </div>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIsBankPickerOpen((prev) => !prev)}
+              className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-gray-200 bg-gray-50 hover:bg-white text-left transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Search size={15} className="text-primary shrink-0" />
+                <span className="text-xs font-bold text-gray-900 truncate">
+                  {selectedBank
+                    ? `${selectedBank.kode_bank} — ${selectedBank.judul} (${soalList.length} soal)`
+                    : 'Cari & pilih paket soal...'}
+                </span>
+              </div>
+              <ChevronDown
+                size={16}
+                className={`text-gray-500 shrink-0 transition-transform ${isBankPickerOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {isBankPickerOpen && (
+              <div className="absolute left-0 right-0 mt-2 bg-white rounded-2xl border border-gray-200 shadow-xl overflow-hidden z-40">
+                <div className="p-2.5 border-b border-gray-100 bg-gray-50">
+                  <div className="relative flex items-center">
+                    <Search size={14} className="absolute left-3 text-gray-400 pointer-events-none" />
+                    <input
+                      type="text"
+                      autoFocus
+                      value={bankPickerQuery}
+                      onChange={(e) => setBankPickerQuery(e.target.value)}
+                      placeholder="Ketik kode paket, mata pelajaran, tingkat (7/8/9), atau jenis ujian..."
+                      className="w-full pl-9 pr-8 py-2 text-xs font-medium bg-white border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-primary"
+                    />
+                    {bankPickerQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setBankPickerQuery('')}
+                        className="absolute right-2.5 p-1 text-gray-400 hover:text-gray-600 cursor-pointer"
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="max-h-72 overflow-y-auto divide-y divide-gray-100">
+                  {searchableBankList.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-gray-500">
+                      Tidak ditemukan paket soal yang cocok dengan "{bankPickerQuery}".
+                    </div>
+                  ) : (
+                    searchableBankList.map((b) => {
+                      const isActive = selectedBank && String(selectedBank.id) === String(b.id);
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => {
+                            selectBank(b);
+                            setIsBankPickerOpen(false);
+                            setBankPickerQuery('');
+                          }}
+                          className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-3 transition cursor-pointer ${
+                            isActive ? 'bg-primaryContainer/70' : 'hover:bg-gray-50'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                              <span className="px-1.5 py-0.5 rounded bg-primary text-white font-mono font-bold text-[10px]">
+                                {b.kode_bank}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-700 font-bold text-[10px]">
+                                Kls {b.tingkat_kelas || '-'}
+                              </span>
+                              <span className="text-[11px] font-bold text-gray-600">
+                                {b.data_mapel?.nama_mapel || '-'}
+                              </span>
+                            </div>
+                            <p className="text-xs font-bold text-gray-900 truncate">{b.judul}</p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
+                                Number(b.total_soal || 0) > 0
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-amber-50 text-amber-800'
+                              }`}
+                            >
+                              {b.total_soal || 0} Soal
+                            </span>
+                            {isActive && <Check size={15} className="text-primary" />}
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* ========================================================
           ZONA 1: CARD PAKET SOAL (Tergabung di Atas — Khusus Info & Aksi Paket Soal)
@@ -2040,6 +2206,36 @@ export default function CbtBankSoal() {
               )}
 
               {/* Status Pengacakan, Konversi & Kisi-Kisi */}
+              {(() => {
+                const pMeta = parseBankDeskripsiMeta(selectedBank.deskripsi);
+                const pol = pMeta.paketPolicy || DEFAULT_PAKET_POLICY;
+                const minTarget = Number(pol.minSoal || 0) || Number(pol.maxSoal || 0) || 40;
+                const maxTarget = Number(pol.maxSoal || 0);
+                const pct = Math.min(100, Math.round((soalList.length / Math.max(1, minTarget)) * 100));
+                const isOver = maxTarget > 0 && soalList.length > maxTarget;
+                const isDone = soalList.length >= minTarget && !isOver;
+                return (
+                  <div className="pt-2 max-w-md">
+                    <div className="flex items-center justify-between text-[11px] font-bold mb-1 tabular-nums">
+                      <span className="text-gray-700">
+                        Progres Target Soal: {soalList.length} / {minTarget}
+                        {maxTarget > minTarget ? `–${maxTarget}` : ''} butir
+                      </span>
+                      <span className={isOver ? 'text-amber-700' : isDone ? 'text-emerald-700' : 'text-primary'}>
+                        {pct}%{isOver ? ' (Melebihi maks)' : isDone ? ' (Tercapai)' : ''}
+                      </span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-gray-100 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          isOver ? 'bg-amber-500' : isDone ? 'bg-emerald-600' : 'bg-primary'
+                        }`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
               <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
                 <span className={`px-2 py-0.5 rounded font-bold ${selectedBank.acak_soal !== false ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>
                   {selectedBank.acak_soal !== false ? '✓ Acak Soal Aktif' : '✗ Soal Urut'}
@@ -2086,29 +2282,6 @@ export default function CbtBankSoal() {
                 })()}
               </div>
             </div>
-
-            {/* Dropdown Selector hanya jika data lama memiliki lebih dari 1 paket soal */}
-            {filteredBanksForThisMapel.length > 1 && (
-              <div className="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-1">
-                <label className="block text-[11px] font-bold text-gray-500">
-                  Pilih Paket Soal:
-                </label>
-                <select
-                  value={selectedBank.id}
-                  onChange={(e) => {
-                    const found = bankList.find(b => String(b.id) === String(e.target.value));
-                    if (found) selectBank(found);
-                  }}
-                  className="text-xs font-bold text-gray-800 border rounded-lg p-2 bg-white outline-none focus:ring-2 focus:ring-primary w-full"
-                >
-                  {filteredBanksForThisMapel.map(b => (
-                    <option key={b.id} value={b.id}>
-                      {b.kode_bank} - {b.judul} ({b.total_soal || 0} butir)
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
           </div>
 
           {/* Aksi KHUSUS Level Paket Soal (3 tombol berlabel jelas — selaras konsep Zona 1 Mobile) */}

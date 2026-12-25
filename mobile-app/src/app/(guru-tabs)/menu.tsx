@@ -193,6 +193,20 @@ const MENU_GROUPS: GuruMenuGroup[] = [
         keywords: 'tata tertib panitia sop cbt',
       },
       {
+        name: 'Paket Soal',
+        desc: 'Generate & kelola paket soal per mapel',
+        icon: LayoutGrid,
+        route: '/ujian/paket-soal',
+        keywords: 'paket soal generate bank soal panitia ujian cbt',
+      },
+      {
+        name: 'Butir Soal',
+        desc: 'Input, edit, & impor butir soal ujian',
+        icon: BookOpen,
+        route: '/ujian/soal',
+        keywords: 'butir soal pg esai ai impor excel kisi cbt',
+      },
+      {
         name: 'Jadwal Ujian',
         desc: 'Jadwal, paket soal, awasi, & nilai CBT',
         icon: CalendarDays,
@@ -465,6 +479,13 @@ const MENU_GROUPS: GuruMenuGroup[] = [
         route: '/pengaturan-aplikasi',
         keywords: 'versi update cache akun',
       },
+      {
+        name: 'Statistik Platform',
+        desc: 'Jumlah pengguna Android & PWA perangkat',
+        icon: PieChart,
+        route: '/statistik-platform',
+        keywords: 'statistik platform android pwa windows chromebook iphone pengguna perangkat',
+      },
     ],
   },
 ];
@@ -491,6 +512,7 @@ const ROUTE_MAPPING: Record<string, string> = {
   '/prestasi': '/prestasi-siswa',
   '/cms-pengumuman': '/pengumuman',
   '/cms-galeri': '/galeri-website',
+  '/statistik-platform': '/statistik-platform',
   '/master-jam-guru': '/master-jam-guru',
   '/qr-presensi-guru': '/qr-presensi-guru',
   '/cetak-qr-presensi-guru': '/qr-presensi-guru',
@@ -498,6 +520,8 @@ const ROUTE_MAPPING: Record<string, string> = {
   '/cbt/sk-panitia': '/ujian/sk-panitia',
   '/cbt/program-kerja': '/ujian/program-kerja',
   '/cbt/sop-ujian': '/ujian/tata-tertib',
+  '/cbt/paket-soal': '/ujian/paket-soal',
+  '/cbt/bank-soal': '/ujian/soal',
   '/cbt-sop': '/ujian/tata-tertib',
   '/cbt/jadwal': '/ujian/jadwal',
   '/cbt-jadwal': '/ujian/jadwal',
@@ -548,6 +572,7 @@ const IMPLEMENTED_ROUTES = [
   '/galeri-website',
   '/pengumuman',
   '/pengaturan-aplikasi',
+  '/statistik-platform',
   '/rekap-honor-guru',
   '/qr-presensi-guru',
   '/master-jam-guru',
@@ -557,6 +582,7 @@ const IMPLEMENTED_ROUTES = [
   '/input-pengeluaran',
   '/ujian/sk-panitia',
   '/ujian/program-kerja',
+  '/ujian/paket-soal',
   '/ujian/jadwal',
   '/ujian/tata-tertib',
   '/ujian/soal',
@@ -775,7 +801,10 @@ export default function MenuScreen() {
         mergedAkses.add('/ujian/sk-panitia');
         mergedAkses.add('/ujian/program-kerja');
         if (isManagerUser) {
+          mergedAkses.add('/statistik-platform');
           mergedAkses.add('/ujian/tata-tertib');
+          mergedAkses.add('/ujian/paket-soal');
+          mergedAkses.add('/ujian/soal');
           mergedAkses.add('/ujian/jadwal');
         } else if (hasKetuaPanitia) {
           const isKetuaUser =
@@ -797,6 +826,8 @@ export default function MenuScreen() {
             mergedAkses.add('/ujian/tata-tertib');
           }
           if (isPanitiaMember || isKetuaSignedSop) {
+            mergedAkses.add('/ujian/paket-soal');
+            mergedAkses.add('/ujian/soal');
             mergedAkses.add('/ujian/jadwal');
           }
         }

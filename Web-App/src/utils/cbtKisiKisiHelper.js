@@ -308,12 +308,31 @@ export function normalizeKisiKisi(raw) {
 /**
  * Mengurai kolom `cbt_bank_soal.deskripsi` baik teks lama biasa maupun envelope JSON v1.
  */
+export const DEFAULT_PAKET_POLICY = {
+  minSoal: 30,
+  maxSoal: 40,
+  jenisSoal: ['pilihan_ganda', 'isian_singkat', 'esai'],
+};
+
+export function normalizePaketPolicy(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const minSoal = Math.max(0, Number(raw.minSoal ?? raw.min_soal ?? 30) || 0);
+  const rawMax = Math.max(0, Number(raw.maxSoal ?? raw.max_soal ?? 40) || 0);
+  const maxSoal = rawMax > 0 && rawMax < minSoal ? minSoal : rawMax;
+  const allowedValid = ['pilihan_ganda', 'isian_singkat', 'esai'];
+  const rawJenis = Array.isArray(raw.jenisSoal ?? raw.jenis_soal)
+    ? (raw.jenisSoal ?? raw.jenis_soal).filter((j) => allowedValid.includes(j))
+    : [];
+  const jenisSoal = rawJenis.length > 0 ? Array.from(new Set(rawJenis)) : [...DEFAULT_PAKET_POLICY.jenisSoal];
+  return { minSoal, maxSoal, jenisSoal };
+}
+
 export function parseBankDeskripsiMeta(rawDeskripsi) {
   if (rawDeskripsi === null || rawDeskripsi === undefined) {
-    return { catatan: '', kisiKisi: null, keyboardAman: false, soalDifficulty: null };
+    return { catatan: '', kisiKisi: null, keyboardAman: false, soalDifficulty: null, paketPolicy: null };
   }
   const str = String(rawDeskripsi).trim();
-  if (!str) return { catatan: '', kisiKisi: null, keyboardAman: false, soalDifficulty: null };
+  if (!str) return { catatan: '', kisiKisi: null, keyboardAman: false, soalDifficulty: null, paketPolicy: null };
 
   if (str.startsWith('{') && str.endsWith('}')) {
     try {
@@ -325,13 +344,15 @@ export function parseBankDeskripsiMeta(rawDeskripsi) {
           (parsed.__v === 1 &&
             (Object.prototype.hasOwnProperty.call(parsed, 'kisi_kisi') ||
               Object.prototype.hasOwnProperty.call(parsed, 'keyboard_aman') ||
-              Object.prototype.hasOwnProperty.call(parsed, 'soal_difficulty'))))
+              Object.prototype.hasOwnProperty.call(parsed, 'soal_difficulty') ||
+              Object.prototype.hasOwnProperty.call(parsed, 'paket_policy'))))
       ) {
         return {
           catatan: String(parsed.catatan || ''),
           kisiKisi: normalizeKisiKisi(parsed.kisi_kisi),
           keyboardAman: Boolean(parsed.keyboard_aman),
           soalDifficulty: normalizeSoalDifficultyMeta(parsed.soal_difficulty),
+          paketPolicy: normalizePaketPolicy(parsed.paket_policy),
         };
       }
     } catch {
@@ -339,7 +360,7 @@ export function parseBankDeskripsiMeta(rawDeskripsi) {
     }
   }
 
-  return { catatan: str, kisiKisi: null, keyboardAman: false, soalDifficulty: null };
+  return { catatan: str, kisiKisi: null, keyboardAman: false, soalDifficulty: null, paketPolicy: null };
 }
 
 /**
@@ -357,12 +378,14 @@ export function serializeBankDeskripsiMeta({
   kisiKisi = null,
   keyboardAman = false,
   soalDifficulty = null,
+  paketPolicy = null,
 } = {}) {
   const cleanCatatan = String(catatan || '').trim();
   const normalized = normalizeKisiKisi(kisiKisi);
   const safeKeyboardAman = Boolean(keyboardAman);
   const normalizedDifficulty = normalizeSoalDifficultyMeta(soalDifficulty);
-  if (!normalized && !safeKeyboardAman && !normalizedDifficulty) {
+  const normalizedPolicy = normalizePaketPolicy(paketPolicy);
+  if (!normalized && !safeKeyboardAman && !normalizedDifficulty && !normalizedPolicy) {
     return cleanCatatan;
   }
   return JSON.stringify({
@@ -372,6 +395,7 @@ export function serializeBankDeskripsiMeta({
     kisi_kisi: normalized,
     keyboard_aman: safeKeyboardAman,
     soal_difficulty: normalizedDifficulty,
+    paket_policy: normalizedPolicy,
   });
 }
 

@@ -41,6 +41,7 @@ import {
 } from '../../utils/dashboardHelper';
 import RoleDashboardSections from '../../components/dashboard/RoleDashboardSections';
 import { getSapaanPegawai } from '../../utils/sapaanHelper';
+import { trackMobilePlatformUsage } from '../../utils/platformTracker';
 
 function DashboardGuruSkeleton() {
   const pulse = useRef(new Animated.Value(0.45)).current;
@@ -166,6 +167,14 @@ export default function DashboardGuru() {
         try {
           const parsed = JSON.parse(userStr);
           setUserData(parsed);
+          if (parsed?.id) {
+            trackMobilePlatformUsage({
+              userRole: 'guru',
+              userId: parsed.id,
+              userName: parsed.nama || '',
+              userInfo: parsed.jabatan || parsed.role || '',
+            });
+          }
           await loadDashboard(parsed);
         } catch {
           setIsLoading(false);

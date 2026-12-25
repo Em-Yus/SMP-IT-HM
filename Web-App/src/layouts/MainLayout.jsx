@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FileBadge, FileText, FileCheck, CalendarDays, ClipboardList } from 'lucide-react';
+import { FileBadge, FileText, FileCheck, Layers, BookOpen, CalendarDays, ClipboardList } from 'lucide-react';
 import { menusConfig as menus } from '../utils/menuConfig';
 import AppSidebarLayout from '../components/AppSidebarLayout';
+import { trackWebPlatformUsage } from '../utils/platformTracker';
 
 export default function MainLayout() {
   const navigate = useNavigate();
@@ -118,6 +119,16 @@ export default function MainLayout() {
           const finalPerms = [...new Set(userPermissions)];
           setPermissions(finalPerms);
           localStorage.setItem('user_permissions', JSON.stringify(finalPerms));
+        }
+
+        // Catat sesi platform perangkat guru secara senyap (throttled 10 menit)
+        if (userObj?.id) {
+          trackWebPlatformUsage({
+            userRole: 'guru',
+            userId: userObj.id,
+            userName: userObj.nama || '',
+            userInfo: currentUserRoles[0] || userObj.role || '',
+          });
         }
 
         // Sinkronisasi logo & nama sekolah
@@ -274,7 +285,12 @@ export default function MainLayout() {
     if (path === '/cbt/sk-panitia' || path === '/cbt/program-kerja') {
       return true;
     }
-    if (path === '/cbt/sop-ujian' || path === '/cbt/jadwal' || path === '/cbt/bank-soal') {
+    if (
+      path === '/cbt/sop-ujian' ||
+      path === '/cbt/paket-soal' ||
+      path === '/cbt/bank-soal' ||
+      path === '/cbt/jadwal'
+    ) {
       return (
         cbtStatus.isManagerUser ||
         (cbtStatus.hasKetuaPanitia && (cbtStatus.isPanitiaMember || cbtStatus.isKetuaSignedSop))
@@ -285,6 +301,24 @@ export default function MainLayout() {
     }
     if (path.startsWith('/cbt/')) {
       return cbtStatus.hasKetuaPanitia;
+    }
+
+    // Statistik Platform khusus pimpinan/pengelola utama
+    if (path === '/statistik-platform') {
+      const userSession = localStorage.getItem('user_guru');
+      const userObj = userSession ? JSON.parse(userSession) : null;
+      if (userObj?.role === 'admin' || permissions.includes('*')) return true;
+      return userRoles.some((r) => {
+        const lower = (r || '').toLowerCase();
+        return (
+          lower.includes('kepala sekolah') ||
+          lower.includes('kepsek') ||
+          lower.includes('operator') ||
+          lower.includes('admin') ||
+          lower.includes('waka') ||
+          lower.includes('kurikulum')
+        );
+      });
     }
 
     // Cetak QR & Master Jam Kerja Guru khusus pimpinan/pengelola utama
@@ -392,6 +426,8 @@ export default function MainLayout() {
           (cbtStatus.hasKetuaPanitia && (cbtStatus.isPanitiaMember || cbtStatus.isKetuaSignedSop))
         ) {
           items.push({ to: '/cbt/sop-ujian', icon: FileCheck, label: 'SOP' });
+          items.push({ to: '/cbt/paket-soal', icon: Layers, label: 'Paket Soal' });
+          items.push({ to: '/cbt/bank-soal', icon: BookOpen, label: 'Butir Soal' });
           items.push({ to: '/cbt/jadwal', icon: CalendarDays, label: 'Jadwal Ujian' });
         }
         items.push({ to: '/cbt/remedial', icon: ClipboardList, label: 'Daftar Remedial' });

@@ -32,6 +32,7 @@ import {
   FileCheck,
   CreditCard,
   PieChart,
+  BarChart3,
   FileWarning,
   Laptop,
   CheckSquare,
@@ -134,6 +135,7 @@ export const menusConfig = [
       { to: '/cms-beranda', icon: LayoutDashboard, label: 'Pengaturan Beranda' },
       { to: '/cms-galeri', icon: ImageIcon, label: 'Galeri Website' },
       { to: '/cms-pengumuman', icon: Megaphone, label: 'Pengumuman' },
+      { to: '/statistik-platform', icon: BarChart3, label: 'Statistik Platform' },
     ],
   },
 ];

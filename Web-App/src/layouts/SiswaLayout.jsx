@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { Radio } from 'lucide-react';
 import { siswaMenusConfig } from '../utils/menuConfig';
 import AppSidebarLayout from '../components/AppSidebarLayout';
+import { trackWebPlatformUsage } from '../utils/platformTracker';
 
 export default function SiswaLayout() {
   const [logoUrl, setLogoUrl] = useState(
@@ -43,6 +44,16 @@ export default function SiswaLayout() {
         const sessionStr = localStorage.getItem('user_siswa');
         if (sessionStr) {
           const userObj = JSON.parse(sessionStr);
+
+          // Catat sesi platform perangkat siswa secara senyap (throttled 10 menit)
+          if (userObj?.id) {
+            trackWebPlatformUsage({
+              userRole: 'siswa',
+              userId: userObj.id,
+              userName: userObj.nama || '',
+              userInfo: userObj.kelas || '',
+            });
+          }
 
           // Validasi keaktifan siswa: hanya siswa aktif yang berhak mengakses ujian aktif
           const { data: dbCheckSiswa } = await supabase

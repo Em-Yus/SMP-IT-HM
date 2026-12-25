@@ -13,6 +13,8 @@ import {
   KeyboardAvoidingView,
   Image,
   RefreshControl,
+  StatusBar,
+  FlatList,
 } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -29,6 +31,8 @@ import CbtMobileMathToolbar, { MathTargetField } from '../../components/CbtMobil
 import CbtZoomableImage from '../../components/CbtZoomableImage';
 import {
   ChevronLeft,
+  ChevronDown,
+  Search,
   FileQuestion,
   CheckCircle,
   BookOpen,
@@ -247,6 +251,8 @@ export default function UjianSoal() {
 
   const [bankList, setBankList] = useState<any[]>([]);
   const [selectedBankId, setSelectedBankId] = useState<string>(bankSoalId || '');
+  const [isBankPickerOpen, setIsBankPickerOpen] = useState<boolean>(false);
+  const [bankPickerQuery, setBankPickerQuery] = useState<string>('');
   const [soalList, setSoalList] = useState<any[]>([]);
   const [mapelList, setMapelList] = useState<any[]>([]);
   const [guruList, setGuruList] = useState<any[]>([]);
@@ -2078,30 +2084,41 @@ export default function UjianSoal() {
     }
   };
 
+  const searchableBanksMobile = useMemo(() => {
+    const q = bankPickerQuery.trim().toLowerCase();
+    const list = bankList || [];
+    if (!q) return list;
+    return list.filter((b: any) => {
+      const hay = `${b.kode_bank || ''} ${b.judul || ''} ${b.data_mapel?.nama_mapel || ''} kelas ${b.tingkat_kelas || ''} ${b.jenis_ujian || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [bankList, bankPickerQuery]);
+
   return (
     <View style={styles.container}>
-      {/* Header Halaman (Fixed 1 Baris Ringkas — Kembali langsung ke Jadwal Ujian) */}
-      <LinearGradient colors={['#1E257F', '#3b3e9e']} style={[styles.header, { paddingBottom: 16 }]}>
+      <StatusBar barStyle="light-content" backgroundColor="#1E257F" />
+      {/* Header Solid #1E257F (Standar SMP IT HM 4B) */}
+      <View style={[styles.header, { backgroundColor: '#1E257F', paddingTop: Math.max(insets.top + 10, 44), paddingBottom: 15 }]}>
         <View style={styles.headerRow}>
           <TouchableOpacity
-            onPress={() => router.replace('/ujian/jadwal' as any)}
+            onPress={() => router.back()}
             style={styles.backBtn}
-            accessibilityLabel="Kembali ke Jadwal Ujian"
+            hitSlop={8}
+            accessibilityLabel="Kembali"
           >
             <ChevronLeft color="#fff" size={24} />
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={styles.headerTitle} numberOfLines={1}>
               {activeBank?.data_mapel?.nama_mapel
-                ? `Paket Soal: ${activeBank.data_mapel.nama_mapel}`
-                : 'Paket Soal Ujian'}
+                ? `Butir Soal: ${activeBank.data_mapel.nama_mapel}`
+                : 'Butir Soal Ujian'}
             </Text>
             <Text style={styles.headerSubtitle} numberOfLines={1}>
-              {canCrud ? 'Kelola paket soal, butir pertanyaan & kunci' : 'Tinjau butir soal & kunci jawaban (Read-only)'}
+              {canCrud ? 'Kelola butir pertanyaan, kunci, & rubrik' : 'Tinjau butir soal & kunci jawaban (Read-only)'}
             </Text>
           </View>
 
-          {/* Tombol + Paket HANYA muncul jika pada halaman ini belum ada paket soal */}
           {canCrud && !activeBank && (
             <TouchableOpacity
               style={styles.headerAddBankBtn}
@@ -2112,29 +2129,144 @@ export default function UjianSoal() {
             </TouchableOpacity>
           )}
         </View>
-      </LinearGradient>
+      </View>
 
-      {/* Selector Paket Soal (Chips) — hanya tampil jika terdapat lebih dari 1 paket soal lama */}
-      {displayedBankList.length > 1 && (
-        <View style={styles.bankChipsContainer}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.bankChipsScroll}>
-            {displayedBankList.map((b) => {
-              const isSelected = String(b.id) === String(selectedBankId);
-              return (
-                <TouchableOpacity
-                  key={b.id}
-                  style={[styles.bankChip, isSelected && styles.bankChipActive]}
-                  onPress={() => setSelectedBankId(String(b.id))}
-                >
-                  <Text style={[styles.bankChipText, isSelected && styles.bankChipTextActive]}>
-                    {b.judul || b.kode_bank}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+      {/* Searchable Pilihan Paket Soal (Mobile) */}
+      {bankList.length > 0 && (
+        <View style={{ backgroundColor: '#FFFFFF', paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' }}>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => setIsBankPickerOpen(true)}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              backgroundColor: '#F8F9FA',
+              borderWidth: 1,
+              borderColor: '#E2E8F0',
+              borderRadius: 12,
+              paddingHorizontal: 12,
+              minHeight: 42,
+              gap: 8,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <Search size={15} color="#1E257F" />
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#1A1818', flex: 1 }} numberOfLines={1}>
+                {activeBank
+                  ? `${activeBank.kode_bank} — ${activeBank.judul}`
+                  : 'Cari & pilih paket soal...'}
+              </Text>
+            </View>
+            <ChevronDown size={16} color="#64748B" />
+          </TouchableOpacity>
         </View>
       )}
+
+      {/* Bottom Sheet Pencarian Paket Soal */}
+      <Modal
+        visible={isBankPickerOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setIsBankPickerOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.6)', justifyContent: 'flex-end' }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderTopLeftRadius: 22,
+              borderTopRightRadius: 22,
+              paddingHorizontal: 16,
+              paddingTop: 16,
+              paddingBottom: Math.max(insets.bottom, 16),
+              maxHeight: '85%',
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text style={{ fontSize: 16, fontWeight: '700', color: '#1E257F' }}>
+                Pilih Paket Soal ({searchableBanksMobile.length})
+              </Text>
+              <TouchableOpacity onPress={() => setIsBankPickerOpen(false)} hitSlop={8}>
+                <X size={20} color="#334155" />
+              </TouchableOpacity>
+            </View>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                backgroundColor: '#F8F9FA',
+                borderWidth: 1,
+                borderColor: '#E2E8F0',
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                minHeight: 42,
+                marginBottom: 10,
+              }}
+            >
+              <Search size={15} color="#64748B" />
+              <TextInput
+                style={{ flex: 1, fontSize: 13, color: '#1A1818', padding: 0 }}
+                value={bankPickerQuery}
+                onChangeText={setBankPickerQuery}
+                placeholder="Cari kode paket, mapel, kelas..."
+                placeholderTextColor="#94A3B8"
+              />
+              {bankPickerQuery ? (
+                <TouchableOpacity onPress={() => setBankPickerQuery('')} hitSlop={8}>
+                  <X size={15} color="#94A3B8" />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+            <FlatList
+              data={searchableBanksMobile}
+              keyExtractor={(b) => String(b.id)}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={
+                <Text style={{ textAlign: 'center', color: '#64748B', fontSize: 12, paddingVertical: 24 }}>
+                  Paket soal tidak ditemukan.
+                </Text>
+              }
+              renderItem={({ item: b }) => {
+                const isSelected = String(b.id) === String(selectedBankId);
+                return (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setSelectedBankId(String(b.id));
+                      setIsBankPickerOpen(false);
+                      setBankPickerQuery('');
+                    }}
+                    style={{
+                      paddingVertical: 11,
+                      paddingHorizontal: 10,
+                      borderBottomWidth: 1,
+                      borderBottomColor: '#F1F5F9',
+                      backgroundColor: isSelected ? '#ECEEFF' : '#FFFFFF',
+                      borderRadius: 10,
+                      marginBottom: 4,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+                      <Text style={{ fontSize: 10, fontWeight: '800', color: '#1E257F' }}>
+                        {b.kode_bank} • Kls {b.tingkat_kelas || '-'} • {b.data_mapel?.nama_mapel || '-'}
+                      </Text>
+                      <Text style={{ fontSize: 10, fontWeight: '700', color: '#047857' }}>
+                        {b.total_soal || 0} Soal
+                      </Text>
+                    </View>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: '#1A1818' }} numberOfLines={2}>
+                      {b.judul}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              }}
+            />
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       {/* Hidden file input untuk Web */}
       {Platform.OS === 'web' && (

@@ -32,6 +32,7 @@ import SuratKesiswaan from './pages/SuratKesiswaan';
 import CmsBeranda from './pages/CmsBeranda';
 import CmsGaleri from './pages/CmsGaleri';
 import CmsPengumuman from './pages/CmsPengumuman';
+import StatistikPlatform from './pages/StatistikPlatform';
 import Prestasi from './pages/Prestasi';
 import Ekstrakurikuler from './pages/Ekstrakurikuler';
 import Kokurikuler from './pages/Kokurikuler';
@@ -73,6 +74,7 @@ import DataPeriodik from './pages/DataPeriodik';
 // Modul CBT (Computer-Based Test)
 import CbtSkPanitia from './pages/cbt/CbtSkPanitia';
 import CbtProgramKerja from './pages/cbt/CbtProgramKerja';
+import CbtPaketSoal from './pages/cbt/CbtPaketSoal';
 import CbtTataTertibPengawas from './pages/cbt/CbtTataTertibPengawas';
 import CbtTataTertibGuru from './pages/cbt/CbtTataTertibGuru';
 import CbtSopUjian from './pages/cbt/CbtSopUjian';
@@ -149,6 +151,7 @@ function App() {
           <Route path="/cms-beranda" element={<CmsBeranda />} />
           <Route path="/cms-galeri" element={<CmsGaleri />} />
           <Route path="/cms-pengumuman" element={<CmsPengumuman />} />
+          <Route path="/statistik-platform" element={<StatistikPlatform />} />
           
           {/* Menu Tambahan (Pengembangan) */}
           <Route path="/data-periodik-siswa" element={<DataPeriodik />} />
@@ -163,6 +166,7 @@ function App() {
           {/* Menu CBT (Computer-Based Test) */}
           <Route path="/cbt/sk-panitia" element={<CbtSkPanitia />} />
           <Route path="/cbt/program-kerja" element={<CbtProgramKerja />} />
+          <Route path="/cbt/paket-soal" element={<CbtPaketSoal />} />
           <Route path="/cbt/tata-tertib-pengawas" element={<CbtTataTertibPengawas />} />
           <Route path="/cbt/tata-tertib-ujian" element={<CbtTataTertibGuru />} />
           <Route path="/cbt/sop-ujian" element={<CbtSopUjian />} />
