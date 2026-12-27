@@ -277,6 +277,13 @@ const MENU_GROUPS: GuruMenuGroup[] = [
         keywords: 'guru staf pegawai aktif',
       },
       {
+        name: 'Verifikasi Guru',
+        desc: 'Verifikasi pendaftar guru & terbitkan NIY',
+        icon: CheckSquare,
+        route: '/verifikasi-guru',
+        keywords: 'verifikasi guru pendaftar rekrutmen niy',
+      },
+      {
         name: 'Pegawai Nonaktif',
         desc: 'Arsip pegawai yang sudah keluar',
         icon: UserMinus,
@@ -565,6 +572,7 @@ const IMPLEMENTED_ROUTES = [
   '/data-periodik',
   '/data-siswa-nonaktif',
   '/data-pegawai',
+  '/verifikasi-guru',
   '/data-pegawai-nonaktif',
   '/data-jabatan',
   '/data-ruang',

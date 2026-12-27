@@ -194,10 +194,11 @@ export default function SiswaLayout() {
     return [
       ...siswaMenusConfig,
       {
+        id: 'siswa-organisasi-osis',
         group: 'ORGANISASI (OSIS)',
         items: [
           {
-            path: '/verifikasi-ppdb-osis',
+            to: '/verifikasi-ppdb-osis',
             label: 'Verifikasi Berkas PPDB',
             icon: UserCheck,
             keywords: 'ppdb spmb osis verifikasi berkas fisik calon siswa',

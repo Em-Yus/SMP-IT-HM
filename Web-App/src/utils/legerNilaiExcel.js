@@ -71,7 +71,7 @@ export function downloadLegerNilaiExcel({
 
   // Baris 0: Judul Utama
   const titleStyle = {
-    font: { name: 'Calibri', sz: 13, bold: true, color: { rgb: COLORS.WHITE } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.WHITE } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.NAVY } },
     alignment: { horizontal: 'center', vertical: 'center' },
     border: { top: medium(COLORS.NAVY_DARK), bottom: thin(COLORS.NAVY_DARK), left: medium(COLORS.NAVY_DARK), right: medium(COLORS.NAVY_DARK) },
@@ -84,7 +84,7 @@ export function downloadLegerNilaiExcel({
 
   // Baris 1: Subjudul Metadata
   const subStyle = {
-    font: { name: 'Calibri', sz: 10, italic: true, color: { rgb: COLORS.NAVY } },
+    font: { name: 'Calibri', sz: 12, italic: true, color: { rgb: COLORS.NAVY } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.SOFT_INDIGO } },
     alignment: { horizontal: 'center', vertical: 'center' },
     border: { top: thin(COLORS.BORDER), bottom: thin(COLORS.NAVY), left: medium(COLORS.NAVY_DARK), right: medium(COLORS.NAVY_DARK) },
@@ -98,7 +98,7 @@ export function downloadLegerNilaiExcel({
 
   // Baris 2: Keterangan Warna
   const legendStyle = {
-    font: { name: 'Calibri', sz: 9, italic: true, color: { rgb: COLORS.RED_TEXT } },
+    font: { name: 'Calibri', sz: 12, italic: true, color: { rgb: COLORS.RED_TEXT } },
     alignment: { horizontal: 'left', vertical: 'center' },
   };
   setCell(ws, 2, 0, 'Keterangan: Sel berwarna merah menandakan nilai belum mencapai KKM mata pelajaran tersebut.', legendStyle);
@@ -107,13 +107,13 @@ export function downloadLegerNilaiExcel({
 
   // Baris 3 & 4: Header 2 tingkat
   const headerMainStyle = {
-    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.WHITE } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.WHITE } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.NAVY } },
     alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
     border: { top: medium(COLORS.NAVY_DARK), bottom: thin(COLORS.WHITE), left: thin(COLORS.BORDER), right: thin(COLORS.BORDER) },
   };
   const headerKkmStyle = {
-    font: { name: 'Calibri', sz: 9, bold: true, color: { rgb: COLORS.SOFT_INDIGO } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.SOFT_INDIGO } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.HEADER_SUB } },
     alignment: { horizontal: 'center', vertical: 'center' },
     border: { top: thin(COLORS.WHITE), bottom: medium(COLORS.NAVY_DARK), left: thin(COLORS.BORDER), right: thin(COLORS.BORDER) },
@@ -164,18 +164,18 @@ export function downloadLegerNilaiExcel({
     };
 
     const centerCell = {
-      font: { name: 'Calibri', sz: 10, color: { rgb: COLORS.DARK_TEXT } },
+      font: { name: 'Calibri', sz: 12, color: { rgb: COLORS.DARK_TEXT } },
       fill: { patternType: 'solid', fgColor: { rgb: rowBg } },
       alignment: { horizontal: 'center', vertical: 'center' },
       border: baseBorder,
     };
     const leftCell = {
       ...centerCell,
-      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.DARK_TEXT } },
+      font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.DARK_TEXT } },
       alignment: { horizontal: 'left', vertical: 'center' },
     };
     const redScoreCell = {
-      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.RED_TEXT } },
+      font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.RED_TEXT } },
       fill: { patternType: 'solid', fgColor: { rgb: COLORS.RED_BG } },
       alignment: { horizontal: 'center', vertical: 'center' },
       border: {
@@ -186,13 +186,13 @@ export function downloadLegerNilaiExcel({
       },
     };
     const summaryNumCell = {
-      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.NAVY } },
+      font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.NAVY } },
       fill: { patternType: 'solid', fgColor: { rgb: COLORS.SOFT_INDIGO } },
       alignment: { horizontal: 'center', vertical: 'center' },
       border: baseBorder,
     };
     const rankCell = {
-      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.AMBER_TEXT } },
+      font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.AMBER_TEXT } },
       fill: { patternType: 'solid', fgColor: { rgb: COLORS.AMBER_BG } },
       alignment: { horizontal: 'center', vertical: 'center' },
       border: baseBorder,
@@ -209,7 +209,7 @@ export function downloadLegerNilaiExcel({
       if (cellInfo && cellInfo.value !== null && cellInfo.value !== undefined) {
         setCell(ws, r, c, cellInfo.value, cellInfo.belowKkm ? redScoreCell : centerCell, 'n');
       } else {
-        setCell(ws, r, c, '-', { ...centerCell, font: { name: 'Calibri', sz: 10, color: { rgb: COLORS.SLATE_TEXT } } }, 's');
+        setCell(ws, r, c, '-', { ...centerCell, font: { name: 'Calibri', sz: 12, color: { rgb: COLORS.SLATE_TEXT } } }, 's');
       }
     });
 
@@ -243,7 +243,7 @@ export function downloadLegerNilaiExcel({
   // Baris Kaki: Rata-rata per Mata Pelajaran
   const footerRow = 5 + rows.length;
   const footerStyle = {
-    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.NAVY } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.NAVY } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.SOFT_INDIGO } },
     alignment: { horizontal: 'center', vertical: 'center' },
     border: {

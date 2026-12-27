@@ -1100,8 +1100,8 @@ _Wassalamu’alaikum Warahmatullahi Wabarakatuh._`;
                   return (
                     <div
                       key={siswa.id}
-                      className="surat-page w-full max-w-[210mm] bg-white shadow-xl mx-auto py-8 sm:py-10 px-8 sm:px-14 font-serif text-black relative border border-gray-200 print:shadow-none print:border-none print:m-0 print:p-0 mb-8"
-                      style={{ minHeight: '275mm' }}
+                      className="surat-page w-full max-w-[210mm] bg-white shadow-xl mx-auto py-8 sm:py-10 px-8 sm:px-14 text-black relative border border-gray-200 print:shadow-none print:border-none print:m-0 print:p-0 mb-8"
+                      style={{ minHeight: '275mm', fontFamily: "'Times New Roman', Times, serif", fontSize: '12pt' }}
                     >
                       {/* 1. KOP SURAT RESMI */}
                       <div className="mb-4">

@@ -59,6 +59,7 @@ export default function DataPegawai() {
         .from('data_guru')
         .select('*')
         .is('tanggal_keluar', null)
+        .neq('status_pegawai', 'Menunggu Verifikasi')
         .order('nama', { ascending: true });
 
       if (error) throw error;

@@ -19,6 +19,7 @@ export default function PendaftaranGuru() {
     no_wa: '',
     tempat_lahir: '',
     tanggal_lahir: '',
+    jenis_kelamin: '',
     nama_ibu: '',
     agama: 'Islam',
     status_perkawinan: 'Belum Kawin',
@@ -97,8 +98,8 @@ export default function PendaftaranGuru() {
         foto_url = pub.publicUrl;
       }
 
-      // Bersihkan field kosong menjadi null
-      const dataToInsert = { ...formData, foto_url };
+      // Bersihkan field kosong menjadi null & tandai menunggu verifikasi
+      const dataToInsert = { ...formData, status_pegawai: 'Menunggu Verifikasi', foto_url };
       Object.keys(dataToInsert).forEach(key => {
         if (dataToInsert[key] === '') dataToInsert[key] = null;
       });
@@ -109,11 +110,11 @@ export default function PendaftaranGuru() {
       await Swal.fire({
         icon: 'success',
         title: 'Pendaftaran Berhasil!',
-        text: 'Data Pegawai/Guru berhasil disimpan ke database.',
+        text: 'Data Anda berhasil dikirim dan menunggu verifikasi pihak sekolah. Anda dapat login menggunakan NIK dan Tanggal Lahir untuk memantau status verifikasi.',
         confirmButtonColor: '#1E257F'
       });
       
-      navigate('/');
+      navigate('/login-guru');
       
     } catch (err) {
       console.error(err);
@@ -181,7 +182,15 @@ export default function PendaftaranGuru() {
                 </div>
                 <div>
                   <label className="block text-sm font-semibold mb-2">NIY (Nomor Induk Yayasan)</label>
-                  <input type="text" name="niy" value={formData.niy} onChange={handleChange} className="w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary" placeholder="-" />
+                  <input
+                    type="text"
+                    readOnly
+                    value="Diterbitkan pihak sekolah setelah verifikasi"
+                    className="w-full px-4 py-2 border border-dashed border-gray-300 rounded-lg bg-gray-50 text-gray-500 text-sm italic cursor-not-allowed"
+                  />
+                  <p className="text-xs text-gray-500 mt-1">
+                    NIY akan dibuat dan diberikan oleh tim verifikasi sekolah setelah data pendaftaran diverifikasi.
+                  </p>
                 </div>
                 <div>
                   <label className="block text-sm font-semibold mb-2">Nomor WhatsApp <span className="text-red-500">*</span></label>
@@ -203,6 +212,14 @@ export default function PendaftaranGuru() {
                 <div>
                   <label className="block text-sm font-semibold mb-2">Tanggal Lahir <span className="text-red-500">*</span></label>
                   <input type="date" name="tanggal_lahir" value={formData.tanggal_lahir} onChange={handleChange} required className="w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary" />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold mb-2">Jenis Kelamin <span className="text-red-500">*</span></label>
+                  <select name="jenis_kelamin" value={formData.jenis_kelamin} onChange={handleChange} required className="w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary">
+                    <option value="">-- Pilih --</option>
+                    <option value="Laki-laki">Laki-laki</option>
+                    <option value="Perempuan">Perempuan</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-sm font-semibold mb-2">Nama Ibu Kandung <span className="text-red-500">*</span></label>

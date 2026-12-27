@@ -4,7 +4,9 @@ import LandingPage from './pages/LandingPage';
 import LoginGuru from './pages/LoginGuru';
 import DashboardGuru from './pages/DashboardGuru';
 import VerifikasiPPDB from './pages/VerifikasiPPDB';
+import VerifikasiPendaftaranGuru from './pages/VerifikasiPendaftaranGuru';
 import MenungguVerifikasiSPMB from './pages/MenungguVerifikasiSPMB';
+import MenungguVerifikasiGuru from './pages/MenungguVerifikasiGuru';
 import DataSiswa from './pages/DataSiswa';
 import DataSiswaNonaktif from './pages/DataSiswaNonaktif';
 import VerValDapoSis from './pages/VerValDapoSis';
@@ -113,6 +115,7 @@ function App() {
           <Route path="/profil-guru" element={<ProfilGuru />} />
           <Route path="/dashboard-guru" element={<DashboardGuru />} />
           <Route path="/verifikasi-ppdb" element={<VerifikasiPPDB />} />
+          <Route path="/verifikasi-guru" element={<VerifikasiPendaftaranGuru />} />
           <Route path="/data-siswa" element={<DataSiswa />} />
           <Route path="/verval-daposis" element={<VerValDapoSis />} />
           <Route path="/verval-dapodik" element={<VerValDapoSis />} />
@@ -194,8 +197,9 @@ function App() {
         {/* Klien Ujian Siswa (Layar Penuh Tanpa Sidebar) */}
         <Route path="/cbt/ujian/:jadwalId" element={<CbtUjianSiswa />} />
 
-        {/* Halaman Menunggu Verifikasi SPMB (Calon Siswa) */}
+        {/* Halaman Menunggu Verifikasi SPMB (Calon Siswa) & Guru */}
         <Route path="/menunggu-verifikasi-spmb" element={<MenungguVerifikasiSPMB />} />
+        <Route path="/menunggu-verifikasi-guru" element={<MenungguVerifikasiGuru />} />
 
         {/* Rute Utama dengan SiswaLayout (Untuk Siswa) */}
         <Route element={<SiswaLayout />}>

@@ -22,6 +22,7 @@ export default function PendaftaranGuruScreen() {
     no_wa: '',
     tempat_lahir: '',
     tanggal_lahir: '',
+    jenis_kelamin: '',
     nama_ibu: '',
     agama: 'Islam',
     status_perkawinan: 'Belum Kawin',
@@ -84,7 +85,7 @@ export default function PendaftaranGuruScreen() {
       Alert.alert('Validasi', 'NIK harus 16 digit angka.');
       return;
     }
-    if (!formData.nama || !formData.tempat_lahir || !formData.tanggal_lahir || !formData.nama_ibu || !formData.no_wa || !formData.alamat || !formData.pendidikan) {
+    if (!formData.nama || !formData.tempat_lahir || !formData.tanggal_lahir || !formData.jenis_kelamin || !formData.nama_ibu || !formData.no_wa || !formData.alamat || !formData.pendidikan) {
       Alert.alert('Validasi', 'Mohon lengkapi semua field yang ditandai bintang (*).');
       return;
     }
@@ -116,9 +117,11 @@ export default function PendaftaranGuruScreen() {
       let finalWa = formData.no_wa;
       if (finalWa && finalWa.startsWith('0')) finalWa = '62' + finalWa.substring(1);
 
-      // Auto format field tertentu sebelum simpan
+      // Auto format field tertentu sebelum simpan & tandai menunggu verifikasi
       const finalData: any = {
         ...formData,
+        status_pegawai: 'Menunggu Verifikasi',
+        niy: null,
         no_wa: finalWa || null,
         nama: formData.nama.toUpperCase(),
         tempat_lahir: toProperCase(formData.tempat_lahir),
@@ -140,8 +143,8 @@ export default function PendaftaranGuruScreen() {
 
       Alert.alert(
         'Pendaftaran Berhasil!',
-        'Data Pegawai/Guru berhasil disimpan ke database.',
-        [{ text: 'OK', onPress: () => router.push('/') }]
+        'Data Anda berhasil dikirim dan menunggu verifikasi pihak sekolah. Silakan login menggunakan NIK dan Tanggal Lahir untuk memantau status verifikasi.',
+        [{ text: 'Ke Halaman Login', onPress: () => router.replace('/login') }]
       );
     } catch (err: any) {
       console.error("Error pendaftaran guru:", err);
@@ -205,10 +208,9 @@ export default function PendaftaranGuruScreen() {
 
           <Text style={styles.label}>NIY (Nomor Induk Yayasan)</Text>
           <TextInput
-            style={styles.input}
-            placeholder="-"
-            value={formData.niy}
-            onChangeText={(t) => handleInputChange('niy', t)}
+            style={[styles.input, { backgroundColor: '#f3f4f6', color: '#6b7280' }]}
+            editable={false}
+            value="Diterbitkan pihak sekolah setelah verifikasi"
           />
 
           <Text style={styles.label}>Nomor WhatsApp <Text style={styles.required}>*</Text></Text>
@@ -238,6 +240,18 @@ export default function PendaftaranGuruScreen() {
             value={formData.tanggal_lahir} 
             onChange={(t) => handleInputChange('tanggal_lahir', t)} 
           />
+
+          <Text style={styles.label}>Jenis Kelamin <Text style={styles.required}>*</Text></Text>
+          <View style={styles.pickerContainer}>
+            <Picker
+              selectedValue={formData.jenis_kelamin}
+              onValueChange={(itemValue) => handleInputChange('jenis_kelamin', itemValue)}
+            >
+              <Picker.Item label="-- Pilih --" value="" />
+              <Picker.Item label="Laki-laki" value="Laki-laki" />
+              <Picker.Item label="Perempuan" value="Perempuan" />
+            </Picker>
+          </View>
 
           <Text style={styles.label}>Nama Ibu Kandung <Text style={styles.required}>*</Text></Text>
           <TextInput

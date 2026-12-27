@@ -102,19 +102,19 @@ export function exportPresensiGuruExcel({
   // Styling Kop
   if (ws['A1']) {
     ws['A1'].s = {
-      font: { name: 'Calibri', sz: 14, bold: true, color: { rgb: '1E257F' } },
+      font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: '1E257F' } },
       alignment: { horizontal: 'left', vertical: 'center' },
     };
   }
   if (ws['A2']) {
     ws['A2'].s = {
-      font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: '334155' } },
+      font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: '334155' } },
       alignment: { horizontal: 'left', vertical: 'center' },
     };
   }
   if (ws['A3']) {
     ws['A3'].s = {
-      font: { name: 'Calibri', sz: 10, italic: true, color: { rgb: '475569' } },
+      font: { name: 'Calibri', sz: 12, italic: true, color: { rgb: '475569' } },
       alignment: { horizontal: 'left', vertical: 'center' },
     };
   }
@@ -124,7 +124,7 @@ export function exportPresensiGuruExcel({
     const addr = XLSX.utils.encode_cell({ r: 4, c });
     if (!ws[addr]) continue;
     ws[addr].s = {
-      font: { name: 'Calibri', sz: 10.5, bold: true, color: { rgb: 'FFFFFF' } },
+      font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: 'FFFFFF' } },
       fill: { fgColor: { rgb: '1E257F' } },
       border: BORDER_HEADER,
       alignment: {
@@ -151,7 +151,7 @@ export function exportPresensiGuruExcel({
       ws[addr].s = {
         font: {
           name: 'Calibri',
-          sz: 10,
+          sz: 12,
           bold: isStatusCol || isHonorCol || c === 1,
           color: { rgb: isStatusCol ? statusTheme.text : isHonorCol ? '047857' : '1E293B' },
         },
@@ -172,7 +172,7 @@ export function exportPresensiGuruExcel({
     const addr = XLSX.utils.encode_cell({ r: lastRowIdx, c });
     if (!ws[addr]) ws[addr] = { v: '', t: 's' };
     ws[addr].s = {
-      font: { name: 'Calibri', sz: 10.5, bold: true, color: { rgb: '1E257F' } },
+      font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: '1E257F' } },
       fill: { fgColor: { rgb: 'ECEEFF' } },
       border: BORDER_THIN,
       alignment: {
@@ -262,15 +262,15 @@ export function exportPresensiGuruPeriodeExcel({
     { s: { r: lastRowIdx, c: 0 }, e: { r: lastRowIdx, c: 1 } },
   ];
 
-  if (ws['A1']) ws['A1'].s = { font: { name: 'Calibri', sz: 14, bold: true, color: { rgb: '1E257F' } } };
-  if (ws['A2']) ws['A2'].s = { font: { name: 'Calibri', sz: 11, bold: true, color: { rgb: '334155' } } };
-  if (ws['A3']) ws['A3'].s = { font: { name: 'Calibri', sz: 10, italic: true, color: { rgb: '475569' } } };
+  if (ws['A1']) ws['A1'].s = { font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: '1E257F' } } };
+  if (ws['A2']) ws['A2'].s = { font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: '334155' } } };
+  if (ws['A3']) ws['A3'].s = { font: { name: 'Calibri', sz: 12, italic: true, color: { rgb: '475569' } } };
 
   for (let c = 0; c < headers.length; c++) {
     const addr = XLSX.utils.encode_cell({ r: 4, c });
     if (!ws[addr]) continue;
     ws[addr].s = {
-      font: { name: 'Calibri', sz: 10.5, bold: true, color: { rgb: 'FFFFFF' } },
+      font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: 'FFFFFF' } },
       fill: { fgColor: { rgb: '1E257F' } },
       border: BORDER_HEADER,
       alignment: { horizontal: c === 1 ? 'left' : c === 6 ? 'right' : 'center', vertical: 'center' },
@@ -286,7 +286,7 @@ export function exportPresensiGuruPeriodeExcel({
       ws[addr].s = {
         font: {
           name: 'Calibri',
-          sz: 10,
+          sz: 12,
           bold: c === 1 || isHonor,
           color: { rgb: isHonor ? '047857' : c === 2 ? '047857' : c === 5 ? 'B91C1C' : '1E293B' },
         },
@@ -302,7 +302,7 @@ export function exportPresensiGuruPeriodeExcel({
     const addr = XLSX.utils.encode_cell({ r: lastRowIdx, c });
     if (!ws[addr]) ws[addr] = { v: '', t: 's' };
     ws[addr].s = {
-      font: { name: 'Calibri', sz: 10.5, bold: true, color: { rgb: '1E257F' } },
+      font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: '1E257F' } },
       fill: { fgColor: { rgb: 'ECEEFF' } },
       border: BORDER_THIN,
       alignment: { horizontal: c === 6 ? 'right' : 'center', vertical: 'center' },

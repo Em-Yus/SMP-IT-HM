@@ -339,18 +339,27 @@ export default function RootLayout() {
         const localUserSiswa = await AsyncStorage.getItem('user_siswa');
         const localUserGuru = await AsyncStorage.getItem('user_guru');
         const localCalonSiswa = await AsyncStorage.getItem('calon_siswa');
+        const localCalonGuru = await AsyncStorage.getItem('calon_guru');
         
         const hasSiswaSession = !!localUserSiswa;
         const hasGuruSession = !!localUserGuru;
         const hasCalonSession = !!localCalonSiswa;
+        const hasCalonGuruSession = !!localCalonGuru;
+        const isWaitingRoute =
+          currentSegment === 'menunggu-verifikasi-spmb' ||
+          currentSegment === 'menunggu-verifikasi-guru';
 
         if (hasGuruSession) {
-          if (isPublicRoute || currentSegment === 'menunggu-verifikasi-spmb') {
+          if (isPublicRoute || isWaitingRoute) {
             router.replace('/(guru-tabs)/dashboard');
           }
         } else if (hasSiswaSession) {
-          if (isPublicRoute || currentSegment === 'menunggu-verifikasi-spmb') {
+          if (isPublicRoute || isWaitingRoute) {
             router.replace('/(tabs)/dashboard');
+          }
+        } else if (hasCalonGuruSession) {
+          if (currentSegment !== 'menunggu-verifikasi-guru') {
+            router.replace('/menunggu-verifikasi-guru' as any);
           }
         } else if (hasCalonSession) {
           if (currentSegment !== 'menunggu-verifikasi-spmb') {
@@ -385,6 +394,7 @@ export default function RootLayout() {
         <Stack.Screen name="index" />
         <Stack.Screen name="login" />
         <Stack.Screen name="menunggu-verifikasi-spmb" />
+        <Stack.Screen name="menunggu-verifikasi-guru" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="(guru-tabs)" />
         <Stack.Screen name="verval-daposis" />

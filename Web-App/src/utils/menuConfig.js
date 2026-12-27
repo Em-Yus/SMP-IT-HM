@@ -80,6 +80,7 @@ export const menusConfig = [
       { to: '/cetak-qr-presensi-guru', icon: QrCode, label: 'Cetak QR Absensi Guru' },
       { to: '/master-jam-guru', icon: Clock, label: 'Master Jam Kerja Guru' },
       { to: '/data-pegawai', icon: UserCog, label: 'Data Pegawai' },
+      { to: '/verifikasi-guru', icon: FileSignature, label: 'Verifikasi Guru' },
       { to: '/pegawai-nonaktif', icon: UserMinus, label: 'Pegawai Nonaktif' },
       { to: '/data-jabatan', icon: Briefcase, label: 'Data Jabatan' },
     ],

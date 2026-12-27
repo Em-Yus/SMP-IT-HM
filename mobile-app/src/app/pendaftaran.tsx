@@ -153,12 +153,16 @@ export default function PendaftaranScreen() {
 
   const handleSubmit = async () => {
     // Validasi field wajib
-    if (!formData.nik || !formData.nama || !formData.tempat_lahir || !formData.tanggal_lahir || !formData.jenis_kelamin || !formData.alamat_detail || !formData.rt || !formData.rw || !formData.desa || !formData.kecamatan || !formData.kabupaten || !formData.provinsi || !formData.kelas || !formData.sekolah_asal || !formData.nama_ayah || !formData.nama_ibu || !formData.wa_ortu) {
+    if (!formData.nik || !formData.nisn || !formData.nama || !formData.tempat_lahir || !formData.tanggal_lahir || !formData.jenis_kelamin || !formData.alamat_detail || !formData.rt || !formData.rw || !formData.desa || !formData.kecamatan || !formData.kabupaten || !formData.provinsi || !formData.kelas || !formData.sekolah_asal || !formData.nama_ayah || !formData.nama_ibu || !formData.wa_ortu) {
       return Alert.alert('Peringatan', 'Harap lengkapi semua field yang bertanda bintang (*)');
     }
 
     if (formData.nik.length !== 16) {
       return Alert.alert('Peringatan', 'NIK harus terdiri dari 16 digit angka.');
+    }
+
+    if (formData.nisn.length !== 10) {
+      return Alert.alert('Peringatan', 'NISN wajib terdiri dari 10 digit angka (digunakan untuk login).');
     }
 
     setLoading(true);
@@ -294,8 +298,8 @@ export default function PendaftaranScreen() {
           </View>
           
           <View style={styles.formGroup}>
-            <Text style={styles.label}>NISN</Text>
-            <TextInput style={styles.input} placeholder="10 digit NISN" keyboardType="numeric" maxLength={10} value={formData.nisn} onChangeText={(t) => handleInputChange('nisn', t)} />
+            <Text style={styles.label}>NISN <Text style={styles.textRed}>*</Text></Text>
+            <TextInput style={styles.input} placeholder="10 digit NISN (untuk login)" keyboardType="numeric" maxLength={10} value={formData.nisn} onChangeText={(t) => handleInputChange('nisn', t)} />
           </View>
           
           <View style={styles.formGroup}>

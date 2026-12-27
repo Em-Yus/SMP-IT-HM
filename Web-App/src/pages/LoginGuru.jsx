@@ -32,12 +32,16 @@ export default function LoginGuru() {
     }
 
     try {
-      const { data, error } = await supabase
+      const identifier = nik.trim();
+      const { data: guruRows, error } = await supabase
         .from('data_guru')
         .select('*')
-        .eq('nik', nik)
+        .or(`nik.eq.${identifier},niy.eq.${identifier}`)
         .eq('tanggal_lahir', tanggalLahir)
-        .maybeSingle();
+        .order('created_at', { ascending: false })
+        .limit(5);
+
+      const data = (guruRows || []).find((g) => !g.tanggal_keluar) || guruRows?.[0] || null;
 
       if (error) {
         Swal.fire({ icon: 'error', title: 'Error Query DB', text: error.message });
@@ -52,6 +56,17 @@ export default function LoginGuru() {
           icon: 'warning',
           title: 'Akun Nonaktif',
           text: 'Akun pegawai ini sudah berstatus non-aktif. Silakan hubungi administrator sekolah.'
+        });
+      } else if (String(data.status_pegawai || '').trim() === 'Menunggu Verifikasi') {
+        localStorage.setItem('calon_guru', JSON.stringify(data));
+        Swal.fire({
+          icon: 'info',
+          title: 'Menunggu Verifikasi',
+          text: `Halo ${data.nama}, pendaftaran Anda sedang menunggu verifikasi dari pihak sekolah.`,
+          timer: 1800,
+          showConfirmButton: false
+        }).then(() => {
+          navigate('/menunggu-verifikasi-guru');
         });
       } else {
         // Fetch jabatan_guru to get roles

@@ -117,17 +117,24 @@ export default function LoginScreen() {
     try {
       if (role === 'guru') {
         // --- LOGIN GURU ---
-        const { data: guruData, error: guruErr } = await supabase
+        const identifier = email.trim();
+        const { data: guruRows, error: guruErr } = await supabase
           .from('data_guru')
           .select('*')
-          .eq('nik', email)
+          .or(`nik.eq.${identifier},niy.eq.${identifier}`)
           .eq('tanggal_lahir', password)
-          .maybeSingle();
+          .order('created_at', { ascending: false })
+          .limit(5);
+
+        const guruData = (guruRows || []).find((g: any) => !g.tanggal_keluar) || guruRows?.[0] || null;
 
         if (guruErr || !guruData) {
-          Alert.alert('Login Gagal', 'NIK atau Tanggal Lahir Guru salah/tidak ditemukan.');
+          Alert.alert('Login Gagal', 'NIK/NIY atau Tanggal Lahir Guru salah/tidak ditemukan.');
         } else if (guruData.tanggal_keluar) {
           Alert.alert('Login Ditolak', 'Akun pegawai ini sudah berstatus non-aktif. Silakan hubungi administrator sekolah.');
+        } else if (String(guruData.status_pegawai || '').trim() === 'Menunggu Verifikasi') {
+          await AsyncStorage.setItem('calon_guru', JSON.stringify(guruData));
+          router.replace('/menunggu-verifikasi-guru' as any);
         } else {
           await loginWithDataGuru(guruData);
         }

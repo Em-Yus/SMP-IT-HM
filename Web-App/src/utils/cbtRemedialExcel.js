@@ -83,7 +83,7 @@ export function buildRemedialStyledWorkbook({
   // Baris 0: Judul Utama
   const titleText = `DAFTAR SISWA REMEDIAL UJIAN CBT (${String(jenisLabel).toUpperCase()})`;
   const titleStyle = {
-    font: { name: 'Calibri', sz: 13, bold: true, color: { rgb: COLORS.WHITE } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.WHITE } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.NAVY } },
     alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
     border: makeBorder({
@@ -108,7 +108,7 @@ export function buildRemedialStyledWorkbook({
   ];
   const subText = subParts.join('   |   ');
   const subStyle = {
-    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.NAVY } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.NAVY } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.SOFT_INDIGO } },
     alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
     border: makeBorder({
@@ -126,7 +126,7 @@ export function buildRemedialStyledWorkbook({
 
   // Baris 2: Legenda Warna
   const legendLabelStyle = {
-    font: { name: 'Calibri', sz: 9.5, bold: true, color: { rgb: COLORS.SLATE_DARK } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.SLATE_DARK } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.SLATE_BG } },
     alignment: { horizontal: 'center', vertical: 'center' },
     border: makeBorder({
@@ -137,7 +137,7 @@ export function buildRemedialStyledWorkbook({
     }),
   };
   const legendRemedialStyle = {
-    font: { name: 'Calibri', sz: 9.5, bold: true, color: { rgb: COLORS.REMEDIAL_TEXT } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.REMEDIAL_TEXT } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.REMEDIAL_BG } },
     alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
     border: makeBorder({
@@ -148,7 +148,7 @@ export function buildRemedialStyledWorkbook({
     }),
   };
   const legendSusulanStyle = {
-    font: { name: 'Calibri', sz: 9.5, bold: true, color: { rgb: COLORS.SUSULAN_TEXT } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.SUSULAN_TEXT } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.SUSULAN_BG } },
     alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
     border: makeBorder({
@@ -159,7 +159,7 @@ export function buildRemedialStyledWorkbook({
     }),
   };
   const legendTuntasStyle = {
-    font: { name: 'Calibri', sz: 9.5, italic: true, color: { rgb: COLORS.SLATE_TEXT } },
+    font: { name: 'Calibri', sz: 12, italic: true, color: { rgb: COLORS.SLATE_TEXT } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.SLATE_BG } },
     alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
     border: makeBorder({
@@ -225,7 +225,7 @@ export function buildRemedialStyledWorkbook({
 
   // Baris 4: Header Tabel
   const headerKelasStyle = {
-    font: { name: 'Calibri', sz: 10.5, bold: true, color: { rgb: COLORS.WHITE } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.WHITE } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.NAVY } },
     alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
     border: makeBorder({
@@ -244,7 +244,7 @@ export function buildRemedialStyledWorkbook({
     colMaxChars[c] = Math.max(colMaxChars[c], String(m.nama_mapel).length + 4);
 
     setStyledCell(ws, 4, c, label, {
-      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.WHITE } },
+      font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.WHITE } },
       fill: { patternType: 'solid', fgColor: { rgb: COLORS.HEADER_MAPEL } },
       alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
       border: makeBorder({
@@ -276,7 +276,7 @@ export function buildRemedialStyledWorkbook({
 
     for (let r = startR; r <= endR; r++) {
       setStyledCell(ws, r, 0, r === startR ? kelasText : '', {
-        font: { name: 'Calibri', sz: 10.5, bold: true, color: { rgb: COLORS.NAVY } },
+        font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.NAVY } },
         fill: { patternType: 'solid', fgColor: { rgb: COLORS.SOFT_INDIGO } },
         alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
         border: makeBorder({
@@ -302,7 +302,7 @@ export function buildRemedialStyledWorkbook({
         }
         for (let r = startR; r <= endR; r++) {
           setStyledCell(ws, r, c, r === startR ? '— Tuntas' : '', {
-            font: { name: 'Calibri', sz: 9.5, italic: true, color: { rgb: COLORS.SLATE_TEXT } },
+            font: { name: 'Calibri', sz: 12, italic: true, color: { rgb: COLORS.SLATE_TEXT } },
             fill: { patternType: 'solid', fgColor: { rgb: COLORS.SLATE_BG } },
             alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
             border: makeBorder({
@@ -332,7 +332,7 @@ export function buildRemedialStyledWorkbook({
           const cellBorder = isSusulan ? COLORS.SUSULAN_BORDER : COLORS.REMEDIAL_BORDER;
 
           setStyledCell(ws, r, c, text, {
-            font: { name: 'Calibri', sz: 10, bold: false, color: { rgb: cellText } },
+            font: { name: 'Calibri', sz: 12, bold: false, color: { rgb: cellText } },
             fill: { patternType: 'solid', fgColor: { rgb: cellBg } },
             alignment: { horizontal: 'left', vertical: 'center', wrapText: true },
             border: makeBorder({
@@ -344,7 +344,7 @@ export function buildRemedialStyledWorkbook({
           });
         } else {
           setStyledCell(ws, r, c, '', {
-            font: { name: 'Calibri', sz: 10, color: { rgb: COLORS.SLATE_DARK } },
+            font: { name: 'Calibri', sz: 12, color: { rgb: COLORS.SLATE_DARK } },
             fill: { patternType: 'solid', fgColor: { rgb: COLORS.WHITE } },
             alignment: { horizontal: 'left', vertical: 'center' },
             border: makeBorder({
@@ -367,7 +367,7 @@ export function buildRemedialStyledWorkbook({
 
   // Baris Total Bawah
   setStyledCell(ws, curR, 0, 'TOTAL', {
-    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.WHITE } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.WHITE } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.NAVY } },
     alignment: { horizontal: 'center', vertical: 'center' },
     border: makeBorder({
@@ -384,7 +384,7 @@ export function buildRemedialStyledWorkbook({
     setStyledCell(ws, curR, c, total > 0 ? `${total} siswa` : 'Tuntas', {
       font: {
         name: 'Calibri',
-        sz: 10,
+        sz: 12,
         bold: true,
         color: { rgb: total > 0 ? COLORS.NAVY : COLORS.SLATE_TEXT },
       },

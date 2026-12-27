@@ -192,6 +192,19 @@ export default function SuratKesiswaan() {
       setShowSearchDropdown(false);
       return;
     }
+
+    if (currentTab === 'penerimaan') {
+      const { data } = await supabase
+        .from('ppdb_pendaftar')
+        .select('*')
+        .or(`nama.ilike.%${keyword}%,nisn.ilike.%${keyword}%,nik.ilike.%${keyword}%`)
+        .order('created_at', { ascending: false })
+        .limit(10);
+      setSearchResults(data || []);
+      setShowSearchDropdown(true);
+      return;
+    }
+
     const { data } = await supabase
       .from('data_siswa')
       .select('*')
@@ -205,6 +218,9 @@ export default function SuratKesiswaan() {
   const selectSiswaFromSearch = (s) => {
     setSelectedSiswa(s);
     setSearchKeyword(s.nama);
+    if (currentTab === 'penerimaan' && s.sekolah_asal && !penerimaanAsal) {
+      setPenerimaanAsal(s.sekolah_asal);
+    }
     setShowSearchDropdown(false);
   };
 
@@ -972,7 +988,11 @@ export default function SuratKesiswaan() {
             }
           `}</style>
 
-          <div id="printableArea" className="w-[210mm] min-h-[297mm] bg-white shadow-xl mx-auto py-[1.5cm] px-[2cm] font-serif text-black relative">
+          <div
+            id="printableArea"
+            className="w-[210mm] min-h-[297mm] bg-white shadow-xl mx-auto py-[1.5cm] px-[2cm] text-black relative"
+            style={{ fontFamily: "'Times New Roman', Times, serif", fontSize: '12pt' }}
+          >
 
             <div className="mb-6">
               <KopSurat dataLembaga={dataLembaga} />

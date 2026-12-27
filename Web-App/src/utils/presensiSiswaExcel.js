@@ -243,7 +243,7 @@ function buildMonthlyClassSheet({
   });
 
   const titleStyle = {
-    font: { name: 'Calibri', sz: 13, bold: true, color: { rgb: COLORS.WHITE } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.WHITE } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.NAVY } },
     alignment: { horizontal: 'center', vertical: 'center' },
     border: {
@@ -260,7 +260,7 @@ function buildMonthlyClassSheet({
   rowHeights[0] = { hpt: 30 };
 
   const subStyle = {
-    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.NAVY } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.NAVY } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.SOFT_INDIGO } },
     alignment: { horizontal: 'center', vertical: 'center' },
     border: {
@@ -351,7 +351,7 @@ function buildMonthlyClassSheet({
     });
 
     const baseCenter = (c) => ({
-      font: { name: 'Calibri', sz: 10, color: { rgb: COLORS.DARK_TEXT } },
+      font: { name: 'Calibri', sz: 12, color: { rgb: COLORS.DARK_TEXT } },
       fill: { patternType: 'solid', fgColor: { rgb: rowBg } },
       alignment: { horizontal: 'center', vertical: 'center' },
       border: makeBodyBorder(c),
@@ -369,7 +369,7 @@ function buildMonthlyClassSheet({
       const c = 4 + dIdx;
       if (!di.valid) {
         setCell(ws, r, c, '', {
-          font: { name: 'Calibri', sz: 9, color: { rgb: COLORS.INVALID_TEXT } },
+          font: { name: 'Calibri', sz: 12, color: { rgb: COLORS.INVALID_TEXT } },
           fill: { patternType: 'solid', fgColor: { rgb: COLORS.INVALID_BG } },
           alignment: { horizontal: 'center', vertical: 'center' },
           border: makeBodyBorder(c),
@@ -385,7 +385,7 @@ function buildMonthlyClassSheet({
 
       if (di.isHoliday) {
         setCell(ws, r, c, code, {
-          font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.HOLIDAY_TEXT } },
+          font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.HOLIDAY_TEXT } },
           fill: { patternType: 'solid', fgColor: { rgb: COLORS.HOLIDAY_CELL_BG } },
           alignment: { horizontal: 'center', vertical: 'center' },
           border: makeBodyBorder(c),
@@ -397,7 +397,7 @@ function buildMonthlyClassSheet({
       setCell(ws, r, c, code, {
         font: {
           name: 'Calibri',
-          sz: 10,
+          sz: 12,
           bold: Boolean(meta?.bold),
           color: { rgb: meta?.text || COLORS.DARK_TEXT },
         },
@@ -425,7 +425,7 @@ function buildMonthlyClassSheet({
         c,
         countVal,
         {
-          font: { name: 'Calibri', sz: 10, bold: countVal > 0, color: { rgb: textColor } },
+          font: { name: 'Calibri', sz: 12, bold: countVal > 0, color: { rgb: textColor } },
           fill: { patternType: 'solid', fgColor: { rgb: cellBg } },
           alignment: { horizontal: 'center', vertical: 'center' },
           border: makeBodyBorder(c),
@@ -442,7 +442,7 @@ function buildMonthlyClassSheet({
   const totalRow = 6 + sortedSiswa.length;
   const lastDataExcelRow = firstDataExcelRow + sortedSiswa.length - 1;
   const makeTotalStyle = (c, align = 'center') => ({
-    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.NAVY } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.NAVY } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.SOFT_INDIGO } },
     alignment: { horizontal: align, vertical: 'center' },
     border: {
@@ -481,7 +481,7 @@ function buildMonthlyClassSheet({
     0,
     'Keterangan: H = Hadir, D = Dispensasi, T = Terlambat, S = Sakit, I = Izin, B = Bolos, A = Alfa   |   Kolom Merah = Hari Libur (Mingguan / Tanggal Merah)',
     {
-      font: { name: 'Calibri', sz: 9, italic: true, color: { rgb: COLORS.MUTED_TEXT } },
+      font: { name: 'Calibri', sz: 12, italic: true, color: { rgb: COLORS.MUTED_TEXT } },
       alignment: { horizontal: 'left', vertical: 'center' },
     }
   );
@@ -493,7 +493,7 @@ function buildMonthlyClassSheet({
   if (customHolidayNote) {
     lastFooterRow = noteRow + 1;
     setCell(ws, lastFooterRow, 0, customHolidayNote, {
-      font: { name: 'Calibri', sz: 9, italic: true, bold: true, color: { rgb: COLORS.HOLIDAY_TEXT } },
+      font: { name: 'Calibri', sz: 12, italic: true, bold: true, color: { rgb: COLORS.HOLIDAY_TEXT } },
       alignment: { horizontal: 'left', vertical: 'center' },
     });
     merges.push({ s: { r: lastFooterRow, c: 0 }, e: { r: lastFooterRow, c: lastCol } });
@@ -556,7 +556,7 @@ function buildSemesterSummarySheet({
   });
 
   const titleStyle = {
-    font: { name: 'Calibri', sz: 13, bold: true, color: { rgb: COLORS.WHITE } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.WHITE } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.NAVY } },
     alignment: { horizontal: 'center', vertical: 'center' },
     border: {
@@ -579,7 +579,7 @@ function buildSemesterSummarySheet({
   rowHeights[0] = { hpt: 30 };
 
   const subStyle = {
-    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.NAVY } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.NAVY } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.SOFT_INDIGO } },
     alignment: { horizontal: 'center', vertical: 'center' },
     border: {
@@ -599,7 +599,7 @@ function buildSemesterSummarySheet({
 
   headers.forEach((h, c) => {
     setCell(ws, 3, c, h, {
-      font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.WHITE } },
+      font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.WHITE } },
       fill: {
         patternType: 'solid',
         fgColor: { rgb: c >= ketStartCol && c < totalCol ? COLORS.HEADER_SUB : COLORS.NAVY },
@@ -636,7 +636,7 @@ function buildSemesterSummarySheet({
     });
 
     const baseCenter = (c) => ({
-      font: { name: 'Calibri', sz: 10, color: { rgb: COLORS.DARK_TEXT } },
+      font: { name: 'Calibri', sz: 12, color: { rgb: COLORS.DARK_TEXT } },
       fill: { patternType: 'solid', fgColor: { rgb: rowBg } },
       alignment: { horizontal: 'center', vertical: 'center' },
       border: borderFor(c),
@@ -675,7 +675,7 @@ function buildSemesterSummarySheet({
         {
           font: {
             name: 'Calibri',
-            sz: 10,
+            sz: 12,
             bold: val > 0,
             color: { rgb: isBad ? COLORS.RED_TEXT : isWarn ? COLORS.YELLOW_TEXT : COLORS.DARK_TEXT },
           },
@@ -699,7 +699,7 @@ function buildSemesterSummarySheet({
       totalCol,
       rowSum,
       {
-        font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.NAVY } },
+        font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.NAVY } },
         fill: { patternType: 'solid', fgColor: { rgb: COLORS.SOFT_INDIGO } },
         alignment: { horizontal: 'center', vertical: 'center' },
         border: borderFor(totalCol),
@@ -714,7 +714,7 @@ function buildSemesterSummarySheet({
   const totalRow = 4 + sortedSiswa.length;
   const lastDataExcelRow = firstDataExcelRow + sortedSiswa.length - 1;
   const makeTotalStyle = (c, align = 'center') => ({
-    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.NAVY } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.NAVY } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.SOFT_INDIGO } },
     alignment: { horizontal: align, vertical: 'center' },
     border: {
@@ -760,7 +760,7 @@ function buildSemesterSummarySheet({
     0,
     'Keterangan: H = Hadir, D = Dispensasi, T = Terlambat, S = Sakit, I = Izin, B = Bolos, A = Alfa',
     {
-      font: { name: 'Calibri', sz: 9, italic: true, color: { rgb: COLORS.MUTED_TEXT } },
+      font: { name: 'Calibri', sz: 12, italic: true, color: { rgb: COLORS.MUTED_TEXT } },
       alignment: { horizontal: 'left', vertical: 'center' },
     }
   );
@@ -837,7 +837,7 @@ function buildSemesterClassBreakdownSheet({
   });
 
   const titleStyle = {
-    font: { name: 'Calibri', sz: 13, bold: true, color: { rgb: COLORS.WHITE } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.WHITE } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.NAVY } },
     alignment: { horizontal: 'center', vertical: 'center' },
     border: {
@@ -862,7 +862,7 @@ function buildSemesterClassBreakdownSheet({
   rowHeights[0] = { hpt: 30 };
 
   const subStyle = {
-    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.NAVY } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.NAVY } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.SOFT_INDIGO } },
     alignment: { horizontal: 'center', vertical: 'center' },
     border: {
@@ -948,7 +948,7 @@ function buildSemesterClassBreakdownSheet({
     });
 
     const baseCenter = (c) => ({
-      font: { name: 'Calibri', sz: 10, color: { rgb: COLORS.DARK_TEXT } },
+      font: { name: 'Calibri', sz: 12, color: { rgb: COLORS.DARK_TEXT } },
       fill: { patternType: 'solid', fgColor: { rgb: rowBg } },
       alignment: { horizontal: 'center', vertical: 'center' },
       border: borderFor(c),
@@ -977,7 +977,7 @@ function buildSemesterClassBreakdownSheet({
           {
             font: {
               name: 'Calibri',
-              sz: 9.5,
+              sz: 12,
               bold: val > 0,
               color: {
                 rgb: isBad
@@ -1019,7 +1019,7 @@ function buildSemesterClassBreakdownSheet({
         {
           font: {
             name: 'Calibri',
-            sz: 10,
+            sz: 12,
             bold: val > 0,
             color: { rgb: isBad ? COLORS.RED_TEXT : isWarn ? COLORS.YELLOW_TEXT : COLORS.DARK_TEXT },
           },
@@ -1044,7 +1044,7 @@ function buildSemesterClassBreakdownSheet({
       grandTotalCol,
       rowGrand,
       {
-        font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.NAVY } },
+        font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.NAVY } },
         fill: { patternType: 'solid', fgColor: { rgb: COLORS.SOFT_INDIGO } },
         alignment: { horizontal: 'center', vertical: 'center' },
         border: borderFor(grandTotalCol),
@@ -1059,7 +1059,7 @@ function buildSemesterClassBreakdownSheet({
   const totalRow = 5 + sortedSiswa.length;
   const lastDataExcelRow = firstDataExcelRow + sortedSiswa.length - 1;
   const makeTotalStyle = (c, align = 'center') => ({
-    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: COLORS.NAVY } },
+    font: { name: 'Calibri', sz: 12, bold: true, color: { rgb: COLORS.NAVY } },
     fill: { patternType: 'solid', fgColor: { rgb: COLORS.SOFT_INDIGO } },
     alignment: { horizontal: align, vertical: 'center' },
     border: {
@@ -1097,7 +1097,7 @@ function buildSemesterClassBreakdownSheet({
     0,
     'Keterangan Bulanan: H = Hadir+Dispen, T = Terlambat, S/I = Sakit+Izin, B/A = Bolos+Alfa   |   Total Semester: H, D, T, S, I, B, A lengkap',
     {
-      font: { name: 'Calibri', sz: 9, italic: true, color: { rgb: COLORS.MUTED_TEXT } },
+      font: { name: 'Calibri', sz: 12, italic: true, color: { rgb: COLORS.MUTED_TEXT } },
       alignment: { horizontal: 'left', vertical: 'center' },
     }
   );
