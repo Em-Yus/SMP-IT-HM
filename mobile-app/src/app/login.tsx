@@ -141,20 +141,37 @@ export default function LoginScreen() {
         });
 
         if (error) {
-          // Fallback check NISN and Tanggal Lahir in data_siswa
-          const { data: siswaData, error: siswaErr } = await supabase
+          const identifier = email.trim();
+          // Fallback 1: check NISN atau NIK dan Tanggal Lahir di data_siswa
+          const { data: siswaData } = await supabase
             .from('data_siswa')
             .select('*')
-            .eq('nisn', email)
+            .or(`nisn.eq.${identifier},nik.eq.${identifier}`)
             .eq('tanggal_lahir', password)
             .maybeSingle();
 
-          if (siswaErr || !siswaData) {
-            Alert.alert('Login Gagal', 'NISN atau Tanggal Lahir salah (Kredensial tidak valid)');
+          if (siswaData) {
+            await loginWithDataSiswa(siswaData);
             return;
           }
 
-          await loginWithDataSiswa(siswaData);
+          // Fallback 2: check calon siswa di ppdb_pendaftar (belum diverifikasi)
+          const { data: pendaftarData } = await supabase
+            .from('ppdb_pendaftar')
+            .select('*')
+            .or(`nisn.eq.${identifier},nik.eq.${identifier}`)
+            .eq('tanggal_lahir', password)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          if (pendaftarData) {
+            await AsyncStorage.setItem('calon_siswa', JSON.stringify(pendaftarData));
+            router.replace('/menunggu-verifikasi-spmb');
+            return;
+          }
+
+          Alert.alert('Login Gagal', 'NISN/NIK atau Tanggal Lahir salah (Kredensial tidak valid)');
           return;
         }
 

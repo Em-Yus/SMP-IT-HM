@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Radio } from 'lucide-react';
+import { Radio, UserCheck } from 'lucide-react';
 import { siswaMenusConfig } from '../utils/menuConfig';
 import AppSidebarLayout from '../components/AppSidebarLayout';
 import { trackWebPlatformUsage } from '../utils/platformTracker';
@@ -13,6 +13,7 @@ export default function SiswaLayout() {
     () => localStorage.getItem('school_name') || 'SMP IT HM'
   );
   const [activeExam, setActiveExam] = useState(null);
+  const [isOsisMember, setIsOsisMember] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const navigate = useNavigate();
 
@@ -53,6 +54,18 @@ export default function SiswaLayout() {
               userName: userObj.nama || '',
               userInfo: userObj.kelas || '',
             });
+          }
+
+          // Cek keanggotaan OSIS agar dapat mengakses Verifikasi Berkas Fisik PPDB
+          if (userObj?.id) {
+            const { data: ekskulRows } = await supabase
+              .from('anggota_ekskul')
+              .select('data_ekskul(nama_ekskul)')
+              .eq('siswa_id', userObj.id);
+            const hasOsis = (ekskulRows || []).some((row) =>
+              String(row?.data_ekskul?.nama_ekskul || '').toLowerCase().includes('osis')
+            );
+            setIsOsisMember(hasOsis);
           }
 
           // Validasi keaktifan siswa: hanya siswa aktif yang berhak mengakses ujian aktif
@@ -176,11 +189,29 @@ export default function SiswaLayout() {
     navigate('/login-siswa');
   };
 
+  const effectiveMenus = useMemo(() => {
+    if (!isOsisMember) return siswaMenusConfig;
+    return [
+      ...siswaMenusConfig,
+      {
+        group: 'ORGANISASI (OSIS)',
+        items: [
+          {
+            path: '/verifikasi-ppdb-osis',
+            label: 'Verifikasi Berkas PPDB',
+            icon: UserCheck,
+            keywords: 'ppdb spmb osis verifikasi berkas fisik calon siswa',
+          },
+        ],
+      },
+    ];
+  }, [isOsisMember]);
+
   const filteredMenus = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return siswaMenusConfig;
+    if (!q) return effectiveMenus;
 
-    return siswaMenusConfig
+    return effectiveMenus
       .map((group) => {
         const items = group.items.filter((item) => {
           const matchLabel = item.label.toLowerCase().includes(q);
@@ -191,7 +222,7 @@ export default function SiswaLayout() {
         return { ...group, items };
       })
       .filter((group) => group.items.length > 0);
-  }, [searchQuery]);
+  }, [searchQuery, effectiveMenus]);
 
   const topBannerExpanded = activeExam ? (
     <div className="mb-3">

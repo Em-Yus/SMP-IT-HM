@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { Users, CheckCircle, XCircle, Clock, Search, RefreshCw, FileSignature, Edit, Trash2, Save, FileDown, Printer, Loader2 } from 'lucide-react';
+import { Users, CheckCircle, XCircle, Clock, Search, RefreshCw, FileSignature, Edit, Trash2, Save, FileDown, Printer, Loader2, Calendar } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { getSapaanPegawai } from '../utils/sapaanHelper';
 import { useStickyPageHeader } from '../hooks/useStickyPageHeader';
@@ -61,6 +61,90 @@ export default function VerifikasiPPDB() {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleAturJadwalVerifikasi = async () => {
+    let current = {
+      tanggal_mulai: '',
+      jam_pelayanan: '08.00 – 13.00 WIB',
+      lokasi: 'Ruang Panitia SPMB / Tata Usaha Sekolah',
+      catatan: 'Harap membawa berkas fisik asli dan fotokopi untuk proses verifikasi dan penerbitan NIPD.',
+    };
+
+    try {
+      const { data: spmbCfg, error: spmbErr } = await supabase
+        .from('pengaturan_spmb')
+        .select('tanggal_mulai_verifikasi, jam_pelayanan, lokasi_verifikasi, catatan_verifikasi')
+        .eq('id', 1)
+        .maybeSingle();
+      if (!spmbErr && spmbCfg) {
+        current = {
+          tanggal_mulai: spmbCfg.tanggal_mulai_verifikasi || '',
+          jam_pelayanan: spmbCfg.jam_pelayanan || current.jam_pelayanan,
+          lokasi: spmbCfg.lokasi_verifikasi || current.lokasi,
+          catatan: spmbCfg.catatan_verifikasi || current.catatan,
+        };
+      } else {
+        const saved = localStorage.getItem('spmb_jadwal_verifikasi');
+        if (saved) current = { ...current, ...JSON.parse(saved) };
+      }
+    } catch {
+      const saved = localStorage.getItem('spmb_jadwal_verifikasi');
+      if (saved) current = { ...current, ...JSON.parse(saved) };
+    }
+
+    const result = await Swal.fire({
+      title: 'Atur Jadwal Mulai Verifikasi SPMB',
+      html: `
+        <div style="text-align:left; font-size:13px;">
+          <label style="font-weight:700; display:block; margin-bottom:4px;">Tanggal Mulai Verifikasi</label>
+          <input id="swal-spmb-tgl" type="date" value="${current.tanggal_mulai || ''}" class="swal2-input" style="margin:0 0 12px 0; width:100%; box-sizing:border-box; height:42px;">
+          <label style="font-weight:700; display:block; margin-bottom:4px;">Jam Pelayanan</label>
+          <input id="swal-spmb-jam" type="text" value="${current.jam_pelayanan || ''}" class="swal2-input" style="margin:0 0 12px 0; width:100%; box-sizing:border-box; height:42px;">
+          <label style="font-weight:700; display:block; margin-bottom:4px;">Lokasi Verifikasi</label>
+          <input id="swal-spmb-lok" type="text" value="${current.lokasi || ''}" class="swal2-input" style="margin:0 0 12px 0; width:100%; box-sizing:border-box; height:42px;">
+          <label style="font-weight:700; display:block; margin-bottom:4px;">Catatan untuk Calon Siswa</label>
+          <textarea id="swal-spmb-cat" class="swal2-textarea" style="margin:0; width:100%; box-sizing:border-box; height:76px;">${current.catatan || ''}</textarea>
+        </div>
+      `,
+      showCancelButton: true,
+      confirmButtonText: 'Simpan Jadwal',
+      cancelButtonText: 'Batal',
+      confirmButtonColor: '#1E257F',
+      preConfirm: () => ({
+        tanggal_mulai: document.getElementById('swal-spmb-tgl').value,
+        jam_pelayanan: document.getElementById('swal-spmb-jam').value.trim(),
+        lokasi: document.getElementById('swal-spmb-lok').value.trim(),
+        catatan: document.getElementById('swal-spmb-cat').value.trim(),
+      }),
+    });
+
+    if (!result.isConfirmed) return;
+    const val = result.value;
+    localStorage.setItem('spmb_jadwal_verifikasi', JSON.stringify(val));
+
+    try {
+      await supabase.from('pengaturan_spmb').upsert(
+        {
+          id: 1,
+          tanggal_mulai_verifikasi: val.tanggal_mulai || null,
+          jam_pelayanan: val.jam_pelayanan,
+          lokasi_verifikasi: val.lokasi,
+          catatan_verifikasi: val.catatan,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      );
+    } catch {
+      // tetap tersimpan di localStorage jika tabel belum dibuat
+    }
+
+    Swal.fire({
+      icon: 'success',
+      title: 'Tersimpan',
+      text: 'Jadwal mulai verifikasi SPMB berhasil diperbarui.',
+      confirmButtonColor: '#1E257F',
+    });
   };
 
   useEffect(() => {
@@ -357,6 +441,12 @@ export default function VerifikasiPPDB() {
               className="bg-white border border-gray-200 text-gray-700 px-3.5 py-2 rounded-xl font-bold shadow-xs hover:bg-gray-50 transition flex items-center gap-1.5 text-xs disabled:opacity-50"
             >
               <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} /> Refresh
+            </button>
+            <button
+              onClick={handleAturJadwalVerifikasi}
+              className="bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 hover:text-primary px-4 py-2.5 rounded-[10px] font-bold transition flex items-center gap-1.5 text-xs"
+            >
+              <Calendar size={14} /> Jadwal Verifikasi
             </button>
             <button
               onClick={handleExportExcel}

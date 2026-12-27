@@ -4,6 +4,7 @@ import LandingPage from './pages/LandingPage';
 import LoginGuru from './pages/LoginGuru';
 import DashboardGuru from './pages/DashboardGuru';
 import VerifikasiPPDB from './pages/VerifikasiPPDB';
+import MenungguVerifikasiSPMB from './pages/MenungguVerifikasiSPMB';
 import DataSiswa from './pages/DataSiswa';
 import DataSiswaNonaktif from './pages/DataSiswaNonaktif';
 import VerValDapoSis from './pages/VerValDapoSis';
@@ -43,6 +44,7 @@ import DownloadAplikasi from './pages/DownloadAplikasi';
 import KartuSiswa from './pages/KartuSiswa';
 import TujuanPembelajaran from './pages/TujuanPembelajaran';
 import KelasMengaji from './pages/KelasMengaji';
+import CetakPresensiMengaji from './pages/CetakPresensiMengaji';
 import InputBiayaPengembanganMutu from './pages/InputBiayaPengembanganMutu';
 import InputPemasukanLainnya from './pages/InputPemasukanLainnya';
 import Pengeluaran from './pages/Pengeluaran';
@@ -160,6 +162,7 @@ function App() {
           <Route path="/ekstrakurikuler" element={<Ekstrakurikuler />} />
           <Route path="/kokurikuler" element={<Kokurikuler />} />
           <Route path="/kelas-mengaji" element={<KelasMengaji />} />
+          <Route path="/kelas-mengaji/cetak-presensi" element={<CetakPresensiMengaji />} />
           <Route path="/presensi-mengaji" element={<UnderConstruction />} />
           <Route path="/presensi-siswa" element={<PresensiSiswa />} />
           <Route path="/prestasi" element={<Prestasi />} />
@@ -191,9 +194,13 @@ function App() {
         {/* Klien Ujian Siswa (Layar Penuh Tanpa Sidebar) */}
         <Route path="/cbt/ujian/:jadwalId" element={<CbtUjianSiswa />} />
 
+        {/* Halaman Menunggu Verifikasi SPMB (Calon Siswa) */}
+        <Route path="/menunggu-verifikasi-spmb" element={<MenungguVerifikasiSPMB />} />
+
         {/* Rute Utama dengan SiswaLayout (Untuk Siswa) */}
         <Route element={<SiswaLayout />}>
           <Route path="/dashboard-siswa" element={<DashboardSiswa />} />
+          <Route path="/verifikasi-ppdb-osis" element={<VerifikasiPPDB />} />
           <Route path="/profil-siswa" element={<ProfilSiswa />} />
           <Route path="/cbt/jadwal-siswa" element={<CbtJadwalSiswa />} />
           <Route path="/cbt-jadwal-siswa" element={<CbtJadwalSiswa />} />

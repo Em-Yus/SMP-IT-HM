@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabaseClient';
 import {
   BookOpen,
@@ -36,6 +37,7 @@ function formatJkShort(raw) {
 
 export default function KelasMengaji() {
   const stickyHeaderRef = useStickyPageHeader();
+  const navigate = useNavigate();
 
   const [dataKelas, setDataKelas] = useState([]);
   const [activeSiswaSummary, setActiveSiswaSummary] = useState([]);
@@ -350,6 +352,16 @@ export default function KelasMengaji() {
                   aria-hidden="true"
                 />
                 <span>{isRefreshing ? 'Memuat...' : 'Muat Ulang'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigate('/kelas-mengaji/cetak-presensi')}
+                disabled={isLoading || dataKelas.length === 0}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 hover:text-primary text-xs font-bold shadow-sm transition disabled:opacity-50"
+              >
+                <BookOpen className="w-4 h-4" aria-hidden="true" />
+                <span>Cetak Buku Presensi</span>
               </button>
 
               <button

@@ -338,17 +338,23 @@ export default function RootLayout() {
         
         const localUserSiswa = await AsyncStorage.getItem('user_siswa');
         const localUserGuru = await AsyncStorage.getItem('user_guru');
+        const localCalonSiswa = await AsyncStorage.getItem('calon_siswa');
         
         const hasSiswaSession = !!localUserSiswa;
         const hasGuruSession = !!localUserGuru;
+        const hasCalonSession = !!localCalonSiswa;
 
         if (hasGuruSession) {
-          if (isPublicRoute) {
+          if (isPublicRoute || currentSegment === 'menunggu-verifikasi-spmb') {
             router.replace('/(guru-tabs)/dashboard');
           }
         } else if (hasSiswaSession) {
-          if (isPublicRoute) {
+          if (isPublicRoute || currentSegment === 'menunggu-verifikasi-spmb') {
             router.replace('/(tabs)/dashboard');
+          }
+        } else if (hasCalonSession) {
+          if (currentSegment !== 'menunggu-verifikasi-spmb') {
+            router.replace('/menunggu-verifikasi-spmb');
           }
         } else {
           if (currentSegment === 'index' || !isPublicRoute) {
@@ -378,6 +384,7 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#ffffff' } }}>
         <Stack.Screen name="index" />
         <Stack.Screen name="login" />
+        <Stack.Screen name="menunggu-verifikasi-spmb" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="(guru-tabs)" />
         <Stack.Screen name="verval-daposis" />

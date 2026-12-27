@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { supabase } from '../services/supabaseClient';
 
@@ -124,58 +125,82 @@ export default function LoginGuru() {
   };
 
   return (
-    <div className="min-h-screen bg-bgSoft flex flex-col justify-center py-12 sm:px-6 lg:px-8 relative overflow-hidden">
-      <div className="max-w-md w-full mx-auto bg-white rounded-2xl shadow-xl p-8 border-t-4 border-primary">
-        <div className="flex mb-8 border-b border-gray-200">
-          <Link to="/login-siswa" className="flex-1 text-center py-3 border-b-2 border-transparent text-gray-500 hover:text-primary transition font-medium">
-            Siswa
-          </Link>
-          <Link to="/login-guru" className="flex-1 text-center py-3 border-b-2 border-primary text-primary font-bold">
-            Pegawai / Guru
-          </Link>
-        </div>
+    <div className="min-h-dvh bg-[#f8fafc] flex flex-col justify-center items-center px-[16px] py-[26px]">
+      <div className="w-full max-w-[420px] space-y-[16px]">
+        <Link
+          to="/"
+          className="inline-flex items-center gap-[6px] text-[13px] font-semibold text-gray-600 hover:text-primary transition"
+        >
+          <ArrowLeft size={16} /> Kembali ke Beranda
+        </Link>
 
-        <div className="text-center mb-8">
-          <img src="https://www.e-ujian.com/smpithm/logo" alt="Logo" className="w-20 h-20 mx-auto mb-4" />
-          <h2 className="text-2xl font-bold text-primary">Login SIAKAD</h2>
-          <p className="text-gray-500 text-sm">Masuk untuk melanjutkan sebagai Pegawai/Guru</p>
-        </div>
-
-        <form onSubmit={handleLogin} className="space-y-6">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">NIK / NIY</label>
-            <input
-              type="text"
-              value={nik}
-              onChange={(e) => setNik(e.target.value)}
-              className="w-full px-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-accent focus:border-accent outline-none transition"
-              placeholder="Masukkan NIK/NIY Bapak/Ibu"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Tanggal Lahir</label>
-            <input
-              type="date"
-              value={tanggalLahir}
-              onChange={(e) => setTanggalLahir(e.target.value)}
-              className="w-full px-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-accent focus:border-accent outline-none transition"
-            />
-          </div>
-          <button 
-            type="submit" 
-            disabled={isLoading}
-            className="w-full bg-primary text-white py-3 px-4 rounded-xl font-bold shadow-lg hover:bg-blue-900 transition-colors mt-6 flex justify-center items-center gap-2 disabled:opacity-70"
-          >
-            {isLoading ? 'Memproses...' : 'Masuk'}
-          </button>
-
-          <div className="mt-6 text-center text-sm">
-            <span className="text-gray-600">Belum punya akun? </span>
-            <Link to="/pendaftaran-guru" className="text-primary hover:underline font-semibold">
-              Daftar di sini
+        <div className="bg-white rounded-[16px] shadow-sm border border-gray-200 p-[26px] space-y-[20px]">
+          {/* Switcher Role */}
+          <div className="grid grid-cols-2 bg-gray-100 p-[4px] rounded-[10px]">
+            <Link
+              to="/login-siswa"
+              className="text-center py-[10px] rounded-[8px] text-gray-600 hover:text-primary font-semibold text-[13px] transition"
+            >
+              Siswa
+            </Link>
+            <Link
+              to="/login-guru"
+              className="text-center py-[10px] rounded-[8px] bg-white text-primary font-bold text-[13px] shadow-xs"
+            >
+              Pegawai / Guru
             </Link>
           </div>
-        </form>
+
+          <div className="text-center space-y-[6px]">
+            <img
+              src="https://www.e-ujian.com/smpithm/logo"
+              alt="Logo"
+              className="w-[68px] h-[68px] mx-auto object-contain"
+            />
+            <h1 className="text-[20px] font-bold text-primary leading-tight">Portal Pegawai &amp; Guru</h1>
+            <p className="text-[13px] text-gray-500">SIAKAD SMP IT Hidayatul Mubtadi-ien</p>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-[16px]">
+            <div>
+              <label className="block text-[13px] font-semibold text-gray-700 mb-[6px]">
+                NIK / NIY
+              </label>
+              <input
+                type="text"
+                value={nik}
+                onChange={(e) => setNik(e.target.value)}
+                className="w-full px-[16px] py-[10px] text-[16px] rounded-[10px] bg-gray-50 border border-gray-200 focus:bg-white focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition"
+                placeholder="Masukkan NIK/NIY Bapak/Ibu"
+              />
+            </div>
+            <div>
+              <label className="block text-[13px] font-semibold text-gray-700 mb-[6px]">
+                Tanggal Lahir
+              </label>
+              <input
+                type="date"
+                value={tanggalLahir}
+                onChange={(e) => setTanggalLahir(e.target.value)}
+                className="w-full px-[16px] py-[10px] text-[16px] rounded-[10px] bg-gray-50 border border-gray-200 focus:bg-white focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full bg-primary hover:bg-primary/90 text-white py-[12px] px-[26px] rounded-[10px] font-bold text-[14px] shadow-sm transition flex justify-center items-center gap-[8px] cursor-pointer disabled:opacity-60"
+            >
+              {isLoading ? 'Memproses...' : 'Masuk Sekarang'}
+            </button>
+
+            <div className="pt-[10px] border-t border-gray-100 text-center text-[13px]">
+              <span className="text-gray-600">Belum punya akun? </span>
+              <Link to="/pendaftaran-guru" className="text-primary hover:underline font-semibold">
+                Daftar di sini
+              </Link>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
   );
